@@ -50,6 +50,13 @@
     # --- Cluster D: Custom one-liner verification --------------------------
     EnableHybernate            = @{ Verify = 'Custom'; Script = { ((powercfg /AVAILABLESLEEPSTATES) -join "`n") -match 'Hibernate' } }
     SetPowerConfiguration      = @{ Verify = 'Custom'; Script = { ((powercfg /GETACTIVESCHEME) -join "`n") -match 'Power Scheme GUID' } }
+    OpenSSHServer              = @{ Verify = 'Custom'; Manual = $true; PreserveIfInstalled = $true
+                                    Script = {
+                                        $sshd = Get-Service sshd -ErrorAction SilentlyContinue
+                                        $rule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
+                                        $sshd.Status -eq 'Running' -and $sshd.StartType -eq 'Automatic' -and [string]$rule.Enabled -eq 'True'
+                                    }
+                                    Reason = "Opens inbound TCP 22, so it runs only by hand on a machine meant to accept SSH. Uninstalling stops sshd, which would cut off a test run over SSH, so an installed server is kept." }
     RemapShiftLockToWindowsKey = @{ Verify = 'Custom'; Script = {
                                         $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout'
                                         $value = (Get-ItemProperty -Path $key -Name 'Scancode Map' -ErrorAction Ignore).'Scancode Map'

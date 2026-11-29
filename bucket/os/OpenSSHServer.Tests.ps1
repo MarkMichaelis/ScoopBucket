@@ -1,0 +1,253 @@
+#requires -Version 7.0
+#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+<#
+.SYNOPSIS
+    Tests for bucket/os/OpenSSHServer.ps1 (#584): the opt-in package that
+    installs and runs the Windows OpenSSH Server.
+
+.DESCRIPTION
+    Light tests never touch the machine: the state probe, elevation check,
+    Windows capability, service, firewall and registry calls are all mocked.
+
+    The real install is covered by ManifestInstall.Tests.ps1 (hint in
+    ManifestTestHints.ps1, tagged Manual), which opens inbound TCP 22, so it
+    runs only by hand on a machine meant to accept SSH.
+
+    The script gates its main orchestration on
+    $MyInvocation.InvocationName -ne '.', so dot-sourcing only defines the
+    functions.
+#>
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'OpenSSHServer.ps1')
+
+    $script:Pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe'
+
+    function New-TestState {
+        param(
+            [bool]$ServiceInstalled = $true,
+            [string]$StartType = 'Automatic',
+            [string]$Status = 'Running',
+            [bool]$FirewallRule = $true,
+            [bool]$FirewallRuleEnabled = $true,
+            [string]$DefaultShell = $script:Pwsh
+        )
+        [pscustomobject]@{
+            ServiceInstalled    = $ServiceInstalled
+            StartType           = if ($ServiceInstalled) { $StartType }
+            Status              = if ($ServiceInstalled) { $Status }
+            FirewallRule        = $FirewallRule
+            FirewallRuleEnabled = $FirewallRule -and $FirewallRuleEnabled
+            DefaultShell        = $DefaultShell
+        }
+    }
+}
+
+Describe 'Get-OpenSSHServerInstallChange' -Tag 'Light' {
+    It 'asks for nothing when sshd runs automatically, port 22 is open and pwsh is the shell' {
+        Get-OpenSSHServerInstallChange -State (New-TestState) -ShellPath $script:Pwsh | Should -BeNullOrEmpty
+    }
+
+    It 'adds the Windows feature first when there is no sshd service' {
+        $state = New-TestState -ServiceInstalled $false -FirewallRule $false -DefaultShell ''
+        $changes = @(Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh)
+        $changes[0] | Should -Be 'Capability'
+        # Service and firewall are re-read once the feature is in; only the
+        # shell, which the feature does not touch, is planned now.
+        $changes | Should -Not -Contain 'StartType'
+        $changes | Should -Not -Contain 'FirewallRule'
+        $changes | Should -Contain 'DefaultShell'
+    }
+
+    It 'sets automatic start, starts sshd, adds the firewall rule and sets the shell on a fresh feature' {
+        $state = New-TestState -StartType 'Manual' -Status 'Stopped' -FirewallRule $false -DefaultShell ''
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh |
+            Should -Be @('StartType', 'Start', 'FirewallRule', 'DefaultShell')
+    }
+
+    It 'turns a disabled sshd back on' {
+        $state = New-TestState -StartType 'Disabled' -Status 'Stopped'
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh | Should -Be @('StartType', 'Start')
+    }
+
+    It 'accepts a delayed automatic start as automatic' {
+        $state = New-TestState -StartType 'AutomaticDelayedStart'
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh | Should -BeNullOrEmpty
+    }
+
+    It 'enables a firewall rule that exists but is disabled, rather than adding a second one' {
+        $state = New-TestState -FirewallRuleEnabled $false
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh | Should -Be @('FirewallEnable')
+    }
+
+    It 'leaves the shell alone when pwsh is not installed, so sessions use cmd.exe' {
+        $state = New-TestState -DefaultShell ''
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $null | Should -BeNullOrEmpty
+    }
+
+    It 'compares the shell path case-insensitively' {
+        $state = New-TestState -DefaultShell $script:Pwsh.ToUpperInvariant()
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Install-OpenSSHServer' -Tag 'Light' {
+    BeforeEach {
+        Mock Get-SshServerShellPath { $script:Pwsh }
+        Mock Add-WindowsCapability { [pscustomobject]@{ RestartNeeded = $false } }
+        Mock Set-Service { }
+        Mock Start-Service { }
+        Mock New-NetFirewallRule { }
+        Mock Enable-NetFirewallRule { }
+        Mock Set-SshServerDefaultShell { }
+        Mock Write-Host { }
+    }
+
+    It 'changes nothing, and needs no elevation, on a machine that is already set up' {
+        Mock Get-OpenSSHServerState { New-TestState }
+        Mock Test-IsElevated { $false }
+        { Install-OpenSSHServer } | Should -Not -Throw
+        Should -Invoke Add-WindowsCapability -Times 0 -Exactly
+        Should -Invoke Set-Service -Times 0 -Exactly
+        Should -Invoke Start-Service -Times 0 -Exactly
+        Should -Invoke New-NetFirewallRule -Times 0 -Exactly
+        Should -Invoke Set-SshServerDefaultShell -Times 0 -Exactly
+    }
+
+    It 'refuses to run unelevated when something must change, naming the change and the fix' {
+        Mock Get-OpenSSHServerState { New-TestState -Status 'Stopped' }
+        Mock Test-IsElevated { $false }
+        { Install-OpenSSHServer } | Should -Throw -ExpectedMessage '*start the sshd service*elevated*sudo scoop install MarkMichaelis/OpenSSHServer*'
+        Should -Invoke Start-Service -Times 0 -Exactly
+    }
+
+    It 'adds the feature, then sets up what the fresh feature left: start type, service and shell' {
+        $script:probe = 0
+        Mock Get-OpenSSHServerState {
+            $script:probe++
+            if ($script:probe -eq 1) { New-TestState -ServiceInstalled $false -FirewallRule $false -DefaultShell '' }
+            # The feature creates the service (manual, stopped) and its own
+            # firewall rule.
+            else { New-TestState -StartType 'Manual' -Status 'Stopped' -DefaultShell '' }
+        }
+        Mock Test-IsElevated { $true }
+
+        Install-OpenSSHServer
+
+        Should -Invoke Add-WindowsCapability -Times 1 -Exactly -ParameterFilter { $Online -and $Name -eq 'OpenSSH.Server~~~~0.0.1.0' }
+        Should -Invoke Set-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'sshd' -and $StartupType -eq 'Automatic' }
+        Should -Invoke Start-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'sshd' }
+        # The feature's own rule exists after the re-read: no second rule.
+        Should -Invoke New-NetFirewallRule -Times 0 -Exactly
+        Should -Invoke Set-SshServerDefaultShell -Times 1 -Exactly -ParameterFilter { $Path -eq $script:Pwsh }
+    }
+
+    It 'fails, so scoop does not record it as installed, when the feature leaves no sshd service' {
+        Mock Get-OpenSSHServerState { New-TestState -ServiceInstalled $false -FirewallRule $false }
+        Mock Test-IsElevated { $true }
+        Mock Add-WindowsCapability { [pscustomobject]@{ RestartNeeded = $true } }
+        { Install-OpenSSHServer } | Should -Throw -ExpectedMessage '*restart*install*again*'
+        Should -Invoke Start-Service -Times 0 -Exactly
+    }
+
+    It 'opens inbound TCP 22 when the firewall rule is missing' {
+        Mock Get-OpenSSHServerState { New-TestState -FirewallRule $false }
+        Mock Test-IsElevated { $true }
+
+        Install-OpenSSHServer
+
+        Should -Invoke New-NetFirewallRule -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'OpenSSH-Server-In-TCP' -and $Direction -eq 'Inbound' -and $Protocol -eq 'TCP' -and
+            $LocalPort -eq 22 -and $Action -eq 'Allow' -and $Enabled -eq 'True'
+        }
+    }
+
+    It 'enables the existing firewall rule when it is disabled' {
+        Mock Get-OpenSSHServerState { New-TestState -FirewallRuleEnabled $false }
+        Mock Test-IsElevated { $true }
+
+        Install-OpenSSHServer
+
+        Should -Invoke Enable-NetFirewallRule -Times 1 -Exactly -ParameterFilter { $Name -eq 'OpenSSH-Server-In-TCP' }
+        Should -Invoke New-NetFirewallRule -Times 0 -Exactly
+    }
+}
+
+Describe 'Get-OpenSSHServerUninstallChange' -Tag 'Light' {
+    It 'stops and disables sshd, closes the firewall rule and removes the shell it set' {
+        Get-OpenSSHServerUninstallChange -State (New-TestState) -ShellPath $script:Pwsh |
+            Should -Be @('Stop', 'Disable', 'FirewallDisable', 'RemoveDefaultShell')
+    }
+
+    It 'asks for nothing when there is no sshd and no rule' {
+        $state = New-TestState -ServiceInstalled $false -FirewallRule $false -DefaultShell ''
+        Get-OpenSSHServerUninstallChange -State $state -ShellPath $script:Pwsh | Should -BeNullOrEmpty
+    }
+
+    It 'asks for nothing a second time, once sshd is stopped and disabled and the rule is off' {
+        $state = New-TestState -StartType 'Disabled' -Status 'Stopped' -FirewallRuleEnabled $false -DefaultShell ''
+        Get-OpenSSHServerUninstallChange -State $state -ShellPath $script:Pwsh | Should -BeNullOrEmpty
+    }
+
+    It 'keeps a default shell this package did not set' {
+        $state = New-TestState -DefaultShell 'C:\Program Files\Git\bin\bash.exe'
+        Get-OpenSSHServerUninstallChange -State $state -ShellPath $script:Pwsh | Should -Not -Contain 'RemoveDefaultShell'
+    }
+}
+
+Describe 'Uninstall-OpenSSHServer' -Tag 'Light' {
+    BeforeEach {
+        Mock Get-SshServerShellCandidate { $script:Pwsh }
+        Mock Stop-Service { }
+        Mock Set-Service { }
+        Mock Disable-NetFirewallRule { }
+        Mock Remove-SshServerDefaultShell { }
+        Mock Write-Host { }
+    }
+
+    It 'closes port 22: stops sshd, disables it and the firewall rule, and removes the shell' {
+        Mock Get-OpenSSHServerState { New-TestState }
+        Mock Test-IsElevated { $true }
+
+        Uninstall-OpenSSHServer
+
+        Should -Invoke Stop-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'sshd' }
+        Should -Invoke Set-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'sshd' -and $StartupType -eq 'Disabled' }
+        Should -Invoke Disable-NetFirewallRule -Times 1 -Exactly -ParameterFilter { $Name -eq 'OpenSSH-Server-In-TCP' }
+        Should -Invoke Remove-SshServerDefaultShell -Times 1 -Exactly
+    }
+
+    It 'is a no-op, needing no elevation, when nothing is left to undo' {
+        Mock Get-OpenSSHServerState { New-TestState -ServiceInstalled $false -FirewallRule $false -DefaultShell '' }
+        Mock Test-IsElevated { $false }
+        { Uninstall-OpenSSHServer } | Should -Not -Throw
+        Should -Invoke Stop-Service -Times 0 -Exactly
+    }
+
+    It 'refuses to run unelevated when sshd is still running, naming the fix' {
+        Mock Get-OpenSSHServerState { New-TestState }
+        Mock Test-IsElevated { $false }
+        { Uninstall-OpenSSHServer } | Should -Throw -ExpectedMessage '*elevated*sudo scoop uninstall OpenSSHServer*'
+        Should -Invoke Stop-Service -Times 0 -Exactly
+    }
+}
+
+Describe 'OpenSSHServer manifest' -Tag 'Light' {
+    BeforeAll {
+        $script:manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'OpenSSHServer.json') | ConvertFrom-Json
+    }
+
+    It 'ships the script it runs' {
+        @($script:manifest.url) | Should -Contain 'https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/OpenSSHServer.ps1'
+        ($script:manifest.installer.script -join "`n") | Should -Match ([regex]::Escape('OpenSSHServer.ps1'))
+    }
+
+    It 'uninstalls by closing the server, but not while scoop is updating it (#401)' {
+        $uninstaller = $script:manifest.uninstaller.script -join "`n"
+        $uninstaller | Should -Match ([regex]::Escape('OpenSSHServer.ps1" -Uninstall'))
+        # An update runs the uninstaller before the installer; stopping sshd
+        # there would cut off an update run over SSH.
+        $uninstaller | Should -Match 'update_app'
+        $uninstaller.IndexOf('update_app') | Should -BeLessThan $uninstaller.IndexOf('-Uninstall')
+    }
+}

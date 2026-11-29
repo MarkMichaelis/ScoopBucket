@@ -221,6 +221,27 @@ update; retry it immediately by running the staged
 Like `RegisterBucketModule`, no bundle depends on it. Reverse it with
 `sudo scoop uninstall UpdateBucketOnWindowsUpdate`.
 
+#### Accept SSH connections (opt-in)
+
+`OpenSSHServer` lets other machines connect to this one over SSH. It adds the
+Windows OpenSSH Server feature, starts `sshd` automatically, makes sure the
+`OpenSSH-Server-In-TCP` firewall rule (inbound TCP 22) is enabled, and starts
+sessions in PowerShell 7 when it is installed machine-wide (cmd.exe
+otherwise). Sign-in stays at the Windows default: your Windows password or an
+SSH key, with an administrator account's keys in
+`C:\ProgramData\ssh\administrators_authorized_keys`. It opens a port, so no
+bundle declares it and `Install-Package '*'` never adds it; the picker lists it
+under OS Base Packages, "Also available". Install it from an elevated shell:
+
+```powershell
+sudo scoop install MarkMichaelis/OpenSSHServer
+ssh $env:USERNAME@localhost       # check it from this machine
+```
+
+A run with nothing to change needs no elevation. Reverse it with
+`sudo scoop uninstall OpenSSHServer`, which stops and disables `sshd` and the
+firewall rule but leaves the Windows feature and host keys.
+
 Top-level helpers for cross-bundle queries:
 
 ```powershell
@@ -310,7 +331,7 @@ default set in one command, from any starting state:
   row naming the command that installs it. An optional package that a default
   one needs (`DependsOn` / `Companions`) is installed anyway.
 - Config-only manifests (`SetPowerConfiguration`,
-  `EnableRemoteDesktop`, `McAfeeUninstall`, `PowerToysSettingsBackup`, ...) are
+  `EnableRemoteDesktop`, `OpenSSHServer`, `McAfeeUninstall`, `PowerToysSettingsBackup`, ...) are
   never included; run them by name.
 - A package or bundle named explicitly alongside `*` installs regardless of
   its default.

@@ -1,0 +1,26 @@
+{
+    "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+    "homepage": "https://github.com/MarkMichaelis/ScoopBucket",
+    "description": "Opt-in: install and start the Windows OpenSSH Server so other machines can connect to this one over SSH (opens inbound TCP 22). Idempotent; uninstalling closes it again.",
+    "notes": [
+        "Install from an ELEVATED shell (e.g. 'sudo scoop install MarkMichaelis/OpenSSHServer'): adding the Windows feature, changing the sshd service and opening the firewall need administrator rights. A run that has nothing to change needs none.",
+        "Connect from another machine with: ssh <user>@<this machine>. Sessions start in PowerShell 7 when it is installed machine-wide, otherwise in cmd.exe.",
+        "Sign in with your Windows password or an SSH key. Keys for an administrator account go in C:\\ProgramData\\ssh\\administrators_authorized_keys, not ~\\.ssh\\authorized_keys.",
+        "Uninstalling stops sshd, sets it Disabled and disables the 'OpenSSH-Server-In-TCP' firewall rule; the Windows feature, host keys and sshd_config stay."
+    ],
+    "version": "1.00.000",
+    "url": [
+        "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/OpenSSHServer.ps1"
+    ],
+    "installer": {
+        "script": [
+            "& \"$dir\\OpenSSHServer.ps1\""
+        ]
+    },
+    "uninstaller": {
+        "script": [
+            "if (((Get-PSCallStack).Command -contains 'update_app') -or (Get-Variable -Name old_version -ErrorAction SilentlyContinue)) { Write-Host 'scoop update in progress: skipping uninstaller (#401).'; return }",
+            "& \"$dir\\OpenSSHServer.ps1\" -Uninstall"
+        ]
+    }
+}
