@@ -41,21 +41,10 @@ Describe 'PowerShellSetup.ps1 PowerShell Gallery modules' -Tag 'Light' {
         $script:ParseErrors | Should -BeNullOrEmpty
     }
 
-    It 'installs the Az rollup module from the PowerShell Gallery for all users' {
-        # Az.Accounts, Az.Compute, Az.Resources and Az.Security all come from
-        # the rollup, at matching versions.
-        $az = @($script:ModuleInstalls | Where-Object Name -eq 'Az')
-        $az | Should -HaveCount 1 -Because 'PowerShellSetup.ps1 must install the Az rollup module exactly once'
-        $az[0].Repository | Should -Be 'PSGallery'
-        $az[0].Scope | Should -Be 'AllUsers' -Because 'every other module in PowerShellSetup.ps1 installs for all users'
-    }
-
-    It 'does not force-reinstall Az on every run' {
-        # README idempotency contract: no unconditional `Install-Module -Force`.
-        # Az is about 80 sub-modules; -Force would re-download all of them on
-        # every PowerShellCore / PowerShellWindows install or update.
-        $az = @($script:ModuleInstalls | Where-Object Name -eq 'Az')
-        $az | Should -HaveCount 1
-        $az[0].Force | Should -BeFalse
+    It 'leaves Az to its own package in the PowerShell bundle (#582)' {
+        # Az is the 'Az PowerShell module' companion of PowerShellCore and
+        # PowerShellCorePreview in os\PowerShell.ps1, so it can be turned off
+        # on its own. Installing it here too would make that switch a no-op.
+        @($script:ModuleInstalls | Where-Object Name -eq 'Az') | Should -HaveCount 0
     }
 }
