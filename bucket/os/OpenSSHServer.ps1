@@ -29,9 +29,12 @@
     change needs an elevated session; without one the run fails before
     changing anything and names what it would change.
 
-    Uninstall closes port 22 again: it stops sshd and sets it Disabled,
-    disables the firewall rule and removes the DefaultShell this package set.
-    It leaves the Windows feature, host keys and sshd_config in place.
+    Install replaces a DefaultShell set to anything else.
+
+    Uninstall closes port 22 again: it disables the firewall rule, sets sshd
+    to Disabled, removes the DefaultShell this package set and, last, stops
+    sshd -- last because stopping it can drop the SSH session the uninstall
+    runs in. It leaves the Windows feature, host keys and sshd_config.
 
 .PARAMETER Uninstall
     Stop accepting SSH connections instead of installing.
@@ -167,14 +170,15 @@ function Get-OpenSSHServerUninstallChange {
         [Parameter(Mandatory)][object]$State,
         [AllowNull()][AllowEmptyString()][string]$ShellPath
     )
+    # Stopping sshd can end the SSH session an uninstall runs in, and the
+    # script with it. So everything that keeps port 22 shut across a reboot
+    # goes first, and the stop goes last.
     $changes = [System.Collections.Generic.List[string]]::new()
-    if ($State.ServiceInstalled) {
-        if ($State.Status -ne 'Stopped') { $changes.Add('Stop') }
-        if ($State.StartType -ne 'Disabled') { $changes.Add('Disable') }
-    }
     if ($State.FirewallRuleEnabled) { $changes.Add('FirewallDisable') }
+    if ($State.ServiceInstalled -and $State.StartType -ne 'Disabled') { $changes.Add('Disable') }
     # Only the shell this package sets; one set by hand is the owner's.
     if ($ShellPath -and $State.DefaultShell -and $State.DefaultShell -eq $ShellPath) { $changes.Add('RemoveDefaultShell') }
+    if ($State.ServiceInstalled -and $State.Status -ne 'Stopped') { $changes.Add('Stop') }
     return $changes.ToArray()
 }
 

@@ -43,6 +43,91 @@ BeforeAll {
     }
 }
 
+Describe 'Get-OpenSSHServerState' -Tag 'Light' {
+    BeforeAll {
+        # The real NetSecurity enum, not a string: its False is a non-zero
+        # value, so [bool]$rule.Enabled is $true for a DISABLED rule.
+        Import-Module NetSecurity
+        $script:EnabledType = [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetSecurity.Enabled]
+    }
+
+    It 'reads a running, automatic sshd, an enabled rule and the default shell' {
+        Mock Get-Service { [pscustomobject]@{ StartType = [System.ServiceProcess.ServiceStartMode]::Automatic; Status = 'Running' } }
+        Mock Get-NetFirewallRule { [pscustomobject]@{ Enabled = $script:EnabledType::True } }
+        Mock Get-ItemProperty { [pscustomobject]@{ DefaultShell = $script:Pwsh } }
+
+        $state = Get-OpenSSHServerState
+        $state.ServiceInstalled | Should -BeTrue
+        $state.StartType | Should -Be 'Automatic'
+        $state.Status | Should -Be 'Running'
+        $state.FirewallRule | Should -BeTrue
+        $state.FirewallRuleEnabled | Should -BeTrue
+        $state.DefaultShell | Should -Be $script:Pwsh
+    }
+
+    It 'reads a disabled firewall rule as disabled' {
+        Mock Get-Service { $null }
+        Mock Get-NetFirewallRule { [pscustomobject]@{ Enabled = $script:EnabledType::False } }
+        Mock Get-ItemProperty { $null }
+
+        $state = Get-OpenSSHServerState
+        $state.FirewallRule | Should -BeTrue
+        $state.FirewallRuleEnabled | Should -BeFalse
+    }
+
+    It 'reads a machine with no sshd, no rule and no OpenSSH key as having nothing' {
+        Mock Get-Service { $null }
+        Mock Get-NetFirewallRule { $null }
+        Mock Get-ItemProperty { $null }
+
+        $state = Get-OpenSSHServerState
+        $state.ServiceInstalled | Should -BeFalse
+        $state.FirewallRule | Should -BeFalse
+        $state.FirewallRuleEnabled | Should -BeFalse
+        $state.DefaultShell | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-SshServerShellPath' -Tag 'Light' {
+    It 'returns the machine-wide pwsh when it exists' {
+        $pwsh = Join-Path $TestDrive 'PowerShell\7\pwsh.exe'
+        New-Item -ItemType File -Path $pwsh -Force | Out-Null
+        Mock Get-SshServerShellCandidate { $pwsh }
+        Get-SshServerShellPath | Should -Be $pwsh
+    }
+
+    It 'returns nothing when it does not, so sessions keep cmd.exe' {
+        Mock Get-SshServerShellCandidate { Join-Path $TestDrive 'missing\pwsh.exe' }
+        Get-SshServerShellPath | Should -BeNullOrEmpty
+    }
+
+    It 'points at PowerShell 7 under Program Files, never a Store or per-user copy' {
+        Get-SshServerShellCandidate | Should -Be (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')
+    }
+}
+
+Describe 'Set-SshServerDefaultShell / Remove-SshServerDefaultShell' -Tag 'Light' {
+    BeforeEach {
+        Mock Test-Path { $false }
+        Mock New-Item { }
+        Mock New-ItemProperty { }
+        Mock Remove-ItemProperty { }
+    }
+
+    It 'creates the OpenSSH key when missing and writes DefaultShell as a string' {
+        Set-SshServerDefaultShell -Path $script:Pwsh
+        Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\SOFTWARE\OpenSSH' }
+        Should -Invoke New-ItemProperty -Times 1 -Exactly -ParameterFilter {
+            $Path -eq 'HKLM:\SOFTWARE\OpenSSH' -and $Name -eq 'DefaultShell' -and $Value -eq $script:Pwsh -and $PropertyType -eq 'String'
+        }
+    }
+
+    It 'removes only the DefaultShell value' {
+        Remove-SshServerDefaultShell
+        Should -Invoke Remove-ItemProperty -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\SOFTWARE\OpenSSH' -and $Name -eq 'DefaultShell' }
+    }
+}
+
 Describe 'Get-OpenSSHServerInstallChange' -Tag 'Light' {
     It 'asks for nothing when sshd runs automatically, port 22 is open and pwsh is the shell' {
         Get-OpenSSHServerInstallChange -State (New-TestState) -ShellPath $script:Pwsh | Should -BeNullOrEmpty
@@ -162,6 +247,17 @@ Describe 'Install-OpenSSHServer' -Tag 'Light' {
         }
     }
 
+    It 'writes no DefaultShell when pwsh is not installed' {
+        Mock Get-SshServerShellPath { $null }
+        Mock Get-OpenSSHServerState { New-TestState -Status 'Stopped' -DefaultShell '' }
+        Mock Test-IsElevated { $true }
+
+        Install-OpenSSHServer
+
+        Should -Invoke Start-Service -Times 1 -Exactly
+        Should -Invoke Set-SshServerDefaultShell -Times 0 -Exactly
+    }
+
     It 'enables the existing firewall rule when it is disabled' {
         Mock Get-OpenSSHServerState { New-TestState -FirewallRuleEnabled $false }
         Mock Test-IsElevated { $true }
@@ -174,9 +270,11 @@ Describe 'Install-OpenSSHServer' -Tag 'Light' {
 }
 
 Describe 'Get-OpenSSHServerUninstallChange' -Tag 'Light' {
-    It 'stops and disables sshd, closes the firewall rule and removes the shell it set' {
+    It 'closes the firewall rule, disables sshd and removes the shell it set, and stops sshd last' {
+        # Stopping sshd can end the SSH session an uninstall runs in, so
+        # everything that keeps port 22 shut across a reboot comes first.
         Get-OpenSSHServerUninstallChange -State (New-TestState) -ShellPath $script:Pwsh |
-            Should -Be @('Stop', 'Disable', 'FirewallDisable', 'RemoveDefaultShell')
+            Should -Be @('FirewallDisable', 'Disable', 'RemoveDefaultShell', 'Stop')
     }
 
     It 'asks for nothing when there is no sshd and no rule' {
@@ -215,6 +313,22 @@ Describe 'Uninstall-OpenSSHServer' -Tag 'Light' {
         Should -Invoke Set-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'sshd' -and $StartupType -eq 'Disabled' }
         Should -Invoke Disable-NetFirewallRule -Times 1 -Exactly -ParameterFilter { $Name -eq 'OpenSSH-Server-In-TCP' }
         Should -Invoke Remove-SshServerDefaultShell -Times 1 -Exactly
+    }
+
+    It 'stops sshd only after the firewall rule and the start type are shut' {
+        $script:calls = [System.Collections.Generic.List[string]]::new()
+        Mock Disable-NetFirewallRule { $script:calls.Add('FirewallDisable') }
+        Mock Set-Service { $script:calls.Add('Disable') }
+        Mock Remove-SshServerDefaultShell { $script:calls.Add('RemoveDefaultShell') }
+        Mock Stop-Service { $script:calls.Add('Stop') }
+        Mock Get-OpenSSHServerState { New-TestState }
+        Mock Test-IsElevated { $true }
+
+        Uninstall-OpenSSHServer
+
+        $script:calls[-1] | Should -Be 'Stop'
+        $script:calls.IndexOf('Stop') | Should -BeGreaterThan $script:calls.IndexOf('FirewallDisable')
+        $script:calls.IndexOf('Stop') | Should -BeGreaterThan $script:calls.IndexOf('Disable')
     }
 
     It 'is a no-op, needing no elevation, when nothing is left to undo' {

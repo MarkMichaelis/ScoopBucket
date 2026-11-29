@@ -6,9 +6,10 @@
         "Install from an ELEVATED shell (e.g. 'sudo scoop install MarkMichaelis/OpenSSHServer'): adding the Windows feature, changing the sshd service and opening the firewall need administrator rights. A run that has nothing to change needs none.",
         "Connect from another machine with: ssh <user>@<this machine>. Sessions start in PowerShell 7 when it is installed machine-wide, otherwise in cmd.exe.",
         "Sign in with your Windows password or an SSH key. Keys for an administrator account go in C:\\ProgramData\\ssh\\administrators_authorized_keys, not ~\\.ssh\\authorized_keys.",
-        "Uninstalling stops sshd, sets it Disabled and disables the 'OpenSSH-Server-In-TCP' firewall rule; the Windows feature, host keys and sshd_config stay."
+        "Installing replaces an existing OpenSSH DefaultShell with PowerShell 7. The 'OpenSSH-Server-In-TCP' firewall rule keeps the network profiles Windows gives it; check them with 'Get-NetFirewallRule -Name OpenSSH-Server-In-TCP | Select-Object Profile' if a connection is refused.",
+        "Uninstalling disables the firewall rule and sets sshd to Disabled, then stops sshd, which drops an SSH session it is run from. The Windows feature, host keys and sshd_config stay."
     ],
-    "version": "1.00.000",
+    "version": "1.01.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/OpenSSHServer.ps1"
     ],
