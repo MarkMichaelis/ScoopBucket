@@ -49,6 +49,23 @@ Describe 'PowerShell bundle: Az PowerShell module declaration (#582)' -Tag 'Ligh
         $text | Should -Match 'Test-IsElevated'
     }
 
+    It 'calls every command in the per-host script by its module-qualified name' {
+        # Windows PowerShell 5.1 started -NoProfile autoloads even Join-Path,
+        # and a module on the machine path that also exports one (IntelliTect.File
+        # on GlobetrotterX1) won the lookup, failed to load, and failed the
+        # install. A qualified name loads only the named module.
+        $perHost = $script:Package.CustomInstallScript.Ast.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left.Extent.Text -eq '$perHost'
+        }, $true) | Select-Object -First 1
+        $perHost | Should -Not -BeNullOrEmpty -Because 'the install runs a $perHost scriptblock inside each host'
+        $names = @($perHost.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+        $names | Should -Not -BeNullOrEmpty
+        @($names | Where-Object { $_ -notmatch '\\' }) | Should -BeNullOrEmpty -Because 'an unqualified name can resolve to another module''s command'
+    }
+
     It 'targets both PowerShell 7 and Windows PowerShell 5.1' {
         $text = $script:Package.CustomInstallScript.ToString()
         $text | Should -Match 'PowerShell\\7\\pwsh\.exe'

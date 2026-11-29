@@ -37,27 +37,30 @@ $Packages = [Package[]]@(
             }
             # Runs inside each host, so Install-Module writes that host's own
             # all-users folder.
+            # Every command is module-qualified: Windows PowerShell 5.1 started
+            # -NoProfile autoloads even Join-Path, and another module exporting a
+            # command of the same name (IntelliTect.File) can win that lookup.
             $perHost = {
                 $ErrorActionPreference = 'Stop'
                 $ProgressPreference = 'SilentlyContinue'
                 if ($PSVersionTable.PSEdition -eq 'Desktop') {
                     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-                    if (-not (Get-PackageProvider -ListAvailable -Name NuGet -ErrorAction SilentlyContinue)) {
-                        Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope AllUsers -Force | Out-Null
+                    if (-not (PackageManagement\Get-PackageProvider -ListAvailable -Name NuGet -ErrorAction SilentlyContinue)) {
+                        PackageManagement\Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope AllUsers -Force | Microsoft.PowerShell.Core\Out-Null
                     }
-                    $modules = Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'
+                    $modules = Microsoft.PowerShell.Management\Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'
                 } else {
-                    $modules = Join-Path $env:ProgramFiles 'PowerShell\Modules'
+                    $modules = Microsoft.PowerShell.Management\Join-Path $env:ProgramFiles 'PowerShell\Modules'
                 }
-                $installed = Get-ChildItem -Path (Join-Path $modules 'Az') -Directory -ErrorAction SilentlyContinue |
-                    ForEach-Object { $_.Name -as [version] } | Where-Object { $_ } | Sort-Object -Descending | Select-Object -First 1
-                $latest = Find-Module -Name Az -Repository PSGallery
+                $installed = Microsoft.PowerShell.Management\Get-ChildItem -Path (Microsoft.PowerShell.Management\Join-Path $modules 'Az') -Directory -ErrorAction SilentlyContinue |
+                    Microsoft.PowerShell.Core\ForEach-Object { $_.Name -as [version] } | Microsoft.PowerShell.Core\Where-Object { $_ } | Microsoft.PowerShell.Utility\Sort-Object -Descending | Microsoft.PowerShell.Utility\Select-Object -First 1
+                $latest = PowerShellGet\Find-Module -Name Az -Repository PSGallery
                 if (-not $installed -or [version]$latest.Version -gt $installed) {
                     "Installing Az $($latest.Version) for $($PSVersionTable.PSEdition) PowerShell $($PSVersionTable.PSVersion) (all users)"
                     # -Force only suppresses the untrusted-repository and NuGet
                     # prompts so an unattended run never blocks; the version
                     # check above is what keeps a re-run from reinstalling.
-                    Install-Module -Name Az -RequiredVersion $latest.Version -Repository PSGallery -Scope AllUsers -AllowClobber -Force
+                    PowerShellGet\Install-Module -Name Az -RequiredVersion $latest.Version -Repository PSGallery -Scope AllUsers -AllowClobber -Force
                 } else {
                     "Az $installed is current for $($PSVersionTable.PSEdition) PowerShell $($PSVersionTable.PSVersion)"
                 }
