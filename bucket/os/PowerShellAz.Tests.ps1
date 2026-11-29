@@ -52,28 +52,73 @@ Describe 'PowerShell bundle: Az PowerShell module declaration (#582)' -Tag 'Ligh
     }
 }
 
+
 Describe 'PowerShell bundle: Az PowerShell module VerifyScript (#582)' -Tag 'Light', 'Bundle' {
 
     BeforeEach {
         $script:SavedProgramFiles = $env:ProgramFiles
         $env:ProgramFiles = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        function script:Add-Folder([string]$Relative) { New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles $Relative) -Force | Out-Null }
+        function script:Add-Pwsh { Add-Folder 'PowerShell\7'; Set-Content -LiteralPath (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe') -Value '' }
     }
     AfterEach { $env:ProgramFiles = $script:SavedProgramFiles }
 
-    It 'is false when Az is in neither all-users module folder' {
+    It 'is false when PowerShell 7 is present and Az is in neither all-users module folder' {
+        Add-Pwsh
         & $script:Package.VerifyScript $script:Package | Should -BeFalse
     }
 
     It 'is false when Az is only in the PowerShell 7 folder' {
-        New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles 'PowerShell\Modules\Az\14.0.0') -Force | Out-Null
+        Add-Pwsh; Add-Folder 'PowerShell\Modules\Az\14.0.0'
         & $script:Package.VerifyScript $script:Package | Should -BeFalse -Because 'Windows PowerShell 5.1 ships with Windows and must get Az too'
     }
 
     It 'is true when Az is in both all-users module folders' {
-        foreach ($f in 'PowerShell\Modules\Az\14.0.0', 'WindowsPowerShell\Modules\Az\14.0.0') {
-            New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles $f) -Force | Out-Null
-        }
+        Add-Pwsh; Add-Folder 'PowerShell\Modules\Az\14.0.0'; Add-Folder 'WindowsPowerShell\Modules\Az\14.0.0'
         & $script:Package.VerifyScript $script:Package | Should -BeTrue
+    }
+
+    It 'does not ask for the PowerShell 7 folder when no PowerShell 7 is installed' {
+        Add-Folder 'WindowsPowerShell\Modules\Az\14.0.0'
+        & $script:Package.VerifyScript $script:Package | Should -BeTrue -Because 'the install only targets hosts that exist'
+    }
+}
+
+Describe 'PowerShell bundle: Az PowerShell module install and update gates (#582)' -Tag 'Light', 'Bundle' {
+
+    BeforeEach {
+        $script:SavedProgramFiles = $env:ProgramFiles
+        $env:ProgramFiles = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        # Stand-in package: records whether the update reran the install.
+        $script:Calls = [System.Collections.Generic.List[string]]::new()
+        $calls = $script:Calls
+        $script:Fake = [pscustomobject]@{ Name = 'Az PowerShell module'; CustomInstallScript = { $calls.Add('install') }.GetNewClosure() }
+    }
+    AfterEach { $env:ProgramFiles = $script:SavedProgramFiles }
+
+    It 'refuses to install unelevated, naming the fix' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-IsElevated { $false }
+        { & $script:Package.CustomInstallScript $script:Package } | Should -Throw '*elevated*'
+    }
+
+    It 'updates nothing when Az is in no host (deselected or never installed)' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-IsElevated { $true }
+        & $script:Package.PostUpdateScript $script:Fake
+        $script:Calls | Should -HaveCount 0 -Because 'Update-Package must not install Az on a machine that does not have it'
+    }
+
+    It 'warns instead of failing when an update runs unelevated' {
+        New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles 'PowerShell\Modules\Az\14.0.0') -Force | Out-Null
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-IsElevated { $false }
+        { & $script:Package.PostUpdateScript $script:Fake 3>$null } | Should -Not -Throw
+        $script:Calls | Should -HaveCount 0
+    }
+
+    It 'reruns the install when Az is present and the session is elevated' {
+        New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules\Az\14.0.0') -Force | Out-Null
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-IsElevated { $true }
+        & $script:Package.PostUpdateScript $script:Fake
+        $script:Calls | Should -Be @('install')
     }
 }
 
@@ -83,10 +128,13 @@ Describe 'PowerShell bundle: Az PowerShell module real install (#582)' -Tag 'Ins
         & $script:Package.CustomInstallScript $script:Package
         & $script:Package.VerifyScript $script:Package | Should -BeTrue
 
-        $folders = 'PowerShell\Modules\Az', 'WindowsPowerShell\Modules\Az' | ForEach-Object { Join-Path $env:ProgramFiles $_ }
-        $before = $folders | ForEach-Object { @(Get-ChildItem $_ -Directory).Name -join ',' }
+        # Install-Module -Force over the same version rewrites the files, so a
+        # missing version gate shows up as new timestamps, not new folders.
+        $manifests = 'PowerShell\Modules\Az', 'WindowsPowerShell\Modules\Az' |
+            ForEach-Object { Get-ChildItem (Join-Path $env:ProgramFiles $_) -Recurse -Filter 'Az.psd1' -ErrorAction SilentlyContinue }
+        $before = $manifests | ForEach-Object { "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)" }
         & $script:Package.CustomInstallScript $script:Package
-        $after = $folders | ForEach-Object { @(Get-ChildItem $_ -Directory).Name -join ',' }
+        $after = $manifests | ForEach-Object { $_.Refresh(); "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)" }
         $after | Should -Be $before -Because 'a re-run installs nothing when Az is current'
     }
 }
