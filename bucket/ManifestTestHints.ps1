@@ -54,7 +54,7 @@
                                     Script = {
                                         $sshd = Get-Service sshd -ErrorAction SilentlyContinue
                                         $rule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
-                                        $sshd.Status -eq 'Running' -and $sshd.StartType -eq 'Automatic' -and [string]$rule.Enabled -eq 'True'
+                                        ($sshd.Status -eq 'Running') -and ([string]$sshd.StartType -in @('Automatic', 'AutomaticDelayedStart')) -and ([string]$rule.Enabled -eq 'True')
                                     }
                                     Reason = "Opens inbound TCP 22, so it runs only by hand on a machine meant to accept SSH. Uninstalling stops sshd, which would cut off a test run over SSH, so an installed server is kept." }
     RemapShiftLockToWindowsKey = @{ Verify = 'Custom'; Script = {
