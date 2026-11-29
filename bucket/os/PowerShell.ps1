@@ -18,10 +18,30 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 
 $Packages = [Package[]]@(
     # PowerShell 7, the default pwsh.
-    [Package]@{ Name = 'PowerShellCore'; Installer = 'scoop'; Id = 'MarkMichaelis/PowerShellCore' }
+    [Package]@{ Name = 'PowerShellCore'; Installer = 'scoop'; Id = 'MarkMichaelis/PowerShellCore'; Companions = @('Az PowerShell module') }
     # Installs side by side with PowerShellCore; making it the default pwsh
     # is #570.
-    [Package]@{ Name = 'PowerShellCorePreview'; Installer = 'scoop'; Id = 'MarkMichaelis/PowerShellCorePreview'; Default = $false }
+    [Package]@{ Name = 'PowerShellCorePreview'; Installer = 'scoop'; Id = 'MarkMichaelis/PowerShellCorePreview'; Default = $false; Companions = @('Az PowerShell module') }
+    # Azure PowerShell (#582): a companion of both PowerShell 7 editions, which
+    # share the AllUsers module folder, so one install serves both. On by
+    # default (owner's call), and can be turned off on its own.
+    [Package]@{
+        Name        = 'Az PowerShell module'
+        Installer   = 'custom'
+        UpdateMode  = 'Reinstall'  # the install script installs or upgrades; VerifyScript gates it.
+        Notes       = 'The Az rollup (Az.Accounts, Az.Compute, Az.Resources, ... about 80 modules) from the PowerShell Gallery, for all users. Installed under PowerShell 7, so it lands in $env:ProgramFiles\PowerShell\Modules, which PowerShell 7 and 7-preview both load from (Windows PowerShell 5.1 does not). Moved out of developer\PowerShellSetup.ps1 so it can be deselected (#582). Re-runs install only when the gallery has a newer version than the newest installed one, so a second run downloads nothing; older versions stay side by side, as Install-Module leaves them.'
+        CustomInstallScript = {
+            $installed = Get-Module -ListAvailable -Name Az | Sort-Object Version -Descending | Select-Object -First 1
+            $latest = Find-Module -Name Az -Repository PSGallery -ErrorAction Stop
+            if (-not $installed -or [version]$latest.Version -gt $installed.Version) {
+                # -Force only suppresses the untrusted-repository and NuGet
+                # provider prompts (#582: never block unattended); the version
+                # check above is what keeps a re-run from reinstalling.
+                Install-Module -Name Az -RequiredVersion $latest.Version -Repository PSGallery -Scope AllUsers -AllowClobber -Force -ErrorAction Stop
+            }
+        }
+        VerifyScript = { [bool](Get-Module -ListAvailable -Name Az) }
+    }
     # Windows ships PowerShell 5.1; this sets up its modules and profile.
     [Package]@{ Name = 'Windows PowerShell 5.1 modules'; Installer = 'scoop'; Id = 'MarkMichaelis/PowerShellWindows'; Default = $false }
 )
