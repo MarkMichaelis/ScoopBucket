@@ -121,14 +121,14 @@ Describe 'The picker shows the owner''s outline (#563)' -Tag 'Light', 'Picker' {
             Test-Checked $ps.Children[2] | Should -BeFalse
         }
 
-        It 'shows the Az module under both PowerShell 7 editions, on with PowerShellCore (#582)' {
+        It 'shows the Az module under every PowerShell edition, on with PowerShellCore (#582)' {
             $ps = $script:OS.Children[1]
             $az = $null
-            foreach ($edition in 'PowerShellCore', 'PowerShellCorePreview') {
+            foreach ($edition in 'PowerShellCore', 'PowerShellCorePreview', 'Windows PowerShell 5.1 modules') {
                 $sub = Get-Child (Get-Child $ps $edition) 'Az PowerShell module'
                 $sub | Should -Not -BeNullOrEmpty -Because "$edition lists Az as a sub-item"
                 $sub.Role | Should -Be 'Companion'
-                if ($az) { $sub.Identity | Should -Be $az.Identity -Because 'one Az install serves both editions' }
+                if ($az) { $sub.Identity | Should -Be $az.Identity -Because 'one Az install serves every host' }
                 $az = $sub
             }
             Test-Checked $az | Should -BeTrue -Because 'Az is on by default (owner, #582)'
