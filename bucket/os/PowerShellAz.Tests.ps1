@@ -22,8 +22,12 @@ BeforeDiscovery {
 
 BeforeAll {
     $scoopBucketPsd1 = Join-Path $PSScriptRoot '..\..\module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1'
-    if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else { Import-Module MarkMichaelis.ScoopBucket -Force }
-    $script:M = Get-Module MarkMichaelis.ScoopBucket
+    # Unload any other copy (a profile or another clone may have loaded one),
+    # so this file's copy is the only one and Mock -ModuleName resolves to it.
+    Get-Module MarkMichaelis.ScoopBucket | Remove-Module -Force
+    $imported = if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force -PassThru } else { Import-Module MarkMichaelis.ScoopBucket -Force -PassThru }
+    # -PassThru also returns the nested class modules; keep the module itself.
+    $script:M = @($imported | Where-Object Name -EQ 'MarkMichaelis.ScoopBucket')[0]
     $script:Package = & $script:M {
         param($bundle) Get-BundlePackageObjects -BundlePath $bundle | Where-Object Name -EQ 'Az PowerShell module'
     } (Join-Path $PSScriptRoot 'PowerShell.ps1')
