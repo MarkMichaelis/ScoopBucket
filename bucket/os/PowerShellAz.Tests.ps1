@@ -33,8 +33,12 @@ BeforeAll {
         param($bundle) Get-BundlePackageObjects -BundlePath $bundle | Where-Object Name -EQ 'Az PowerShell module'
     } (Join-Path $PSScriptRoot 'PowerShell.ps1')
 
-    function script:Add-Az([string]$Version, [string]$Root = 'PowerShell\Modules') {
-        New-Item -ItemType Directory -Path (Join-Path $env:ProgramFiles "$Root\Az\$Version") -Force | Out-Null
+    # A complete install has Az.psd1 in its version folder; -Partial leaves it
+    # out, as an interrupted install would.
+    function script:Add-Az([string]$Version, [string]$Root = 'PowerShell\Modules', [switch]$Partial) {
+        $dir = Join-Path $env:ProgramFiles "$Root\Az\$Version"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        if (-not $Partial) { Set-Content -LiteralPath (Join-Path $dir 'Az.psd1') -Value '@{}' }
     }
 }
 
@@ -62,10 +66,42 @@ Describe 'PowerShell bundle: Az PowerShell module install (#582)' -Tag 'Light', 
     }
     AfterEach { $env:ProgramFiles = $script:SavedProgramFiles }
 
-    It 'refuses to install unelevated, naming the fix' {
+    It 'refuses to install unelevated when Az is missing, naming the fix' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Test-IsElevated { $false }
         { & $script:Package.CustomInstallScript $script:Package } | Should -Throw '*elevated*'
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-Module -Times 0 -Exactly
+    }
+
+    It 'succeeds unelevated when Az is already current: nothing to do is not a failure' {
+        # Az is on by default under PowerShellCore, so a normal-window
+        # Install-Package must not mark a current Az Failed.
+        Add-Az '17.0.0'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-IsElevated { $false }
+        { & $script:Package.CustomInstallScript $script:Package } | Should -Not -Throw
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-Module -Times 0 -Exactly
+    }
+
+    It 'keeps an installed Az and warns when the gallery cannot be reached' {
+        Add-Az '17.0.0'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Find-Module { throw 'offline' }
+        { & $script:Package.CustomInstallScript $script:Package 3>$null } | Should -Not -Throw
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-Module -Times 0 -Exactly
+    }
+
+    It 'fails when the gallery cannot be reached and Az is missing' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Find-Module { throw 'offline' }
+        { & $script:Package.CustomInstallScript $script:Package } | Should -Throw '*offline*'
+    }
+
+    It 'fails when Install-Module fails' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Install-Module { throw 'gallery refused' }
+        { & $script:Package.CustomInstallScript $script:Package } | Should -Throw '*gallery refused*'
+    }
+
+    It 'repairs a partial install: a version folder without Az.psd1 does not count' {
+        Add-Az '17.0.0' -Partial
+        & $script:Package.CustomInstallScript $script:Package
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-Module -Times 1 -Exactly
     }
 
     It 'installs the gallery''s Az for all users when none is installed' {
@@ -82,7 +118,8 @@ Describe 'PowerShell bundle: Az PowerShell module install (#582)' -Tag 'Light', 
     }
 
     It 'installs nothing when the newest installed Az is current (twice-runnable)' {
-        Add-Az '16.1.0'; Add-Az '17.0.0'
+        # 9.0.0 sorts after 17.0.0 as a string, so this fails if the gate stops comparing versions.
+        Add-Az '17.0.0'; Add-Az '9.0.0'
         & $script:Package.CustomInstallScript $script:Package
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-Module -Times 0 -Exactly
     }
@@ -108,6 +145,11 @@ Describe 'PowerShell bundle: Az PowerShell module VerifyScript (#582)' -Tag 'Lig
 
     It 'is false when Az is only in Windows PowerShell 5.1''s folder' {
         Add-Az '17.0.0' 'WindowsPowerShell\Modules'
+        & $script:Package.VerifyScript $script:Package | Should -BeFalse
+    }
+
+    It 'is false when PowerShell 7''s Az folder holds only a partial install' {
+        Add-Az '17.0.0' -Partial
         & $script:Package.VerifyScript $script:Package | Should -BeFalse
     }
 
