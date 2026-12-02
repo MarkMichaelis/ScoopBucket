@@ -375,11 +375,21 @@ Register-ArgumentCompleter -Native -CommandName agy -ScriptBlock {
         }
     }
     & "$PSScriptRoot\SharedPackages.ps1" -Name 'GitHub Copilot CLI'
-    # Grok Bot (winget xAI.GrokBot), xAI's Windows desktop app, is
-    # deliberately NOT installed here (owner decision, #507). As checked on
-    # 2026-11-08, x.ai/grok offers only iOS, Android and Grok Bot downloads
-    # (no Windows chat app), and x.ai/bot sells Grok Bot as a paid agent
-    # product (Premium and up).
+    # Grok Bot (winget xAI.GrokBot), xAI's Windows desktop app. #507 left it
+    # out; the owner reversed that in #588. xAI ships no Windows Grok chat
+    # app (docs.grok.com lists web, iOS and Android only, checked
+    # 2026-12-02), so Grok Bot is the only xAI desktop app. It is a paid
+    # agent product (Premium and up). The winget manifest declares a nullsoft
+    # installer with Scope: user and no machine variant, so Scope='user' is
+    # required, as for Antigravity (#433).
+    [Package]@{
+        Name      = 'Grok Bot'
+        Installer = 'winget'
+        Id        = 'xAI.GrokBot'
+        Scope     = 'user'
+        Notes     = 'Grok Bot, xAI''s desktop agent app (x.ai/bot), winget xAI.GrokBot (publisher xAI). User-scope nullsoft only, installs to %LocalAppData%\Programs\Grok Bot. Requires a paid Grok plan (Premium and up). There is no Windows Grok chat app; use grok.com for chat.'
+        CISkip    = 'Wraps winget xAI.GrokBot, a user-scope nullsoft installer not yet validated on a headless Server runner.'
+    }
     [Package]@{
         Name        = 'Grok CLI'
         Installer   = 'winget'
