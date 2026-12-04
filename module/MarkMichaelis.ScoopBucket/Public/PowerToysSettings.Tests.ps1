@@ -288,6 +288,7 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
         Test-Path $script:shared | Should -BeFalse
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess -Times 0 -Exactly
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Write-Warning -ParameterFilter { $Message -match 'not synced' }
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess -Times 1 -Exactly
     }
 
     It 'warns, naming it, when an old link''s folder is superseded by the existing shared one' {
@@ -313,6 +314,7 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
         LinkTarget | Should -BeNullOrEmpty
         (Get-Content (Join-Path $script:live 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'local remap'
         Test-Path $script:shared | Should -BeFalse
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess -Times 1 -Exactly
     }
 
     It 'does nothing without Dropbox' {
