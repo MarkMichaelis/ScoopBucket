@@ -1,0 +1,19 @@
+{
+    "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+    "homepage": "https://github.com/MarkMichaelis/ScoopBucket",
+    "description": "Turn on Windows sudo in inline mode, so 'sudo <command>' runs elevated in the same window. Idempotent.",
+    "notes": [
+        "Install from an ELEVATED shell (Run as administrator): turning sudo on needs administrator rights. A run that has nothing to change needs none.",
+        "Needs Windows 11 24H2 or later, which ships sudo.exe; on an older build it does nothing.",
+        "Uninstalling leaves sudo on; turn it off with 'sudo config --enable disable' from an elevated shell."
+    ],
+    "version": "1.00.000",
+    "url": [
+        "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/EnableSudo.ps1"
+    ],
+    "installer": {
+        "script": [
+            "& \"$dir\\EnableSudo.ps1\""
+        ]
+    }
+}
