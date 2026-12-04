@@ -50,6 +50,53 @@ Describe 'Resolve-PowerToysBackupRoot' -Tag 'Light' {
         Resolve-PowerToysBackupRoot -OneDrive '' -UserProfile 'C:\Users\me' |
             Should -Be 'C:\Users\me\PowerToys-SettingsBackup'
     }
+
+    It 'defaults to the personal OneDrive, not $env:OneDrive (#601)' {
+        Mock Get-PersonalOneDriveRoot { 'D:\OneDrive\OneDrive - Personal' }
+        $env:OneDrive, $saved = 'D:\OneDrive\OneDrive - Work', $env:OneDrive
+        try {
+            Resolve-PowerToysBackupRoot -UserProfile 'C:\Users\me' | Should -Be 'D:\OneDrive\OneDrive - Personal\Backups\PowerToys'
+        } finally { $env:OneDrive = $saved }
+    }
+
+    It 'falls back to the user profile, not $env:OneDrive, when the profile is in no OneDrive (#601)' {
+        Mock Get-PersonalOneDriveRoot { $null }
+        $env:OneDrive, $saved = 'D:\OneDrive\OneDrive - Work', $env:OneDrive
+        try {
+            Resolve-PowerToysBackupRoot -UserProfile 'C:\Users\me' | Should -Be 'C:\Users\me\PowerToys-SettingsBackup'
+        } finally { $env:OneDrive = $saved }
+    }
+}
+
+Describe 'Get-PersonalOneDriveRoot (#601)' -Tag 'Light' {
+    BeforeAll {
+        $script:accounts = @('D:\OneDrive\OneDrive - Michaelis', 'D:\OneDrive\OneDrive - IntelliTect')
+    }
+
+    It 'picks the OneDrive account whose folder holds the PowerShell profile' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis\Documents\PowerShell\profile.ps1' -AccountFolder $script:accounts |
+            Should -Be 'D:\OneDrive\OneDrive - Michaelis'
+    }
+
+    It 'matches case-insensitively' {
+        Get-PersonalOneDriveRoot -ProfilePath 'd:\onedrive\onedrive - michaelis\Documents\PowerShell\profile.ps1' -AccountFolder $script:accounts |
+            Should -Be 'D:\OneDrive\OneDrive - Michaelis'
+    }
+
+    It 'does not match a folder that only shares a name prefix' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis2\Documents\profile.ps1' -AccountFolder $script:accounts |
+            Should -BeNullOrEmpty
+    }
+
+    It 'returns nothing when the profile is in no OneDrive' {
+        Get-PersonalOneDriveRoot -ProfilePath 'C:\Users\me\Documents\PowerShell\profile.ps1' -AccountFolder $script:accounts |
+            Should -BeNullOrEmpty
+    }
+
+    It 'ignores OneDrive accounts with no folder' {
+        Get-PersonalOneDriveRoot -ProfilePath 'C:\Users\me\Documents\profile.ps1' -AccountFolder @('', $null) |
+            Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Select-PowerToysBackupRelativePath' -Tag 'Light' {
