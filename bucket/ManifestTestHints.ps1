@@ -49,6 +49,7 @@
 
     # --- Cluster D: Custom one-liner verification --------------------------
     EnableHybernate            = @{ Verify = 'Custom'; Script = { ((powercfg /AVAILABLESLEEPSTATES) -join "`n") -match 'Hibernate' } }
+    EnableSudo                 = @{ Verify = 'Custom'; Script = { -not (Test-Path "$env:SystemRoot\System32\sudo.exe") -or [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name Enabled -ErrorAction Ignore).Enabled -gt 0 } }
     SetPowerConfiguration      = @{ Verify = 'Custom'; Script = { ((powercfg /GETACTIVESCHEME) -join "`n") -match 'Power Scheme GUID' } }
     OpenSSHServer              = @{ Verify = 'Custom'; Manual = $true; PreserveIfInstalled = $true
                                     Script = {

@@ -221,6 +221,19 @@ update; retry it immediately by running the staged
 Like `RegisterBucketModule`, no bundle depends on it. Reverse it with
 `sudo scoop uninstall UpdateBucketOnWindowsUpdate`.
 
+#### Turn on sudo
+
+Windows 11 (24H2 and later) ships `sudo` turned off, so the `sudo scoop
+install ...` lines here fail with "Sudo is disabled on this machine" until it
+is on. OS Base installs `EnableSudo`, which turns it on in inline mode (the
+elevated command runs in the same window) and leaves a mode you chose
+yourself alone. The first time, sudo is not on yet: run it from a Run as
+administrator window:
+
+```powershell
+scoop install MarkMichaelis/EnableSudo
+```
+
 #### Accept SSH connections (opt-in)
 
 `OpenSSHServer` lets other machines connect to this one over SSH. It adds the
