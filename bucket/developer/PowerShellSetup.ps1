@@ -43,6 +43,26 @@ choco install Pester -y
 # Install Scott Hanselman's Windows Terminal Copilot CLI skill
 # (sets tab title/color from inside Copilot CLI via !tab commands).
 # Repo: https://github.com/shanselman/windows-terminal-copilot-skill
+function Set-WindowsTerminalSkillProfileImport {
+    <#
+    .SYNOPSIS
+        Make the profile load the skill only inside Windows Terminal and only
+        when this account has it (#595). The profile is shared through
+        OneDrive, but the skill is cloned per account. Replaces an older
+        unguarded import line; idempotent.
+    #>
+    param([Parameter(Mandatory)][string]$ProfilePath)
+    $psd1 = '$env:USERPROFILE\.copilot\skills\windows-terminal\WindowsTerminalSkill.psd1'
+    $guarded = "if (`$env:WT_SESSION -and (Test-Path `"$psd1`")) { Import-Module `"$psd1`" }"
+    $lines = if (Test-Path -LiteralPath $ProfilePath) { @(Get-Content -LiteralPath $ProfilePath) } else { @() }
+    $kept = @($lines | Where-Object { $_ -eq $guarded -or $_ -notmatch 'WindowsTerminalSkill\.psd1' })
+    if ($kept -notcontains $guarded) { $kept += $guarded }
+    if (($kept -join "`n") -ne ($lines -join "`n")) {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $ProfilePath) -Force | Out-Null
+        Set-Content -LiteralPath $ProfilePath -Value $kept
+    }
+}
+
 if (Get-Command git -ErrorAction Ignore) {
     $skillPath = Join-Path $env:USERPROFILE '.copilot\skills\windows-terminal'
     if (Test-Path (Join-Path $skillPath '.git')) {
@@ -51,13 +71,7 @@ if (Get-Command git -ErrorAction Ignore) {
         New-Item -ItemType Directory -Path (Split-Path $skillPath -Parent) -Force | Out-Null
         git clone --quiet https://github.com/shanselman/windows-terminal-copilot-skill.git $skillPath
     }
-    $importLine = 'Import-Module "$env:USERPROFILE\.copilot\skills\windows-terminal\WindowsTerminalSkill.psd1"'
-    if (-not (Test-Path $PROFILE)) {
-        New-Item -ItemType File -Path $PROFILE -Force | Out-Null
-    }
-    if (-not (Select-String -Path $PROFILE -Pattern 'WindowsTerminalSkill\.psd1' -SimpleMatch -Quiet)) {
-        Add-Content -Path $PROFILE -Value $importLine
-    }
+    Set-WindowsTerminalSkillProfileImport -ProfilePath $PROFILE
 } else {
     Write-Warning 'git not found; skipping windows-terminal-copilot-skill install.'
 }
