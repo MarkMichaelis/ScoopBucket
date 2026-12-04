@@ -72,6 +72,12 @@ Describe 'Select-PowerToysBackupRelativePath' -Tag 'Light' {
         $kept | Should -Be @('settings.json', 'FancyZones\settings.json')
     }
 
+    It 'drops lock files PowerToys holds open while running (#596)' {
+        $paths = @('settings.json', 'settings.json.cli-lock', 'FancyZones\settings.json.lock', 'FancyZones\settings.json')
+        $kept = Select-PowerToysBackupRelativePath -RelativePath $paths
+        $kept | Should -Be @('settings.json', 'FancyZones\settings.json')
+    }
+
     It 'matches exclusion patterns case-insensitively' {
         $kept = Select-PowerToysBackupRelativePath -RelativePath @('LOGS\x.txt', 'keep.json')
         $kept | Should -Be @('keep.json')
