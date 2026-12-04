@@ -229,6 +229,19 @@ function Select-PowerToysBackupRelativePath {
     return [string[]]$kept
 }
 
+function Test-PowerToysElevated {
+    <#
+    .SYNOPSIS
+        Whether this session holds an administrator token. Wrapped so tests
+        can mock it.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Stop-PowerToysProcess {
     <#
     .SYNOPSIS
@@ -308,7 +321,13 @@ function Start-PowerToysProcess {
         return
     }
     if ($PSCmdlet.ShouldProcess($exe, 'Start PowerToys')) {
-        Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        if (Test-PowerToysElevated) {
+            # From an elevated prompt PowerToys would run as administrator;
+            # Explorer starts it as the user (#604).
+            Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$exe`"" -ErrorAction SilentlyContinue
+        } else {
+            Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        }
     }
 }
 

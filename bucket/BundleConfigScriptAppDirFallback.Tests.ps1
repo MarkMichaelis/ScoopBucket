@@ -156,7 +156,7 @@ Describe 'Bundle ConfigScript snapshot hooks under the scoop app-dir layout' -Ta
 
             { & $package.ConfigScript $package } | Should -Not -Throw
             $script:call | Should -Not -BeNullOrEmpty -Because 'the snapshot must still be restored'
-            $script:call.NoRestart | Should -BeFalse -Because 'the import restarts PowerToys (as the user) so an update does not leave it off (#604)'
+            $script:call.NoRestart | Should -BeTrue -Because 'Connect-PowerToysSharedSettings, run right after, starts PowerToys once (#604)'
             $script:call.Bound | Should -BeFalse `
                 -Because 'with no snapshot beside the bundle the hook must let Import-PowerToysSettings resolve its module-relative default (the bucket checkout)'
         }
@@ -174,7 +174,7 @@ Describe 'Bundle ConfigScript snapshot hooks under the scoop app-dir layout' -Ta
 
             { & $package.ConfigScript $package } | Should -Not -Throw
             $script:call.Bound | Should -BeTrue
-            $script:call.NoRestart | Should -BeFalse
+            $script:call.NoRestart | Should -BeTrue
             $script:call.SnapshotPath | Should -Be (Join-Path (Split-Path -Parent $staged) 'os\MarkMichaelisPowerToysSettings.jsonc')
         }
     }

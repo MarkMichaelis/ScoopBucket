@@ -253,6 +253,14 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
         (Get-Content (Join-Path $script:shared 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'local remap'
     }
 
+    It 'starts PowerToys on every path, since the import before it does not (#604)' {
+        New-LiveModule 'local remap'
+        Connect                                  # links
+        Connect                                  # already linked
+        Connect-PowerToysSharedSettings -SettingsRoot $script:live -SharedRoot '' -BackupRoot $script:backups   # no Dropbox
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess -Times 3 -Exactly
+    }
+
     It 'moves a link to another folder (the #603 experiment) to the shared folder, carrying its settings' {
         $old = Join-Path $script:root 'old-test'
         New-Item -ItemType Directory -Path $old -Force | Out-Null
