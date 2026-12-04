@@ -61,6 +61,7 @@
         'Save-Artifact',
         'Export-PowerToysSettings',
         'Import-PowerToysSettings',
+        'Connect-PowerToysSharedSettings',
         'Import-WindowsTerminalSettings',
         'Import-ClaudeCodeSettings',
         'Set-DefaultEditorVariable',

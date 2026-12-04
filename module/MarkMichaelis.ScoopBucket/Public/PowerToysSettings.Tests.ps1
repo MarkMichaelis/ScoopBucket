@@ -182,6 +182,115 @@ Describe 'Import-PowerToysSettings' -Tag 'Light', 'Module' {
         { Import-PowerToysSettings -SnapshotPath (Join-Path $TestDrive 'nope.json') -SettingsRoot $script:live } |
             Should -Throw '*snapshot not found*'
     }
+
+    It 'leaves a module folder linked to shared settings alone (#604)' {
+        $shared = Join-Path $TestDrive ('shared-' + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $shared -Force | Out-Null
+        Set-Content -Path (Join-Path $shared 'settings.json') -Value '{"zones":1}'
+        New-Item -ItemType Junction -Path (Join-Path $script:live 'FancyZones') -Target $shared | Out-Null
+
+        $result = Import-PowerToysSettings -SnapshotPath $script:snapshotPath -SettingsRoot $script:live
+
+        (Get-Content (Join-Path $shared 'settings.json') -Raw).Trim() | Should -Be '{"zones":1}'
+        $result.Files | Should -Not -Contain 'FancyZones/settings.json'
+        Test-Path (Join-Path $script:live 'settings.json') | Should -BeTrue
+    }
+}
+
+Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
+    BeforeEach {
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:live = Join-Path $script:root 'live'
+        $script:shared = Join-Path $script:root 'shared'
+        $script:backups = Join-Path $script:root 'backups'
+        New-Item -ItemType Directory -Path $script:live -Force | Out-Null
+        Mock -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-Host { }
+
+        function script:New-LiveModule([string]$Text) {
+            $dir = Join-Path $script:live 'Keyboard Manager'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            Set-Content -Path (Join-Path $dir 'default.json') -Value $Text
+        }
+        function script:Connect { Connect-PowerToysSharedSettings -SettingsRoot $script:live -SharedRoot $script:shared -BackupRoot $script:backups }
+        function script:LinkTarget { $item = Get-Item -LiteralPath (Join-Path $script:live 'Keyboard Manager') -Force; if ($item.LinkType -eq 'Junction') { @($item.Target)[0] } }
+    }
+
+    It 'seeds the shared folder from this machine when it is the first, then links' {
+        New-LiveModule 'local remap'
+        Connect
+        LinkTarget | Should -Be (Join-Path $script:shared 'Keyboard Manager')
+        (Get-Content (Join-Path $script:shared 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'local remap'
+    }
+
+    It 'lets the shared settings win on a new machine, keeping a backup of the local ones' {
+        New-Item -ItemType Directory -Path (Join-Path $script:shared 'Keyboard Manager') -Force | Out-Null
+        Set-Content -Path (Join-Path $script:shared 'Keyboard Manager\default.json') -Value 'shared remap'
+        New-LiveModule 'fresh default'
+        Connect
+        LinkTarget | Should -Be (Join-Path $script:shared 'Keyboard Manager')
+        (Get-Content (Join-Path $script:shared 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'shared remap'
+        $backup = Get-ChildItem -Path $script:backups -Recurse -Filter default.json
+        (Get-Content $backup.FullName -Raw).Trim() | Should -Be 'fresh default'
+    }
+
+    It 'links a module PowerToys has not created yet' {
+        Connect
+        LinkTarget | Should -Be (Join-Path $script:shared 'Keyboard Manager')
+        Test-Path (Join-Path $script:shared 'Keyboard Manager') -PathType Container | Should -BeTrue
+    }
+
+    It 'changes nothing, and does not stop PowerToys, when already linked' {
+        New-LiveModule 'local remap'
+        Connect
+        Connect
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess -Times 1 -Exactly
+        (Get-Content (Join-Path $script:shared 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'local remap'
+    }
+
+    It 'moves a link to another folder (the #603 experiment) to the shared folder, carrying its settings' {
+        $old = Join-Path $script:root 'old-test'
+        New-Item -ItemType Directory -Path $old -Force | Out-Null
+        Set-Content -Path (Join-Path $old 'default.json') -Value 'experiment remap'
+        New-Item -ItemType Junction -Path (Join-Path $script:live 'Keyboard Manager') -Target $old | Out-Null
+        Connect
+        LinkTarget | Should -Be (Join-Path $script:shared 'Keyboard Manager')
+        (Get-Content (Join-Path $script:shared 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'experiment remap'
+        Test-Path (Join-Path $old 'default.json') | Should -BeTrue
+    }
+
+    It 'stops PowerToys before swapping a folder and starts it again after' {
+        New-LiveModule 'local remap'
+        Connect
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess -Times 1 -Exactly
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess -Times 1 -Exactly
+    }
+
+    It 'does nothing without Dropbox' {
+        New-LiveModule 'local remap'
+        Connect-PowerToysSharedSettings -SettingsRoot $script:live -SharedRoot '' -BackupRoot $script:backups
+        LinkTarget | Should -BeNullOrEmpty
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess -Times 0 -Exactly
+    }
+}
+
+Describe 'Get-PowerToysSharedSettingsRoot (#604)' -Tag 'Light', 'Module' {
+    It 'is Profile\PowerToys in the personal Dropbox named by info.json' {
+        $info = Join-Path $TestDrive 'info.json'
+        Set-Content -Path $info -Value '{"personal":{"path":"E:\\Dropbox","host":1}}'
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Info = $info } {
+            param($Info)
+            Get-PowerToysSharedSettingsRoot -DropboxInfoPath $Info | Should -Be 'E:\Dropbox\Profile\PowerToys'
+        }
+    }
+
+    It 'is nothing when Dropbox is not installed' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Info = (Join-Path $TestDrive 'missing.json') } {
+            param($Info)
+            Get-PowerToysSharedSettingsRoot -DropboxInfoPath $Info | Should -BeNullOrEmpty
+        }
+    }
 }
 
 Describe 'Stop-PowerToysProcess' -Tag 'Light', 'Module' {
@@ -194,12 +303,18 @@ Describe 'Stop-PowerToysProcess' -Tag 'Light', 'Module' {
             [pscustomobject]@{ Id = 102; ProcessName = 'PowerToys.FancyZones' }
             [pscustomobject]@{ Id = 200; ProcessName = 'Notepad' }
         )
-        # Enumeration (by name) sees the whole family; the post-wait survivor
-        # re-query (by id) sees nothing -- the kill succeeded.
-        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { $script:fakeProcs } -ParameterFilter { $Name }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { @() } -ParameterFilter { $Id }
+        # The first listing (by name) sees the whole family; later listings
+        # (the wait) see whatever $script:remaining holds -- nothing by
+        # default: the kill succeeded.
+        $script:listings = 0
+        $script:remaining = { @() }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process {
+            $script:listings++
+            if ($script:listings -eq 1) { $script:fakeProcs } else { & $script:remaining }
+        } -ParameterFilter { $Name }
         Mock -ModuleName MarkMichaelis.ScoopBucket Stop-Process { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Wait-Process { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Start-Sleep { }
     }
 
     It 'stops the runner and its PowerToys.* helpers by id but leaves unrelated processes alone' {
@@ -211,17 +326,26 @@ Describe 'Stop-PowerToysProcess' -Tag 'Light', 'Module' {
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-Process -ParameterFilter { $Id -eq 200 } -Times 0 -Exactly
     }
 
-    It 'waits for the killed PowerToys processes to exit before returning' {
+    It 'returns only once the killed processes are gone, even when they take a moment to exit (#604)' {
+        # Killed helpers are still listed for a moment after Stop-Process; a
+        # restart in that window saw them and refused to launch PowerToys.
+        # The helper is still listed for two checks, then gone. An unrelated
+        # process that was never killed must not hold the wait.
+        $script:remaining = {
+            if ($script:listings -le 3) { @([pscustomobject]@{ Id = 101; ProcessName = 'PowerToys.Settings' }; [pscustomobject]@{ Id = 300; ProcessName = 'PowerToys.New' }) }
+            else { @([pscustomobject]@{ Id = 300; ProcessName = 'PowerToys.New' }) }
+        }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-Warning { }
+
         & $script:mod { Stop-PowerToysProcess }
 
-        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Wait-Process -Times 1 -Exactly -ParameterFilter {
-            $Id -contains 100 -and $Id -contains 101 -and $Id -contains 102 -and $Id -notcontains 200
-        }
+        $script:listings | Should -Be 4
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Write-Warning -Times 0 -Exactly
     }
 
     It 'warns when a PowerToys process survives the stop (an elevated kill refusal)' {
-        # The survivor re-query (by id) still finds the runner -- the kill was refused.
-        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { @([pscustomobject]@{ Id = 100; ProcessName = 'PowerToys' }) } -ParameterFilter { $Id }
+        # Every later listing still finds the runner -- the kill was refused.
+        $script:remaining = { @([pscustomobject]@{ Id = 100; ProcessName = 'PowerToys' }) }
         Mock -ModuleName MarkMichaelis.ScoopBucket Write-Warning { }
 
         & $script:mod { Stop-PowerToysProcess }

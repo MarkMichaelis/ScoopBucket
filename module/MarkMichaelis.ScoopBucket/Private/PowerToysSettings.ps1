@@ -11,6 +11,46 @@
 # carry between machines (which modules are enabled, every keyboard shortcut /
 # hotkey, FancyZones layouts, Keyboard Manager remaps).
 
+function Get-PowerToysSharedSettingsRoot {
+    <#
+    .SYNOPSIS
+        The folder whose module subfolders are shared by every machine (#604):
+        Profile\PowerToys in the personal Dropbox, or $null without Dropbox.
+    .PARAMETER DropboxInfoPath
+        Dropbox's info.json, which names the personal Dropbox folder.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$DropboxInfoPath = (Join-Path $env:LOCALAPPDATA 'Dropbox\info.json'))
+    if (-not (Test-Path -LiteralPath $DropboxInfoPath -PathType Leaf)) { return $null }
+    $dropbox = (Get-Content -LiteralPath $DropboxInfoPath -Raw | ConvertFrom-Json).personal.path
+    if ([string]::IsNullOrWhiteSpace($dropbox)) { return $null }
+    return (Join-Path $dropbox 'Profile\PowerToys')
+}
+
+function Test-PowerToysLinkedPath {
+    <#
+    .SYNOPSIS
+        Whether a path under the PowerToys settings folder lies in a folder
+        that is a junction or symlink -- a module linked to shared settings.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$SettingsRoot
+    )
+    $root = $SettingsRoot.TrimEnd('\', '/')
+    $dir = Split-Path -Parent $Path
+    while ($dir -and $dir.Length -gt $root.Length) {
+        if (Test-Path -LiteralPath $dir) {
+            if ((Get-Item -LiteralPath $dir -Force).LinkType) { return $true }
+        }
+        $dir = Split-Path -Parent $dir
+    }
+    return $false
+}
+
 function Get-PowerToysSettingsPath {
     <#
     .SYNOPSIS
@@ -378,12 +418,20 @@ function Stop-PowerToysProcess {
         }
     }
     if ($killed.Count -eq 0) { return }
-    # Block until the killed processes exit so they release the Global
-    # single-instance/IPC object before any restart collides with it.
-    Wait-Process -Id $killed.ToArray() -Timeout 10 -ErrorAction SilentlyContinue
-    # Re-query exactly the ids we tried to kill; any that remain were refused
-    # (for example PowerToys running elevated while this session is not).
-    $survivors = @(Get-Process -Id $killed.ToArray() -ErrorAction SilentlyContinue)
+    # Block until the killed processes are gone so they release the Global
+    # single-instance/IPC object, and so Start-PowerToysProcess does not see
+    # one still exiting and skip the restart (#604). Poll rather than
+    # Wait-Process: given ids that already exited, it does not reliably wait
+    # for the rest. Look them up by name: Get-Process -Id returned nothing
+    # while killed PowerToys processes were still exiting. Up to 10 seconds.
+    $survivors = @()
+    for ($i = 0; $i -lt 50; $i++) {
+        $survivors = @(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue | Where-Object { $killed -contains $_.Id })
+        if ($survivors.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    # Any that remain were refused (for example PowerToys running elevated
+    # while this session is not).
     if ($survivors.Count -gt 0) {
         Write-Warning ("PowerToys could not be fully stopped; {0} process(es) still running. Close PowerToys manually or run elevated, then retry." -f $survivors.Count)
     }
