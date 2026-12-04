@@ -73,9 +73,10 @@ Describe 'Select-PowerToysBackupRelativePath' -Tag 'Light' {
     }
 
     It 'drops lock files PowerToys holds open while running (#596)' {
-        $paths = @('settings.json', 'settings.json.cli-lock', 'FancyZones\settings.json.lock', 'FancyZones\settings.json')
-        $kept = Select-PowerToysBackupRelativePath -RelativePath $paths
-        $kept | Should -Be @('settings.json', 'FancyZones\settings.json')
+        # Modules whose names contain "Lock" are real settings and stay.
+        $settings = @('settings.json', 'FancyZones\settings.json', 'MouseButtonLock\settings.json', 'CropAndLock\settings.json', 'File Locksmith\file-locksmith-settings.json')
+        $kept = Select-PowerToysBackupRelativePath -RelativePath ($settings + 'settings.json.cli-lock', 'FancyZones\settings.json.lock')
+        $kept | Should -Be $settings
     }
 
     It 'matches exclusion patterns case-insensitively' {
@@ -123,6 +124,28 @@ Describe 'Backup-PowerToysSettings' -Tag 'Light' {
     It 'copies nothing under -WhatIf' {
         Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst -WhatIf | Out-Null
         Test-Path (Join-Path $script:dst 'settings.json') | Should -BeFalse
+    }
+
+    It 'skips a file another process holds open, warns, reports it, and copies the rest (#596)' {
+        $locked = Join-Path $script:src 'FancyZones\in-use.json'
+        Set-Content -Path $locked -Value '{}'
+        $handle = [System.IO.File]::Open($locked, 'Open', 'Read', 'None')
+        try {
+            $result = Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst -WarningVariable warnings -WarningAction SilentlyContinue
+        } finally {
+            $handle.Dispose()
+        }
+        $result.Skipped | Should -Be @('FancyZones\in-use.json')
+        $result.FileCount | Should -Be 2
+        Test-Path (Join-Path $script:dst 'FancyZones\settings.json') | Should -BeTrue
+        ($warnings -join "`n") | Should -Match 'in-use\.json'
+    }
+
+    It 'does not back up the PowerToys installers in Updates' {
+        New-Item -ItemType Directory -Path (Join-Path $script:src 'Updates') -Force | Out-Null
+        Set-Content -Path (Join-Path $script:src 'Updates\powertoysusersetup-x64.exe') -Value 'big'
+        Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst | Out-Null
+        Test-Path (Join-Path $script:dst 'Updates') | Should -BeFalse
     }
 }
 

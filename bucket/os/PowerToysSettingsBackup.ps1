@@ -137,6 +137,8 @@ function Get-PowerToysBackupExclude {
     return @(
         'Logs'
         'etw'
+        # Downloaded PowerToys installers (hundreds of MB), not settings.
+        'Updates'
         '*.log'
         'UpdateState.json'
         'last_version_run.json'
@@ -275,7 +277,8 @@ function Backup-PowerToysSettings {
     .PARAMETER Exclude
         Volatile path-segment patterns to skip (see Get-PowerToysBackupExclude).
     .OUTPUTS
-        PSCustomObject -- SettingsRoot, BackupRoot, FileCount, Files.
+        PSCustomObject -- SettingsRoot, BackupRoot, FileCount, Files, Skipped
+        (files in use by another process, warned about and left out).
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([pscustomobject])]
@@ -293,6 +296,7 @@ function Backup-PowerToysSettings {
     }
     $keep = Select-PowerToysBackupRelativePath -RelativePath $relative -Exclude $Exclude
     $copied = [System.Collections.Generic.List[string]]::new()
+    $skipped = [System.Collections.Generic.List[string]]::new()
     foreach ($rel in $keep) {
         $source = Join-Path $SettingsRoot $rel
         $destination = Join-Path $BackupRoot $rel
@@ -301,8 +305,14 @@ function Backup-PowerToysSettings {
             if (-not (Test-Path -LiteralPath $destinationDir)) {
                 New-Item -ItemType Directory -Path $destinationDir -Force | Out-Null
             }
-            Copy-Item -LiteralPath $source -Destination $destination -Force
-            $copied.Add($rel)
+            # A file PowerToys holds open must not fail the whole backup (#596).
+            try {
+                Copy-Item -LiteralPath $source -Destination $destination -Force
+                $copied.Add($rel)
+            } catch [System.IO.IOException] {
+                Write-Warning "Skipped PowerToys setting in use by another process: $rel"
+                $skipped.Add($rel)
+            }
         }
     }
     return [pscustomobject]@{
@@ -310,6 +320,7 @@ function Backup-PowerToysSettings {
         BackupRoot   = $BackupRoot
         FileCount    = $copied.Count
         Files        = $copied.ToArray()
+        Skipped      = $skipped.ToArray()
     }
 }
 
