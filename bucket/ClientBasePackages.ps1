@@ -185,9 +185,9 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
                 ConfigScript = {
                     $localSnapshot = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'os\MarkMichaelisPowerToysSettings.jsonc' }
                     if ($localSnapshot -and (Test-Path -LiteralPath $localSnapshot -PathType Leaf)) {
-                        Import-PowerToysSettings -NoRestart -SnapshotPath $localSnapshot
+                        Import-PowerToysSettings -SnapshotPath $localSnapshot
                     } else {
-                        Import-PowerToysSettings -NoRestart
+                        Import-PowerToysSettings
                     }
                     # Then share Keyboard Manager through Dropbox (#604); the
                     # import above skips folders that are already linked.

@@ -42,6 +42,13 @@ function Connect-PowerToysSharedSettings {
         Write-Host 'PowerToys settings sync: no Dropbox on this machine; settings stay local.'
         return
     }
+    # The Profile folder exists once Dropbox has synced. Linking earlier could
+    # seed the shared folder from this machine's defaults and, once Dropbox
+    # catches up, push them to every machine. Try again on the next update.
+    if (-not (Test-Path -LiteralPath (Split-Path -Parent $SharedRoot) -PathType Container)) {
+        Write-Warning "PowerToys settings sync: Dropbox has not synced $(Split-Path -Parent $SharedRoot) yet; settings stay local until the next update."
+        return
+    }
 
     $pending = foreach ($name in $Module) {
         $live = Join-Path $SettingsRoot $name
@@ -54,6 +61,12 @@ function Connect-PowerToysSharedSettings {
     if (-not $pending) { return }
 
     Stop-PowerToysProcess
+    # A process that would not stop (e.g. PowerToys running elevated) could
+    # recreate a folder mid-swap; leave everything as it is.
+    if (@(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue).Count -gt 0) {
+        Write-Warning 'PowerToys settings sync: PowerToys is still running; nothing was linked. Close PowerToys and run the update again.'
+        return
+    }
     try {
         foreach ($p in $pending) {
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -64,14 +77,15 @@ function Connect-PowerToysSharedSettings {
                 if ($source -and (Test-Path -LiteralPath $source)) {
                     Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $p.Shared -Recurse -Force
                 }
+            } elseif ($p.Target -and (Test-Path -LiteralPath $p.Target)) {
+                Write-Warning "PowerToys settings sync: $($p.Name) now uses $($p.Shared); settings saved only in $($p.Target) are not carried over (that folder is kept)."
             }
             if ($p.Target) {
                 [System.IO.Directory]::Delete($p.Live)   # the link only, not its target
             } elseif ($p.Item) {
-                $backup = Join-Path $BackupRoot "$($p.Name)-$stamp"
+                # A rename on the same volume: nothing is half-copied or half-deleted.
                 New-Item -ItemType Directory -Path $BackupRoot -Force | Out-Null
-                Copy-Item -LiteralPath $p.Live -Destination $backup -Recurse
-                Remove-Item -LiteralPath $p.Live -Recurse -Force
+                Move-Item -LiteralPath $p.Live -Destination (Join-Path $BackupRoot "$($p.Name)-$stamp")
             }
             New-Item -ItemType Directory -Path $SettingsRoot -Force | Out-Null
             New-Item -ItemType Junction -Path $p.Live -Target $p.Shared | Out-Null
