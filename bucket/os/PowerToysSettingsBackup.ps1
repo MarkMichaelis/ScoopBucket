@@ -16,7 +16,8 @@
     The backup destination defaults to a folder under the personal OneDrive
     -- the one holding the PowerShell profile, not $env:OneDrive, which can
     be a work account (#601) -- at <OneDrive>\Backups\PowerToys, falling back
-    to the user profile when the profile is in no OneDrive. The settings are deliberately copied to the
+    to the user profile (with a warning that it is not synced) when the
+    profile is in no OneDrive. The settings are deliberately copied to the
     user's private synced storage rather than committed to this PUBLIC bucket
     repo, because PowerToys settings contain secrets (Mouse Without Borders
     stores a security key and machine names; Advanced Paste can hold an AI
@@ -40,7 +41,8 @@
     %LOCALAPPDATA%\Microsoft\PowerToys).
 
 .PARAMETER BackupRoot
-    Override the backup destination (defaults to a OneDrive-synced folder).
+    Override the backup destination (defaults to Backups\PowerToys in the
+    personal OneDrive, else a folder in the user profile).
 
 .PARAMETER NoRestart
     On -Restore, do not relaunch PowerToys after the settings are restored.
@@ -155,7 +157,10 @@ function Resolve-PowerToysBackupRoot {
     if (-not [string]::IsNullOrWhiteSpace($OneDrive)) {
         return (Join-Path $OneDrive 'Backups\PowerToys')
     }
-    return (Join-Path $UserProfile 'PowerToys-SettingsBackup')
+    # Not $env:OneDrive even when it is the only account: it may be a work one.
+    $fallback = Join-Path $UserProfile 'PowerToys-SettingsBackup'
+    Write-Warning "The PowerShell profile is in no OneDrive, so the PowerToys backup goes to $fallback and is not synced. Pass -BackupRoot to choose a synced folder."
+    return $fallback
 }
 
 function Get-PowerToysBackupExclude {
@@ -388,7 +393,15 @@ function Restore-PowerToysSettings {
         [switch]$NoRestart
     )
     if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {
-        throw "No PowerToys backup found at: $BackupRoot"
+        $message = "No PowerToys backup found at: $BackupRoot"
+        # Versions before #601 backed up under $env:OneDrive; point there.
+        if ($env:OneDrive) {
+            $legacy = Join-Path $env:OneDrive 'Backups\PowerToys'
+            if ($legacy -ne $BackupRoot -and (Test-Path -LiteralPath $legacy -PathType Container)) {
+                $message += ". An earlier version's backup exists at $legacy; restore it with -BackupRoot '$legacy'."
+            }
+        }
+        throw $message
     }
     Stop-PowerToysProcess
     $files = Get-ChildItem -LiteralPath $BackupRoot -Recurse -File -ErrorAction SilentlyContinue
