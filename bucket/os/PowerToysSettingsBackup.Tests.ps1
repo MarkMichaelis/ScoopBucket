@@ -137,8 +137,25 @@ Describe 'Backup-PowerToysSettings' -Tag 'Light' {
         }
         $result.Skipped | Should -Be @('FancyZones\in-use.json')
         $result.FileCount | Should -Be 2
+        $result.Files | Should -Not -Contain 'FancyZones\in-use.json'
         Test-Path (Join-Path $script:dst 'FancyZones\settings.json') | Should -BeTrue
         ($warnings -join "`n") | Should -Match 'in-use\.json'
+    }
+
+    It 'skips a file in use even when the caller''s ErrorActionPreference is Continue' {
+        $locked = Join-Path $script:src 'FancyZones\in-use.json'
+        Set-Content -Path $locked -Value '{}'
+        $handle = [System.IO.File]::Open($locked, 'Open', 'Read', 'None')
+        try {
+            $result = & {
+                $ErrorActionPreference = 'Continue'
+                Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst -WarningAction SilentlyContinue 2>$null
+            }
+        } finally {
+            $handle.Dispose()
+        }
+        $result.Skipped | Should -Be @('FancyZones\in-use.json')
+        $result.Files | Should -Not -Contain 'FancyZones\in-use.json'
     }
 
     It 'does not back up the PowerToys installers in Updates' {

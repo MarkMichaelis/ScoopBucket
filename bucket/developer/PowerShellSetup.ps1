@@ -67,10 +67,23 @@ function Set-WindowsTerminalSkillProfileImport {
     $guarded = "if (`$env:WT_SESSION -and (Test-Path `"$psd1`")) { Import-Module `"$psd1`" }"
     $legacy = '^\s*Import-Module\s+"' + [regex]::Escape($psd1) + '"\s*$'
 
-    $exists = Test-Path -LiteralPath $ProfilePath -PathType Leaf
-    $bytes = if ($exists) { [System.IO.File]::ReadAllBytes($ProfilePath) } else { [byte[]]@() }
-    $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
-    $text = if ($exists) { [System.IO.File]::ReadAllText($ProfilePath, [System.Text.Encoding]::UTF8) } else { '' }
+    # Read and write back in the file's own encoding: a BOM (UTF-8 or
+    # UTF-16) decides it; without one, UTF-8 if it decodes cleanly, else
+    # ANSI, which Windows PowerShell 5.1's Set-Content writes.
+    $encoding = [System.Text.UTF8Encoding]::new($false)
+    $text = ''
+    if (Test-Path -LiteralPath $ProfilePath -PathType Leaf) {
+        $reader = [System.IO.StreamReader]::new($ProfilePath, [System.Text.UTF8Encoding]::new($false, $true), $true)
+        try {
+            $text = $reader.ReadToEnd()
+            $encoding = $reader.CurrentEncoding
+        } catch {
+            $encoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage)
+            $text = [System.IO.File]::ReadAllText($ProfilePath, $encoding)
+        } finally {
+            $reader.Dispose()
+        }
+    }
     $newline = if ($text.Contains("`r`n") -or -not $text) { "`r`n" } else { "`n" }
     $lines = [System.Collections.Generic.List[string]]::new()
     if ($text) { $lines.AddRange([string[]]($text -split "`r?`n")) }
@@ -90,7 +103,7 @@ function Set-WindowsTerminalSkillProfileImport {
         else { $kept.Add($guarded); $kept.Add('') }
     }
     New-Item -ItemType Directory -Path (Split-Path -Parent $ProfilePath) -Force | Out-Null
-    [System.IO.File]::WriteAllText($ProfilePath, ($kept -join $newline), [System.Text.UTF8Encoding]::new($hasBom))
+    [System.IO.File]::WriteAllText($ProfilePath, ($kept -join $newline), $encoding)
 }
 
 if (Get-Command git -ErrorAction Ignore) {
