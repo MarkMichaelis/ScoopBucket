@@ -140,6 +140,9 @@ function Get-PowerToysBackupExclude {
         '*.log'
         'UpdateState.json'
         'last_version_run.json'
+        # Lock files PowerToys holds open while it runs (#596).
+        '*-lock'
+        '*.lock'
     )
 }
 
