@@ -201,9 +201,13 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
     BeforeEach {
         $script:root = Join-Path $TestDrive ([guid]::NewGuid())
         $script:live = Join-Path $script:root 'live'
-        $script:shared = Join-Path $script:root 'shared'
+        # <Dropbox>\Profile\PowerToys: the Profile folder exists once Dropbox has synced.
+        $script:shared = Join-Path $script:root 'Profile\PowerToys'
         $script:backups = Join-Path $script:root 'backups'
         New-Item -ItemType Directory -Path $script:live -Force | Out-Null
+        New-Item -ItemType Directory -Path (Split-Path $script:shared) -Force | Out-Null
+        # Nothing PowerToys is left running once it has been stopped.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { @() } -ParameterFilter { $Name -eq 'PowerToys*' }
         Mock -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Write-Host { }
@@ -267,6 +271,42 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess -Times 1 -Exactly
     }
 
+    It 'waits, linking nothing, while Dropbox has not synced the Profile folder yet' {
+        Remove-Item -LiteralPath (Split-Path $script:shared) -Recurse -Force
+        New-LiveModule 'fresh default'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-Warning { }
+        Connect
+        LinkTarget | Should -BeNullOrEmpty
+        Test-Path $script:shared | Should -BeFalse
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess -Times 0 -Exactly
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Write-Warning -ParameterFilter { $Message -match 'not synced' }
+    }
+
+    It 'warns, naming it, when an old link''s folder is superseded by the existing shared one' {
+        $old = Join-Path $script:root 'old-test'
+        New-Item -ItemType Directory -Path $old -Force | Out-Null
+        Set-Content -Path (Join-Path $old 'default.json') -Value 'experiment remap'
+        New-Item -ItemType Directory -Path (Join-Path $script:shared 'Keyboard Manager') -Force | Out-Null
+        Set-Content -Path (Join-Path $script:shared 'Keyboard Manager\default.json') -Value 'shared remap'
+        New-Item -ItemType Junction -Path (Join-Path $script:live 'Keyboard Manager') -Target $old | Out-Null
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-Warning { }
+        Connect
+        LinkTarget | Should -Be (Join-Path $script:shared 'Keyboard Manager')
+        (Get-Content (Join-Path $script:shared 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'shared remap'
+        (Get-Content (Join-Path $old 'default.json') -Raw).Trim() | Should -Be 'experiment remap'
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Write-Warning -ParameterFilter { $Message -like "*$old*" }
+    }
+
+    It 'touches no folder when PowerToys could not be fully stopped' {
+        New-LiveModule 'local remap'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { @([pscustomobject]@{ Id = 5; ProcessName = 'PowerToys.KeyboardManagerEngine' }) } -ParameterFilter { $Name -eq 'PowerToys*' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-Warning { }
+        Connect
+        LinkTarget | Should -BeNullOrEmpty
+        (Get-Content (Join-Path $script:live 'Keyboard Manager\default.json') -Raw).Trim() | Should -Be 'local remap'
+        Test-Path $script:shared | Should -BeFalse
+    }
+
     It 'does nothing without Dropbox' {
         New-LiveModule 'local remap'
         Connect-PowerToysSharedSettings -SettingsRoot $script:live -SharedRoot '' -BackupRoot $script:backups
@@ -282,6 +322,15 @@ Describe 'Get-PowerToysSharedSettingsRoot (#604)' -Tag 'Light', 'Module' {
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Info = $info } {
             param($Info)
             Get-PowerToysSharedSettingsRoot -DropboxInfoPath $Info | Should -Be 'E:\Dropbox\Profile\PowerToys'
+        }
+    }
+
+    It 'is nothing, with a warning, when info.json is unreadable' {
+        $info = Join-Path $TestDrive 'bad-info.json'
+        Set-Content -Path $info -Value '{ not json'
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Info = $info } {
+            param($Info)
+            Get-PowerToysSharedSettingsRoot -DropboxInfoPath $Info -WarningAction SilentlyContinue | Should -BeNullOrEmpty
         }
     }
 
@@ -313,8 +362,10 @@ Describe 'Stop-PowerToysProcess' -Tag 'Light', 'Module' {
             if ($script:listings -eq 1) { $script:fakeProcs } else { & $script:remaining }
         } -ParameterFilter { $Name }
         Mock -ModuleName MarkMichaelis.ScoopBucket Stop-Process { }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Wait-Process { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Start-Sleep { }
+        # Any other lookup (e.g. by id) finds nothing, so a revert to it fails
+        # on the assertions rather than on an unmatched mock.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { @() }
     }
 
     It 'stops the runner and its PowerToys.* helpers by id but leaves unrelated processes alone' {
@@ -372,10 +423,24 @@ Describe 'Start-PowerToysProcess' -Tag 'Light', 'Module' {
 
     It 'launches PowerToys once when none is running and the exe exists' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { @() }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PowerToysElevated { $false }
 
         & $script:mod { Start-PowerToysProcess }
 
-        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-Process -Times 1 -Exactly
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -like '*PowerToys.exe' }
+    }
+
+    It 'launches PowerToys as the signed-in user, not elevated, from an elevated session (#604)' {
+        # Client Base runs elevated; PowerToys started straight from it would
+        # run as administrator. Explorer starts it with the user's own token.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Process { @() }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PowerToysElevated { $true }
+
+        & $script:mod { Start-PowerToysProcess }
+
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-Process -Times 1 -Exactly -ParameterFilter {
+            $FilePath -eq 'explorer.exe' -and "$ArgumentList" -like '*PowerToys.exe*'
+        }
     }
 
     It 'does not warn when PowerToys.exe is not found (best-effort, non-actionable)' {

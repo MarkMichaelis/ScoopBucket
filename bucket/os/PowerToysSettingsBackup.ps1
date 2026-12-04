@@ -258,12 +258,19 @@ function Stop-PowerToysProcess {
         }
     }
     if ($killed.Count -eq 0) { return }
-    # Block until the killed processes exit so they release the Global
-    # single-instance/IPC object before any restart collides with it.
-    Wait-Process -Id $killed.ToArray() -Timeout 10 -ErrorAction SilentlyContinue
-    # Re-query exactly the ids we tried to kill; any that remain were refused
-    # (for example PowerToys running elevated while this session is not).
-    $survivors = @(Get-Process -Id $killed.ToArray() -ErrorAction SilentlyContinue)
+    # Block until the killed processes are gone so they release the Global
+    # single-instance/IPC object, and so Start-PowerToysProcess does not see
+    # one still exiting and skip the restart (#604). Poll by name: both
+    # Wait-Process and Get-Process -Id missed killed PowerToys processes that
+    # were still exiting. Up to 30 seconds: exits took from 0.3 s to 11 s on DAKAR.
+    $survivors = @()
+    for ($i = 0; $i -lt 150; $i++) {
+        $survivors = @(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue | Where-Object { $killed -contains $_.Id })
+        if ($survivors.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    # Any that remain were refused (for example PowerToys running elevated
+    # while this session is not).
     if ($survivors.Count -gt 0) {
         Write-Warning ("PowerToys could not be fully stopped; {0} process(es) still running. Close PowerToys manually or run elevated, then retry." -f $survivors.Count)
     }

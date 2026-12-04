@@ -287,12 +287,18 @@ Describe 'Stop-PowerToysProcess' -Tag 'Light' {
             [pscustomobject]@{ Id = 102; ProcessName = 'PowerToys.FancyZones' }
             [pscustomobject]@{ Id = 200; ProcessName = 'Notepad' }
         )
-        # Enumeration (by name) sees the whole family; the post-wait survivor
-        # re-query (by id) sees nothing -- the kill succeeded.
-        Mock Get-Process { $script:fakeProcs } -ParameterFilter { $Name }
-        Mock Get-Process { @() } -ParameterFilter { $Id }
+        # The first listing (by name) sees the whole family; later listings
+        # (the wait) see whatever $script:remaining holds -- nothing by
+        # default: the kill succeeded. Any other lookup finds nothing.
+        $script:listings = 0
+        $script:remaining = { @() }
+        Mock Get-Process { @() }
+        Mock Get-Process {
+            $script:listings++
+            if ($script:listings -eq 1) { $script:fakeProcs } else { & $script:remaining }
+        } -ParameterFilter { $Name }
         Mock Stop-Process { }
-        Mock Wait-Process { }
+        Mock Start-Sleep { }
     }
 
     It 'stops the runner and its PowerToys.* helpers by id but leaves unrelated processes alone' {
@@ -304,17 +310,24 @@ Describe 'Stop-PowerToysProcess' -Tag 'Light' {
         Should -Invoke Stop-Process -ParameterFilter { $Id -eq 200 } -Times 0 -Exactly
     }
 
-    It 'waits for the killed PowerToys processes to exit before returning' {
+    It 'returns only once the killed processes are gone, even when they take a moment to exit (#604)' {
+        # Killed helpers are still listed for a moment; a restart in that
+        # window saw them and left PowerToys off.
+        $script:remaining = {
+            if ($script:listings -le 3) { @([pscustomobject]@{ Id = 101; ProcessName = 'PowerToys.Settings' }; [pscustomobject]@{ Id = 300; ProcessName = 'PowerToys.New' }) }
+            else { @([pscustomobject]@{ Id = 300; ProcessName = 'PowerToys.New' }) }
+        }
+        Mock Write-Warning { }
+
         Stop-PowerToysProcess
 
-        Should -Invoke Wait-Process -Times 1 -Exactly -ParameterFilter {
-            $Id -contains 100 -and $Id -contains 101 -and $Id -contains 102 -and $Id -notcontains 200
-        }
+        $script:listings | Should -Be 4
+        Should -Invoke Write-Warning -Times 0 -Exactly
     }
 
     It 'warns when a PowerToys process survives the stop (an elevated kill refusal)' {
-        # The survivor re-query (by id) still finds the runner -- the kill was refused.
-        Mock Get-Process { @([pscustomobject]@{ Id = 100; ProcessName = 'PowerToys' }) } -ParameterFilter { $Id }
+        # Every later listing still finds the runner -- the kill was refused.
+        $script:remaining = { @([pscustomobject]@{ Id = 100; ProcessName = 'PowerToys' }) }
         Mock Write-Warning { }
 
         Stop-PowerToysProcess

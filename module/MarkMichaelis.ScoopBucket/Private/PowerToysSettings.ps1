@@ -23,7 +23,13 @@ function Get-PowerToysSharedSettingsRoot {
     [OutputType([string])]
     param([string]$DropboxInfoPath = (Join-Path $env:LOCALAPPDATA 'Dropbox\info.json'))
     if (-not (Test-Path -LiteralPath $DropboxInfoPath -PathType Leaf)) { return $null }
-    $dropbox = (Get-Content -LiteralPath $DropboxInfoPath -Raw | ConvertFrom-Json).personal.path
+    # Only a personal Dropbox counts; a business-only info.json has no 'personal'.
+    try {
+        $dropbox = (Get-Content -LiteralPath $DropboxInfoPath -Raw | ConvertFrom-Json).personal.path
+    } catch {
+        Write-Warning "Could not read Dropbox's $DropboxInfoPath ($($_.Exception.Message)); treating Dropbox as absent."
+        return $null
+    }
     if ([string]::IsNullOrWhiteSpace($dropbox)) { return $null }
     return (Join-Path $dropbox 'Profile\PowerToys')
 }
@@ -423,9 +429,9 @@ function Stop-PowerToysProcess {
     # one still exiting and skip the restart (#604). Poll rather than
     # Wait-Process: given ids that already exited, it does not reliably wait
     # for the rest. Look them up by name: Get-Process -Id returned nothing
-    # while killed PowerToys processes were still exiting. Up to 10 seconds.
+    # while killed PowerToys processes were still exiting. Up to 30 seconds: exits took from 0.3 s to 11 s on DAKAR.
     $survivors = @()
-    for ($i = 0; $i -lt 50; $i++) {
+    for ($i = 0; $i -lt 150; $i++) {
         $survivors = @(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue | Where-Object { $killed -contains $_.Id })
         if ($survivors.Count -eq 0) { break }
         Start-Sleep -Milliseconds 200
@@ -468,6 +474,25 @@ function Start-PowerToysProcess {
         return
     }
     if ($PSCmdlet.ShouldProcess($exe, 'Start PowerToys')) {
-        Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        if (Test-PowerToysElevated) {
+            # From an elevated session (Client Base runs elevated) PowerToys
+            # would run as administrator; Explorer starts it as the user (#604).
+            Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$exe`"" -ErrorAction SilentlyContinue
+        } else {
+            Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        }
     }
+}
+
+function Test-PowerToysElevated {
+    <#
+    .SYNOPSIS
+        Whether this session holds an administrator token. Wrapped so tests
+        can mock it.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
