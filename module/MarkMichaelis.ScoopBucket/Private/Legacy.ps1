@@ -299,7 +299,8 @@ function Import-ChocolateyModule {
         $env:ChocolateyAllowEmptyChecksumsSecure = $true
         $env:ChocolateyAllowEmptyChecksums = $true
         $env:ChocolateyPackageFolder = "$env:ChocolateyInstall\Lib"
-        Set-PackageSource -Name chocolatey -ProviderName Chocolatey -Trusted -Force
+        # No Set-PackageSource -ProviderName Chocolatey: PowerShell 7 has no
+        # such PackageManagement provider, and nothing here uses it (#593).
     } else {
         throw 'Chocolatey is not installed'
     }
