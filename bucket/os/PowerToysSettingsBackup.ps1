@@ -307,10 +307,10 @@ function Backup-PowerToysSettings {
             }
             # A file PowerToys holds open must not fail the whole backup (#596).
             try {
-                Copy-Item -LiteralPath $source -Destination $destination -Force
+                Copy-Item -LiteralPath $source -Destination $destination -Force -ErrorAction Stop
                 $copied.Add($rel)
             } catch [System.IO.IOException] {
-                Write-Warning "Skipped PowerToys setting in use by another process: $rel"
+                Write-Warning "Skipped PowerToys setting ${rel}: $($_.Exception.Message)"
                 $skipped.Add($rel)
             }
         }

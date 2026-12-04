@@ -107,6 +107,22 @@ Describe 'Set-WindowsTerminalSkillProfileImport (#595)' -Tag 'Light' {
         [IO.File]::ReadAllText($script:profilePath) | Should -Match "^# a`r`nif .+\}`r`n$"
     }
 
+    It 'keeps an ANSI (Windows-1252) profile ANSI, as Windows PowerShell 5.1 writes it' {
+        $ansi = [Text.Encoding]::GetEncoding(1252)
+        [IO.File]::WriteAllText($script:profilePath, "# café`r`n$script:unguarded`r`n", $ansi)
+        Set-WindowsTerminalSkillProfileImport -ProfilePath $script:profilePath
+        $bytes = [IO.File]::ReadAllBytes($script:profilePath)
+        $bytes[0..5] | Should -Be ([byte[]](0x23, 0x20, 0x63, 0x61, 0x66, 0xE9))
+        [IO.File]::ReadAllText($script:profilePath, $ansi) | Should -Match '^# café\r\nif '
+    }
+
+    It 'keeps a UTF-16 profile UTF-16, as Out-File and > write it in Windows PowerShell 5.1' {
+        [IO.File]::WriteAllText($script:profilePath, "# café`r`n$script:unguarded`r`n", [Text.Encoding]::Unicode)
+        Set-WindowsTerminalSkillProfileImport -ProfilePath $script:profilePath
+        [IO.File]::ReadAllBytes($script:profilePath)[0..1] | Should -Be ([byte[]](0xFF, 0xFE))
+        [IO.File]::ReadAllText($script:profilePath) | Should -Match '^# café\r\nif '
+    }
+
     It 'keeps non-ASCII text intact under Windows PowerShell 5.1, which runs this script too' {
         $powershell = Get-Command powershell.exe -ErrorAction SilentlyContinue
         if (-not $powershell) { Set-ItResult -Skipped -Because 'Windows PowerShell 5.1 is not installed'; return }
