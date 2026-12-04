@@ -81,11 +81,12 @@ Describe 'Install-EnableSudo' -Tag 'Light' {
         Should -Invoke Invoke-SudoConfig -Times 1 -Exactly -ParameterFilter { $Path -eq $script:Sudo -and $Mode -eq 'normal' }
     }
 
-    It 'keeps a mode chosen on purpose (<_>), even unelevated' -ForEach @(1, 2) {
-        Mock Get-SudoMode { $_ }
+    It 'keeps a mode chosen on purpose (<Mode>), even unelevated' -ForEach @(@{ Mode = 1 }, @{ Mode = 2 }) {
+        Mock Get-SudoMode { $Mode }
         Mock Test-IsElevated { $false }
         { Install-EnableSudo } | Should -Not -Throw
         Should -Invoke Invoke-SudoConfig -Times 0 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -match "already on \(mode $Mode\)" }
     }
 
     It 'refuses to run unelevated, pointing at an administrator window rather than sudo' {
