@@ -159,7 +159,7 @@ function Resolve-PowerToysBackupRoot {
     }
     # Not $env:OneDrive even when it is the only account: it may be a work one.
     $fallback = Join-Path $UserProfile 'PowerToys-SettingsBackup'
-    Write-Warning "The PowerShell profile is in no OneDrive, so the PowerToys backup goes to $fallback and is not synced. Pass -BackupRoot to choose a synced folder."
+    Write-Warning "The PowerShell profile is in no OneDrive, so the PowerToys backup folder is $fallback, which is not synced. To use a synced folder, run: & `"$PSCommandPath`" -BackupRoot <folder>"
     return $fallback
 }
 
