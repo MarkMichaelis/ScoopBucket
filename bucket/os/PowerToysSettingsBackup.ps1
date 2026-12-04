@@ -13,9 +13,10 @@
     synced backup location so the configuration survives a fresh install and
     travels between machines.
 
-    The backup destination defaults to a folder under the user's OneDrive
-    ($env:OneDrive\Backups\PowerToys), falling back to the user profile when
-    OneDrive is not configured. The settings are deliberately copied to the
+    The backup destination defaults to a folder under the personal OneDrive
+    -- the one holding the PowerShell profile, not $env:OneDrive, which can
+    be a work account (#601) -- at <OneDrive>\Backups\PowerToys, falling back
+    to the user profile when the profile is in no OneDrive. The settings are deliberately copied to the
     user's private synced storage rather than committed to this PUBLIC bucket
     repo, because PowerToys settings contain secrets (Mouse Without Borders
     stores a security key and machine names; Advanced Paste can hold an AI
@@ -87,19 +88,57 @@ function Get-PowerToysSettingsRoot {
     return (Join-Path $LocalAppData 'Microsoft\PowerToys')
 }
 
+function Get-PersonalOneDriveRoot {
+    <#
+    .SYNOPSIS
+        The personal OneDrive: the signed-in OneDrive account whose folder
+        holds the PowerShell profile, or $null when the profile is in none.
+    .DESCRIPTION
+        Personal settings must not land in a work OneDrive (#601), and
+        $env:OneDrive can be either -- on a machine with a personal and a work
+        account it is whichever Windows made the default. The profile lives in
+        the personal one, so that account is the one to use. Pure when both
+        parameters are given.
+    .PARAMETER ProfilePath
+        The PowerShell profile path (defaults to $PROFILE).
+    .PARAMETER AccountFolder
+        The OneDrive account folders (defaults to every account's UserFolder
+        under HKCU:\Software\Microsoft\OneDrive\Accounts).
+    .OUTPUTS
+        System.String -- the account folder, or $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [string]$ProfilePath = $PROFILE,
+        [string[]]$AccountFolder = @(
+            Get-ChildItem -Path 'HKCU:\Software\Microsoft\OneDrive\Accounts' -ErrorAction SilentlyContinue |
+                ForEach-Object { (Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue).UserFolder }
+        )
+    )
+    if ([string]::IsNullOrWhiteSpace($ProfilePath)) { return $null }
+    foreach ($folder in $AccountFolder) {
+        if ([string]::IsNullOrWhiteSpace($folder)) { continue }
+        $prefix = $folder.TrimEnd('\') + '\'
+        if ($ProfilePath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $folder.TrimEnd('\') }
+    }
+    return $null
+}
+
 function Resolve-PowerToysBackupRoot {
     <#
     .SYNOPSIS
         Resolve the backup destination folder.
     .DESCRIPTION
         Returns the explicit override when supplied; otherwise a folder under
-        the user's OneDrive (so the backup syncs across machines and stays out
-        of the public bucket repo); otherwise a folder under the user profile
-        when OneDrive is not configured. Pure: all inputs are parameters.
+        the personal OneDrive (so the backup syncs across machines and stays
+        out of the public bucket repo); otherwise a folder under the user
+        profile. Never $env:OneDrive, which can be a work account (#601).
+        Pure when all parameters are given.
     .PARAMETER Override
         Explicit destination to use instead of the default.
     .PARAMETER OneDrive
-        The %OneDrive% root (defaulted from the environment).
+        The personal OneDrive root (defaulted by Get-PersonalOneDriveRoot).
     .PARAMETER UserProfile
         The %USERPROFILE% root used for the non-OneDrive fallback.
     .OUTPUTS
@@ -109,7 +148,7 @@ function Resolve-PowerToysBackupRoot {
     [OutputType([string])]
     param(
         [string]$Override,
-        [string]$OneDrive = $env:OneDrive,
+        [string]$OneDrive = (Get-PersonalOneDriveRoot),
         [string]$UserProfile = $env:USERPROFILE
     )
     if (-not [string]::IsNullOrWhiteSpace($Override)) { return $Override }
