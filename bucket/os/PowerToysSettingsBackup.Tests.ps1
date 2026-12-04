@@ -47,24 +47,33 @@ Describe 'Resolve-PowerToysBackupRoot' -Tag 'Light' {
     }
 
     It 'falls back to the user profile when OneDrive is not configured' {
-        Resolve-PowerToysBackupRoot -OneDrive '' -UserProfile 'C:\Users\me' |
+        Resolve-PowerToysBackupRoot -OneDrive '' -UserProfile 'C:\Users\me' -WarningAction SilentlyContinue |
             Should -Be 'C:\Users\me\PowerToys-SettingsBackup'
     }
 
     It 'defaults to the personal OneDrive, not $env:OneDrive (#601)' {
         Mock Get-PersonalOneDriveRoot { 'D:\OneDrive\OneDrive - Personal' }
-        $env:OneDrive, $saved = 'D:\OneDrive\OneDrive - Work', $env:OneDrive
+        $saved = $env:OneDrive
+        $env:OneDrive = 'D:\OneDrive\OneDrive - Work'
         try {
             Resolve-PowerToysBackupRoot -UserProfile 'C:\Users\me' | Should -Be 'D:\OneDrive\OneDrive - Personal\Backups\PowerToys'
         } finally { $env:OneDrive = $saved }
     }
 
-    It 'falls back to the user profile, not $env:OneDrive, when the profile is in no OneDrive (#601)' {
+    It 'falls back to the user profile, not $env:OneDrive, and warns it is unsynced, when the profile is in no OneDrive (#601)' {
         Mock Get-PersonalOneDriveRoot { $null }
-        $env:OneDrive, $saved = 'D:\OneDrive\OneDrive - Work', $env:OneDrive
+        $saved = $env:OneDrive
+        $env:OneDrive = 'D:\OneDrive\OneDrive - Work'
         try {
-            Resolve-PowerToysBackupRoot -UserProfile 'C:\Users\me' | Should -Be 'C:\Users\me\PowerToys-SettingsBackup'
+            Resolve-PowerToysBackupRoot -UserProfile 'C:\Users\me' -WarningVariable warnings -WarningAction SilentlyContinue |
+                Should -Be 'C:\Users\me\PowerToys-SettingsBackup'
         } finally { $env:OneDrive = $saved }
+        ($warnings -join "`n") | Should -Match 'not synced'
+    }
+
+    It 'does not warn when an explicit override is given' {
+        Resolve-PowerToysBackupRoot -Override 'D:\backups\pt' -OneDrive '' -WarningVariable warnings -WarningAction SilentlyContinue | Out-Null
+        $warnings | Should -BeNullOrEmpty
     }
 }
 
@@ -90,6 +99,16 @@ Describe 'Get-PersonalOneDriveRoot (#601)' -Tag 'Light' {
 
     It 'returns nothing when the profile is in no OneDrive' {
         Get-PersonalOneDriveRoot -ProfilePath 'C:\Users\me\Documents\PowerShell\profile.ps1' -AccountFolder $script:accounts |
+            Should -BeNullOrEmpty
+    }
+
+    It 'returns the folder without a trailing backslash the registry may carry' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis\Documents\profile.ps1' -AccountFolder @('D:\OneDrive\OneDrive - Michaelis\') |
+            Should -Be 'D:\OneDrive\OneDrive - Michaelis'
+    }
+
+    It 'returns nothing when there are no OneDrive accounts' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis\Documents\profile.ps1' -AccountFolder @() |
             Should -BeNullOrEmpty
     }
 
@@ -244,6 +263,17 @@ Describe 'Restore-PowerToysSettings' -Tag 'Light' {
     It 'throws when the backup folder does not exist' {
         { Restore-PowerToysSettings -BackupRoot (Join-Path $TestDrive 'nope') -SettingsRoot $script:live } |
             Should -Throw '*No PowerToys backup*'
+    }
+
+    It 'points at a backup an earlier version left under $env:OneDrive (#601)' {
+        $legacyOneDrive = Join-Path $TestDrive 'WorkOneDrive'
+        New-Item -ItemType Directory -Path (Join-Path $legacyOneDrive 'Backups\PowerToys') -Force | Out-Null
+        $saved = $env:OneDrive
+        $env:OneDrive = $legacyOneDrive
+        try {
+            { Restore-PowerToysSettings -BackupRoot (Join-Path $TestDrive 'nope') -SettingsRoot $script:live } |
+                Should -Throw "*earlier version*$([WildcardPattern]::Escape((Join-Path $legacyOneDrive 'Backups\PowerToys')))*-BackupRoot*"
+        } finally { $env:OneDrive = $saved }
     }
 }
 
