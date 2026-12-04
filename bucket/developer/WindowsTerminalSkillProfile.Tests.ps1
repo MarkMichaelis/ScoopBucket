@@ -108,6 +108,10 @@ Describe 'Set-WindowsTerminalSkillProfileImport (#595)' -Tag 'Light' {
     }
 
     It 'keeps an ANSI (Windows-1252) profile ANSI, as Windows PowerShell 5.1 writes it' {
+        if ([Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage -ne 1252) {
+            Set-ItResult -Skipped -Because 'the fixture is Windows-1252; this culture''s ANSI code page differs'
+            return
+        }
         $ansi = [Text.Encoding]::GetEncoding(1252)
         [IO.File]::WriteAllText($script:profilePath, "# café`r`n$script:unguarded`r`n", $ansi)
         Set-WindowsTerminalSkillProfileImport -ProfilePath $script:profilePath
