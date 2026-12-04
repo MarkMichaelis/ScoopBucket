@@ -44,6 +44,19 @@ Describe 'Get-SudoPath' -Tag 'Light' {
     }
 }
 
+Describe 'Invoke-SudoConfig' -Tag 'Light' {
+    It 'runs sudo with "config --enable" and the mode, and leaves its exit code in $LASTEXITCODE' {
+        $stub = Join-Path $TestDrive 'sudo.cmd'
+        $log = Join-Path $TestDrive 'args.txt'
+        Set-Content -LiteralPath $stub -Value "@echo %*> `"$log`"`r`n@exit /b 7"
+
+        Invoke-SudoConfig -Path $stub -Mode 'normal'
+
+        $LASTEXITCODE | Should -Be 7
+        (Get-Content -LiteralPath $log).Trim() | Should -Be 'config --enable normal'
+    }
+}
+
 Describe 'Install-EnableSudo' -Tag 'Light' {
     BeforeEach {
         Mock Get-SudoPath { $script:Sudo }
@@ -68,14 +81,11 @@ Describe 'Install-EnableSudo' -Tag 'Light' {
         Should -Invoke Invoke-SudoConfig -Times 1 -Exactly -ParameterFilter { $Path -eq $script:Sudo -and $Mode -eq 'normal' }
     }
 
-    It 'switches another mode (new window) to inline' {
-        $script:reads = 0
-        Mock Get-SudoMode { $script:reads++; if ($script:reads -eq 1) { 1 } else { 3 } }
-        Mock Test-IsElevated { $true }
-
-        Install-EnableSudo
-
-        Should -Invoke Invoke-SudoConfig -Times 1 -Exactly
+    It 'keeps a mode chosen on purpose (<_>), even unelevated' -ForEach @(1, 2) {
+        Mock Get-SudoMode { $_ }
+        Mock Test-IsElevated { $false }
+        { Install-EnableSudo } | Should -Not -Throw
+        Should -Invoke Invoke-SudoConfig -Times 0 -Exactly
     }
 
     It 'refuses to run unelevated, pointing at an administrator window rather than sudo' {

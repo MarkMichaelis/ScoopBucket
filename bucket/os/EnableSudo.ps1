@@ -9,11 +9,12 @@
     bucket's own 'sudo scoop install ...' advice failed with "Sudo is disabled
     on this machine" (#590).
 
-    Install brings the machine to inline mode -- `sudo config --enable
-    normal`, stored as HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo
-    Enabled = 3 -- and changes nothing when it is already there. The check
-    reads without elevation, so a run on a machine that is already set up is
-    a no-op from any shell (scoop update included). A change needs an elevated
+    When sudo is off, install turns it on in inline mode -- `sudo config
+    --enable normal`, stored as HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo
+    Enabled = 3. When it is already on, in any mode, it changes nothing: a
+    new-window or input-disabled mode was chosen on purpose. The check reads
+    without elevation, so a run on a machine that is already set up is a no-op
+    from any shell (scoop update included). A change needs an elevated
     session; without one the run fails before changing anything.
 
     On a Windows build without sudo.exe it skips with a note rather than
@@ -98,8 +99,9 @@ function Install-EnableSudo {
         Write-Host 'EnableSudo: this Windows build has no sudo.exe (it ships with Windows 11 24H2 and later); nothing to do.'
         return
     }
-    if ((Get-SudoMode) -eq $script:InlineMode) {
-        Write-Host 'EnableSudo: sudo is already on, inline; nothing to change.'
+    $mode = Get-SudoMode
+    if ($mode -ne 0) {
+        Write-Host "EnableSudo: sudo is already on (mode $mode); nothing to change."
         return
     }
     if (-not (Test-IsElevated)) {
