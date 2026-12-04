@@ -189,6 +189,9 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
                     } else {
                         Import-PowerToysSettings -NoRestart
                     }
+                    # Then share Keyboard Manager through Dropbox (#604); the
+                    # import above skips folders that are already linked.
+                    Connect-PowerToysSharedSettings
                 } }
     [Package]@{ Name = 'Foxit PDF Reader'; Installer = 'winget'; Id = 'Foxit.FoxitReader'
                 Notes = 'choco foxitreader times out downloading upstream installer (#27). winget is preferred per README.' }

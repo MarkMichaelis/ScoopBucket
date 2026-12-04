@@ -55,6 +55,9 @@ function Import-PowerToysSettings {
 
     $written = [System.Collections.Generic.List[string]]::new()
     foreach ($entry in $writeSet) {
+        # A module folder linked to the shared settings (#604) is synced from
+        # the other machines; the committed snapshot must not overwrite it.
+        if (Test-PowerToysLinkedPath -Path $entry.FullPath -SettingsRoot $SettingsRoot) { continue }
         if ($PSCmdlet.ShouldProcess($entry.FullPath, 'Apply PowerToys setting')) {
             $dir = Split-Path -Parent $entry.FullPath
             if ($dir -and -not (Test-Path -LiteralPath $dir)) {
