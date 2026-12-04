@@ -48,19 +48,49 @@ function Set-WindowsTerminalSkillProfileImport {
     .SYNOPSIS
         Make the profile load the skill only inside Windows Terminal and only
         when this account has it (#595). The profile is shared through
-        OneDrive, but the skill is cloned per account. Replaces an older
-        unguarded import line; idempotent.
+        OneDrive, but the skill is cloned per account. Idempotent.
+    .DESCRIPTION
+        Replaces the unguarded import line(s) earlier runs wrote with one
+        guarded line where the first one was; other lines, comments included,
+        are left alone. Keeps the file's BOM and line endings, and decodes it
+        as UTF-8 on Windows PowerShell 5.1 too, which also runs this script
+        (PowerShellWindows) and cannot load the bucket module's helpers.
+
+        WT_SESSION is set by Windows Terminal and inherited by what it
+        launches; a console Windows Terminal merely adopts (as the default
+        terminal app) does not get it, so the skill does not load there.
+
+        Targets $PROFILE (this host), where earlier runs wrote the line.
     #>
     param([Parameter(Mandatory)][string]$ProfilePath)
     $psd1 = '$env:USERPROFILE\.copilot\skills\windows-terminal\WindowsTerminalSkill.psd1'
     $guarded = "if (`$env:WT_SESSION -and (Test-Path `"$psd1`")) { Import-Module `"$psd1`" }"
-    $lines = if (Test-Path -LiteralPath $ProfilePath) { @(Get-Content -LiteralPath $ProfilePath) } else { @() }
-    $kept = @($lines | Where-Object { $_ -eq $guarded -or $_ -notmatch 'WindowsTerminalSkill\.psd1' })
-    if ($kept -notcontains $guarded) { $kept += $guarded }
-    if (($kept -join "`n") -ne ($lines -join "`n")) {
-        New-Item -ItemType Directory -Path (Split-Path -Parent $ProfilePath) -Force | Out-Null
-        Set-Content -LiteralPath $ProfilePath -Value $kept
+    $legacy = '^\s*Import-Module\s+"' + [regex]::Escape($psd1) + '"\s*$'
+
+    $exists = Test-Path -LiteralPath $ProfilePath -PathType Leaf
+    $bytes = if ($exists) { [System.IO.File]::ReadAllBytes($ProfilePath) } else { [byte[]]@() }
+    $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    $text = if ($exists) { [System.IO.File]::ReadAllText($ProfilePath, [System.Text.Encoding]::UTF8) } else { '' }
+    $newline = if ($text.Contains("`r`n") -or -not $text) { "`r`n" } else { "`n" }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($text) { $lines.AddRange([string[]]($text -split "`r?`n")) }
+
+    $hasGuarded = @($lines | Where-Object { $_.Trim() -eq $guarded }).Count -gt 0
+    $hasLegacy = @($lines | Where-Object { $_ -match $legacy }).Count -gt 0
+    if ($hasGuarded -and -not $hasLegacy) { return }
+
+    $kept = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in $lines) {
+        if ($line -notmatch $legacy) { $kept.Add($line); continue }
+        if (-not $hasGuarded) { $kept.Add($guarded); $hasGuarded = $true }
     }
+    if (-not $hasGuarded) {
+        # Append before the final empty element a trailing newline leaves.
+        if ($kept.Count -gt 0 -and $kept[$kept.Count - 1] -eq '') { $kept.Insert($kept.Count - 1, $guarded) }
+        else { $kept.Add($guarded); $kept.Add('') }
+    }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $ProfilePath) -Force | Out-Null
+    [System.IO.File]::WriteAllText($ProfilePath, ($kept -join $newline), [System.Text.UTF8Encoding]::new($hasBom))
 }
 
 if (Get-Command git -ErrorAction Ignore) {
