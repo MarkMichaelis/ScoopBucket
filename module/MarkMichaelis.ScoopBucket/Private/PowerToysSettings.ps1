@@ -31,7 +31,8 @@ function Get-PowerToysSharedSettingsRoot {
         return $null
     }
     if ([string]::IsNullOrWhiteSpace($dropbox)) { return $null }
-    return (Join-Path $dropbox 'Profile\PowerToys')
+    # Not Join-Path: it throws when the drive is not connected right now.
+    return [System.IO.Path]::Combine($dropbox, 'Profile', 'PowerToys')
 }
 
 function Test-PowerToysLinkedPath {

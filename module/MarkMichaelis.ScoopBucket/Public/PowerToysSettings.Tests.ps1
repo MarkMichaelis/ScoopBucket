@@ -326,12 +326,12 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
 }
 
 Describe 'Get-PowerToysSharedSettingsRoot (#604)' -Tag 'Light', 'Module' {
-    It 'is Profile\PowerToys in the personal Dropbox named by info.json' {
+    It 'is Profile\PowerToys in the personal Dropbox named by info.json, even on a drive not connected now' {
         $info = Join-Path $TestDrive 'info.json'
-        Set-Content -Path $info -Value '{"personal":{"path":"E:\\Dropbox","host":1}}'
+        Set-Content -Path $info -Value '{"personal":{"path":"Q:\\Dropbox","host":1}}'
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Info = $info } {
             param($Info)
-            Get-PowerToysSharedSettingsRoot -DropboxInfoPath $Info | Should -Be 'E:\Dropbox\Profile\PowerToys'
+            Get-PowerToysSharedSettingsRoot -DropboxInfoPath $Info | Should -Be 'Q:\Dropbox\Profile\PowerToys'
         }
     }
 
