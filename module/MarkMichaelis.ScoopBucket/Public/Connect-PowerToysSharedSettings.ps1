@@ -17,8 +17,9 @@ function Connect-PowerToysSharedSettings {
             or from the folder an older link pointed at (the #603 experiment);
           - the module folder does not exist yet: it is linked to the shared one.
 
-        PowerToys is stopped while folders are swapped and started again after.
-        Without Dropbox (no SharedRoot) it does nothing. A machine picks up
+        PowerToys is stopped while folders are swapped, and started on every
+        path, since Client Base imports the snapshot without restarting it.
+        Without Dropbox (no SharedRoot) it links nothing. A machine picks up
         another machine's changes the next time PowerToys starts.
     .PARAMETER Module
         Module folder names to share (default: Keyboard Manager).
@@ -38,36 +39,41 @@ function Connect-PowerToysSharedSettings {
         [AllowEmptyString()][string]$SharedRoot = (Get-PowerToysSharedSettingsRoot),
         [string]$BackupRoot = (Join-Path $env:LOCALAPPDATA 'MarkMichaelis.ScoopBucket\PowerToysSettingsBackups')
     )
-    if ([string]::IsNullOrWhiteSpace($SharedRoot)) {
-        Write-Host 'PowerToys settings sync: no Dropbox on this machine; settings stay local.'
-        return
-    }
-    # The Profile folder exists once Dropbox has synced. Linking earlier could
-    # seed the shared folder from this machine's defaults and, once Dropbox
-    # catches up, push them to every machine. Try again on the next update.
-    if (-not (Test-Path -LiteralPath (Split-Path -Parent $SharedRoot) -PathType Container)) {
-        Write-Warning "PowerToys settings sync: Dropbox has not synced $(Split-Path -Parent $SharedRoot) yet; settings stay local until the next update."
-        return
-    }
-
-    $pending = foreach ($name in $Module) {
-        $live = Join-Path $SettingsRoot $name
-        $shared = Join-Path $SharedRoot $name
-        $item = Get-Item -LiteralPath $live -Force -ErrorAction SilentlyContinue
-        $target = if ($item -and $item.LinkType) { @($item.Target)[0] }
-        if ($target -and [System.IO.Path]::GetFullPath($target).TrimEnd('\') -eq [System.IO.Path]::GetFullPath($shared).TrimEnd('\')) { continue }
-        [pscustomobject]@{ Name = $name; Live = $live; Shared = $shared; Item = $item; Target = $target }
-    }
-    if (-not $pending) { return }
-
-    Stop-PowerToysProcess
-    # A process that would not stop (e.g. PowerToys running elevated) could
-    # recreate a folder mid-swap; leave everything as it is.
-    if (@(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue).Count -gt 0) {
-        Write-Warning 'PowerToys settings sync: PowerToys is still running; nothing was linked. Close PowerToys and run the update again.'
-        return
-    }
+    # Every path ends by starting PowerToys: the Client Base ConfigScript
+    # imports the snapshot with -NoRestart and leaves the one restart to this,
+    # so PowerToys is never starting up while folders are swapped.
     try {
+        if ([string]::IsNullOrWhiteSpace($SharedRoot)) {
+            Write-Host 'PowerToys settings sync: no Dropbox on this machine; settings stay local.'
+            return
+        }
+        # The Profile folder exists once Dropbox has synced. Linking earlier
+        # could seed the shared folder from this machine's defaults and, once
+        # Dropbox catches up, push them to every machine. Try again on the next
+        # update. (Dropbox creates folders before their files, so this narrows
+        # the window rather than closing it.)
+        if (-not (Test-Path -LiteralPath (Split-Path -Parent $SharedRoot) -PathType Container)) {
+            Write-Warning "PowerToys settings sync: Dropbox has not synced $(Split-Path -Parent $SharedRoot) yet; settings stay local until the next update."
+            return
+        }
+
+        $pending = foreach ($name in $Module) {
+            $live = Join-Path $SettingsRoot $name
+            $shared = Join-Path $SharedRoot $name
+            $item = Get-Item -LiteralPath $live -Force -ErrorAction SilentlyContinue
+            $target = if ($item -and $item.LinkType) { @($item.Target)[0] }
+            if ($target -and [System.IO.Path]::GetFullPath($target).TrimEnd('\') -eq [System.IO.Path]::GetFullPath($shared).TrimEnd('\')) { continue }
+            [pscustomobject]@{ Name = $name; Live = $live; Shared = $shared; Item = $item; Target = $target }
+        }
+        if (-not $pending) { return }
+
+        Stop-PowerToysProcess
+        # A process that would not stop (e.g. PowerToys running elevated) could
+        # recreate a folder mid-swap; leave everything as it is.
+        if (@(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue).Count -gt 0) {
+            Write-Warning 'PowerToys settings sync: PowerToys is still running; nothing was linked. Close PowerToys and run the update again.'
+            return
+        }
         foreach ($p in $pending) {
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
             if (-not (Test-Path -LiteralPath $p.Shared)) {

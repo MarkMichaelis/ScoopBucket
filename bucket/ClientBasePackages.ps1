@@ -185,12 +185,12 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
                 ConfigScript = {
                     $localSnapshot = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'os\MarkMichaelisPowerToysSettings.jsonc' }
                     if ($localSnapshot -and (Test-Path -LiteralPath $localSnapshot -PathType Leaf)) {
-                        Import-PowerToysSettings -SnapshotPath $localSnapshot
+                        Import-PowerToysSettings -NoRestart -SnapshotPath $localSnapshot
                     } else {
-                        Import-PowerToysSettings
+                        Import-PowerToysSettings -NoRestart
                     }
-                    # Then share Keyboard Manager through Dropbox (#604); the
-                    # import above skips folders that are already linked.
+                    # Then share Keyboard Manager through Dropbox (#604). The
+                    # import above skips linked folders; this starts PowerToys.
                     Connect-PowerToysSharedSettings
                 } }
     [Package]@{ Name = 'Foxit PDF Reader'; Installer = 'winget'; Id = 'Foxit.FoxitReader'

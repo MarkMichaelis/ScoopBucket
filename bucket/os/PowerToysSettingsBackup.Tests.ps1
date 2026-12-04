@@ -354,10 +354,20 @@ Describe 'Start-PowerToysProcess' -Tag 'Light' {
 
     It 'launches PowerToys once when none is running and the exe exists' {
         Mock Get-Process { @() }
+        Mock Test-PowerToysElevated { $false }
 
         Start-PowerToysProcess
 
-        Should -Invoke Start-Process -Times 1 -Exactly
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -like '*PowerToys.exe' }
+    }
+
+    It 'launches PowerToys as the signed-in user, not elevated, from an elevated session (#604)' {
+        Mock Get-Process { @() }
+        Mock Test-PowerToysElevated { $true }
+
+        Start-PowerToysProcess
+
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'explorer.exe' -and "$ArgumentList" -like '*PowerToys.exe*' }
     }
 
     It 'does not warn when PowerToys.exe is not found (best-effort, non-actionable)' {
