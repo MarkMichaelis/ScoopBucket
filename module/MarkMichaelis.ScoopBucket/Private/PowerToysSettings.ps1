@@ -36,13 +36,16 @@ function Get-PowerToysSharedSettingsRoot {
 }
 
 function Set-PowerToysSyncIgnored {
-    # Marks a shared module folder's Logs folders (one per module part:
-    # Engine, ModuleInterface, WinUI3Editor) and its lock files ignored by
-    # Dropbox, which reads the com.dropbox.ignored NTFS stream (#608).
+    # Marks a shared module folder's Logs folders (at the module level, or one
+    # per part: Engine, ModuleInterface, WinUI3Editor) and its lock files
+    # ignored by Dropbox, which reads the com.dropbox.ignored NTFS stream
+    # (#608). Dropbox's renamed copies ("Logs (1)", "Logs (X's conflicted
+    # copy ...)") are marked too, so a stray copy never keeps syncing.
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return }
-    $items = @(Get-ChildItem -LiteralPath $Path -Directory -Force | ForEach-Object {
-            Get-Item -LiteralPath (Join-Path $_.FullName 'Logs') -Force -ErrorAction SilentlyContinue
+    $parents = @(Get-Item -LiteralPath $Path -Force) + @(Get-ChildItem -LiteralPath $Path -Directory -Force)
+    $items = @($parents | ForEach-Object {
+            Get-ChildItem -LiteralPath $_.FullName -Directory -Force | Where-Object { $_.Name -eq 'Logs' -or $_.Name -like 'Logs (*)' }
         }) + @(Get-ChildItem -LiteralPath $Path -File -Filter '*.lock' -Force)
     foreach ($item in $items | Where-Object { $_ }) {
         # Get-Content, not Get-Item: Windows PowerShell's Get-Item -Stream misses a folder's streams.
