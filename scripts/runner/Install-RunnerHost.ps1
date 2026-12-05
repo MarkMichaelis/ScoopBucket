@@ -1,3 +1,4 @@
+#Requires -Version 7
 <#
 .SYNOPSIS
     Set up this machine to host the ephemeral Windows GitHub Actions runner.
@@ -30,7 +31,8 @@
 [CmdletBinding()]
 param(
     [string]$Token = $env:SCOOP_RUNNER_TOKEN,
-    [string]$Image = 'scoop-runner:ltsc2025'
+    [string]$Image = 'scoop-runner:ltsc2025',
+    [string]$DataRoot = 'D:\docker'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,6 +82,16 @@ if (($machinePath -split ';') -notcontains $dockerDir) {
     [Environment]::SetEnvironmentVariable('Path', "$machinePath;$dockerDir", 'Machine')
 }
 if (($env:Path -split ';') -notcontains $dockerDir) { $env:Path += ";$dockerDir" }
+# Images live on the data drive, not C:. Merge into any existing daemon.json.
+$configDir = Join-Path $env:ProgramData 'docker\config'
+$configPath = Join-Path $configDir 'daemon.json'
+if (-not (Test-Path -LiteralPath $configDir)) { New-Item -ItemType Directory -Path $configDir -Force | Out-Null }
+$config = if (Test-Path -LiteralPath $configPath) { Get-Content -Raw $configPath | ConvertFrom-Json -AsHashtable } else { @{} }
+if ($config['data-root'] -ne $DataRoot) {
+    $config['data-root'] = $DataRoot
+    $config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
+    if ((Get-Service docker -ErrorAction SilentlyContinue).Status -eq 'Running') { Restart-Service docker }
+}
 if (-not (Get-Service docker -ErrorAction SilentlyContinue)) {
     & $dockerd --register-service
     if ($LASTEXITCODE -ne 0) { throw "dockerd --register-service failed ($LASTEXITCODE)" }
