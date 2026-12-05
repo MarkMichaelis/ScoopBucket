@@ -42,9 +42,10 @@ function Get-RunnerJitConfig {
 }
 
 function New-RunnerDockerArgument {
-    # The JIT config is passed as "--env RUNNER_JITCONFIG" (name only): docker
-    # copies the value from its own environment, so it never shows up in the
-    # process list or in logs of the command line.
+    # The JIT config is passed as "--env ACTIONS_RUNNER_INPUT_JITCONFIG" (name
+    # only): docker copies the value from its own environment, so it is never on
+    # a command line. Inside the container the runner reads that variable
+    # natively and removes it from its environment before any job step runs.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Image,
@@ -56,9 +57,24 @@ function New-RunnerDockerArgument {
         '--isolation=hyperv',
         '--memory', $Memory,
         '--cpus', "$Cpus",
-        '--env', 'RUNNER_JITCONFIG',
+        '--env', 'ACTIONS_RUNNER_INPUT_JITCONFIG',
         $Image
     )
+}
+
+function Test-RunnerRunFailed {
+    # run.cmd exits 0 on nearly every path, including a rejected JIT config or a
+    # listener that cannot reach GitHub. A container that lived less than
+    # MinimumDuration did not run a job: treat it as a failure so the loop backs
+    # off instead of minting runners in a tight loop.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][int]$ExitCode,
+        [Parameter(Mandatory)][TimeSpan]$Duration,
+        [TimeSpan]$MinimumDuration = [TimeSpan]::FromSeconds(60)
+    )
+    $ExitCode -ne 0 -or $Duration -lt $MinimumDuration
 }
 
 function Set-StoredRunnerToken {
@@ -88,5 +104,5 @@ function Get-StoredRunnerToken {
     [Text.Encoding]::UTF8.GetString($bytes)
 }
 
-Export-ModuleMember -Function New-RunnerName, Get-RunnerJitConfig, New-RunnerDockerArgument,
+Export-ModuleMember -Function New-RunnerName, Get-RunnerJitConfig, New-RunnerDockerArgument, Test-RunnerRunFailed,
     Set-StoredRunnerToken, Get-StoredRunnerToken

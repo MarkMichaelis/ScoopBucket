@@ -1,4 +1,4 @@
-#Requires -Version 7
+#Requires -Version 7.2
 <#
 .SYNOPSIS
     Set up this machine to host the ephemeral Windows GitHub Actions runner.
@@ -92,14 +92,27 @@ if ($config['data-root'] -ne $DataRoot) {
     $config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     if ((Get-Service docker -ErrorAction SilentlyContinue).Status -eq 'Running') { Restart-Service docker }
 }
+if (Get-Service com.docker.service -ErrorAction SilentlyContinue) {
+    throw 'Docker Desktop is installed; it uses the same docker_engine pipe as the Docker Engine service. Uninstall it first.'
+}
 if (-not (Get-Service docker -ErrorAction SilentlyContinue)) {
     & $dockerd --register-service
     if ($LASTEXITCODE -ne 0) { throw "dockerd --register-service failed ($LASTEXITCODE)" }
 }
 Set-Service docker -StartupType Automatic
 if ((Get-Service docker).Status -ne 'Running') { Start-Service docker }
-& docker version
-if ($LASTEXITCODE -ne 0) { throw 'docker is installed but not answering.' }
+# Always this engine, never another docker.exe or context earlier on PATH.
+$docker = Join-Path $dockerDir 'docker.exe'
+$env:DOCKER_HOST = 'npipe:////./pipe/docker_engine'
+Remove-Item Env:DOCKER_CONTEXT -ErrorAction SilentlyContinue
+# The first start creates the data root and NAT network; the pipe can lag.
+$deadline = (Get-Date).AddSeconds(90)
+do {
+    & $docker version *> $null
+    if ($LASTEXITCODE -eq 0) { break }
+    Start-Sleep -Seconds 3
+} while ((Get-Date) -lt $deadline)
+if ($LASTEXITCODE -ne 0) { throw 'docker is installed but not answering after 90 s.' }
 
 # --- 3. Token -----------------------------------------------------------------
 if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Path $root | Out-Null }
@@ -115,19 +128,35 @@ elseif (-not (Test-Path -LiteralPath $tokenPath)) {
 }
 
 # --- 4. Runner image ----------------------------------------------------------
-& docker image inspect $Image *> $null
-if ($LASTEXITCODE -ne 0) {
+# Rebuild when the Dockerfile or entrypoint changed, tracked by a label.
+$sourceHash = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes(
+    (Get-Content -Raw (Join-Path $PSScriptRoot 'Dockerfile')) + (Get-Content -Raw (Join-Path $PSScriptRoot 'entrypoint.ps1')))))).Hash
+$builtHash = & $docker image ls --filter "label=scoop-runner.source=$sourceHash" -q $Image
+if (-not $builtHash) {
     Write-Host "Building $Image (pulls servercore:ltsc2025, several GB)..."
-    & docker build --isolation=hyperv -t $Image $PSScriptRoot
+    & $docker build --isolation=hyperv --memory 4g --label "scoop-runner.source=$sourceHash" -t $Image $PSScriptRoot
     if ($LASTEXITCODE -ne 0) { throw "docker build failed ($LASTEXITCODE)" }
+    $imageChanged = $true
 }
 
 # --- 5. Launcher task ---------------------------------------------------------
 $bin = Join-Path $root 'bin'
 if (-not (Test-Path -LiteralPath $bin)) { New-Item -ItemType Directory -Path $bin | Out-Null }
-Copy-Item (Join-Path $PSScriptRoot 'RunnerLauncher.psm1'), (Join-Path $PSScriptRoot 'Start-EphemeralRunnerLoop.ps1') $bin -Force
+$launcherChanged = [bool]$imageChanged
+foreach ($file in 'RunnerLauncher.psm1', 'Start-EphemeralRunnerLoop.ps1') {
+    $src = Join-Path $PSScriptRoot $file
+    $dst = Join-Path $bin $file
+    if (-not (Test-Path -LiteralPath $dst) -or (Get-FileHash $src).Hash -ne (Get-FileHash $dst).Hash) {
+        Copy-Item $src $dst -Force
+        $launcherChanged = $true
+    }
+}
 
-$pwsh = (Get-Command pwsh -ErrorAction Stop).Source
+# SYSTEM cannot run the Store alias or a per-user install.
+$pwsh = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
+if (-not (Test-Path -LiteralPath $pwsh)) {
+    throw "PowerShell 7 is not installed machine-wide at $pwsh (the SYSTEM task cannot use a Store or per-user install)."
+}
 $action = New-ScheduledTaskAction -Execute $pwsh `
     -Argument ('-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $bin 'Start-EphemeralRunnerLoop.ps1'))
 $trigger = New-ScheduledTaskTrigger -AtStartup
@@ -137,5 +166,16 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings `
     -Principal $principal -Force | Out-Null
 
+# Restart a running launcher so it picks up new code or a new image. Stopping
+# the task does not stop its container, so stop that too.
+if ($launcherChanged -and (Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {
+    Stop-ScheduledTask -TaskName $taskName
+    $running = & $docker ps -q --filter "ancestor=$Image"
+    if ($running) { & $docker stop $running | Out-Null }
+}
 if ((Get-ScheduledTask -TaskName $taskName).State -ne 'Running') { Start-ScheduledTask -TaskName $taskName }
+Start-Sleep -Seconds 10
+if ((Get-ScheduledTask -TaskName $taskName).State -ne 'Running') {
+    throw "'$taskName' did not stay running; see Task Scheduler history and $(Join-Path $root 'launcher.log')."
+}
 Write-Host "Done. '$taskName' is running; log: $(Join-Path $root 'launcher.log')"

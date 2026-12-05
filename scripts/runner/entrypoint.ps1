@@ -1,8 +1,10 @@
-# Container entrypoint: run exactly one job with the JIT config the launcher
-# passed in, then exit (the container is started with --rm).
+# Container entrypoint: run exactly one job, then exit (the container is
+# started with --rm). The launcher passes the JIT config in
+# ACTIONS_RUNNER_INPUT_JITCONFIG, which the runner reads itself and removes
+# from its environment, so it is never on a command line or visible to jobs.
 $ErrorActionPreference = 'Stop'
-if (-not $env:RUNNER_JITCONFIG) { throw 'RUNNER_JITCONFIG is not set; start this image from Start-EphemeralRunnerLoop.ps1.' }
-$jit = $env:RUNNER_JITCONFIG
-Remove-Item Env:RUNNER_JITCONFIG   # keep it out of the job's environment
-& C:\actions-runner\run.cmd --jitconfig $jit
+if (-not $env:ACTIONS_RUNNER_INPUT_JITCONFIG) {
+    throw 'ACTIONS_RUNNER_INPUT_JITCONFIG is not set; start this image from Start-EphemeralRunnerLoop.ps1.'
+}
+& C:\actions-runner\run.cmd
 exit $LASTEXITCODE
