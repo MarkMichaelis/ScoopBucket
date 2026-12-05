@@ -2,10 +2,10 @@
 # Ephemeral GitHub Actions runner on Windows Server Core LTSC 2025.
 # Build:  docker build -t scoop-runner:ltsc2025 scripts\runner
 # The launcher (Start-EphemeralRunnerLoop.ps1) runs it with a JIT config in
-# RUNNER_JITCONFIG; the runner takes one job and the container is removed.
+# ACTIONS_RUNNER_INPUT_JITCONFIG; the runner takes one job and the container is removed.
 #
 # Versions resolve to the latest release at build time. Pin with
-#   --build-arg RUNNER_VERSION=2.x.y  (likewise PWSH_VERSION, GIT_VERSION).
+#   --build-arg RUNNER_VERSION=2.x.y  PWSH_VERSION=7.x.y  GIT_VERSION=v2.x.y.windows.N
 #
 # RUN lines use single quotes only: docker hands shell-form RUN to
 # powershell -Command as one command line, where double quotes get stripped.
@@ -22,17 +22,19 @@ SHELL ["powershell", "-NoLogo", "-NoProfile", "-Command", "$ErrorActionPreferenc
 RUN $tag = if ($env:PWSH_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $env:PWSH_VERSION }; `
     $rel = Invoke-RestMethod ('https://api.github.com/repos/PowerShell/PowerShell/releases/' + $tag) -Headers @{ 'User-Agent' = 'scoop-runner-build' }; `
     $asset = $rel.assets | Where-Object { $_.name -like 'PowerShell-*-win-x64.msi' } | Select-Object -First 1; `
+    if (-not $asset) { throw ('no matching release asset in ' + $rel.tag_name) }; `
     Invoke-WebRequest $asset.browser_download_url -OutFile C:\pwsh.msi; `
     $p = Start-Process msiexec.exe -ArgumentList '/i', 'C:\pwsh.msi', '/qn', '/norestart', 'ADD_PATH=1' -Wait -PassThru; `
     if ($p.ExitCode -ne 0) { throw ('pwsh install failed: ' + $p.ExitCode) }; `
     Remove-Item C:\pwsh.msi
 
-# Git (MinGit: no installer, no UI).
-RUN $tag = if ($env:GIT_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $env:GIT_VERSION + '.windows.1' }; `
+# Git (MinGit: no installer, no UI, and no bash -- shell: bash steps will not work).
+RUN $tag = if ($env:GIT_VERSION -eq 'latest') { 'latest' } else { 'tags/' + $env:GIT_VERSION }; `
     $rel = Invoke-RestMethod ('https://api.github.com/repos/git-for-windows/git/releases/' + $tag) -Headers @{ 'User-Agent' = 'scoop-runner-build' }; `
     $asset = $rel.assets | Where-Object { $_.name -match '^MinGit-[\d.]+-64-bit\.zip$' } | Select-Object -First 1; `
+    if (-not $asset) { throw ('no matching release asset in ' + $rel.tag_name) }; `
     Invoke-WebRequest $asset.browser_download_url -OutFile C:\mingit.zip; `
-    Expand-Archive C:\mingit.zip C:\git; Remove-Item C:\mingit.zip; `
+    Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('C:\mingit.zip', 'C:\git'); Remove-Item C:\mingit.zip; `
     $path = [Environment]::GetEnvironmentVariable('Path', 'Machine'); `
     [Environment]::SetEnvironmentVariable('Path', $path + ';C:\git\cmd', 'Machine')
 
@@ -40,8 +42,9 @@ RUN $tag = if ($env:GIT_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $en
 RUN $tag = if ($env:RUNNER_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $env:RUNNER_VERSION }; `
     $rel = Invoke-RestMethod ('https://api.github.com/repos/actions/runner/releases/' + $tag) -Headers @{ 'User-Agent' = 'scoop-runner-build' }; `
     $asset = $rel.assets | Where-Object { $_.name -match '^actions-runner-win-x64-[\d.]+\.zip$' } | Select-Object -First 1; `
+    if (-not $asset) { throw ('no matching release asset in ' + $rel.tag_name) }; `
     Invoke-WebRequest $asset.browser_download_url -OutFile C:\runner.zip; `
-    Expand-Archive C:\runner.zip C:\actions-runner; Remove-Item C:\runner.zip
+    Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('C:\runner.zip', 'C:\actions-runner'); Remove-Item C:\runner.zip
 
 COPY entrypoint.ps1 C:/actions-runner/entrypoint.ps1
 WORKDIR C:/actions-runner

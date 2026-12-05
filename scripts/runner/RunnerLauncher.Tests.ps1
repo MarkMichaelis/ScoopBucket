@@ -21,7 +21,7 @@ Describe 'New-RunnerDockerArgument' -Tag 'Light' {
 
     It 'passes the JIT config by name only so the secret never appears on the command line' {
         $i = [array]::IndexOf($argList, '--env')
-        $argList[$i + 1] | Should -BeExactly 'RUNNER_JITCONFIG'
+        $argList[$i + 1] | Should -BeExactly 'ACTIONS_RUNNER_INPUT_JITCONFIG'
     }
 
     It 'sets memory and CPU limits' {
@@ -90,5 +90,19 @@ Describe 'Stored runner token' -Tag 'Light' {
         Set-StoredRunnerToken -Path $path -Token 'one'
         Set-StoredRunnerToken -Path $path -Token 'two'
         Get-StoredRunnerToken -Path $path | Should -BeExactly 'two'
+    }
+}
+
+Describe 'Test-RunnerRunFailed' -Tag 'Light' {
+    # run.cmd exits 0 even when the listener rejects its config, so a container
+    # that only lived a few seconds counts as a failure and must back off.
+    It 'fails a non-zero exit' {
+        Test-RunnerRunFailed -ExitCode 1 -Duration ([TimeSpan]::FromMinutes(10)) | Should -BeTrue
+    }
+    It 'fails a zero exit that ended too quickly to have run a job' {
+        Test-RunnerRunFailed -ExitCode 0 -Duration ([TimeSpan]::FromSeconds(20)) | Should -BeTrue
+    }
+    It 'passes a zero exit after a real job' {
+        Test-RunnerRunFailed -ExitCode 0 -Duration ([TimeSpan]::FromMinutes(3)) | Should -BeFalse
     }
 }
