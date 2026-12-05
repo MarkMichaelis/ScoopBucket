@@ -220,7 +220,8 @@ treated as user state the scripts provision but never overwrite wholesale.
   either; the cause is unconfirmed. Check `$env:PSModulePath` for
   `...\WindowsPowerShell\v1.0\Modules`, or fall back to the elevated
   `dism.exe /Online /Add-Capability /CapabilityName:<name> /NoRestart` (3010 =
-  success, restart pending). See #611 for the `OpenSSHServer` item.
+  success, restart pending). The `OpenSSHServer` item calls `Add-WindowsCapability`
+  today; see #611.
 - Do write SSH `authorized_keys` files as ASCII: Windows PowerShell 5.1's `>`
   writes UTF-16, which sshd cannot read. An administrator's keys go in
   `C:\ProgramData\ssh\administrators_authorized_keys` (Administrators and
@@ -228,11 +229,12 @@ treated as user state the scripts provision but never overwrite wholesale.
 - Note: over SSH a Windows PC runs commands through `cmd.exe` (8,191 characters).
   `pwsh -EncodedCommand` avoids quoting problems but grows the script about
   2.7x, so keep it under about 3,000 characters; copy a longer script with
-  `scp` and run `pwsh -File`. Observed: add `-OutputFormat Text`, or warnings
-  and errors come back as CLIXML.
+  `scp` and run `pwsh -File`. Observed: run `pwsh -OutputFormat Text`, or
+  warnings and errors come back as CLIXML.
 - Do not put `enabledPlugins`, `extraKnownMarketplaces` or `permissions` in the
   Claude Code settings config until #610 lands: `Import-ClaudeCodeSettings`
-  replaces each top-level key whole. Its settings reach Windows only.
+  replaces each top-level key whole, so a PC's own entries would be erased. Its
+  settings reach Windows only.
 - Note: observed with Claude Code CLI 2.1.332 (re-check on newer versions):
   after `ref` is added to a marketplace's settings entry, `claude plugin
   marketplace update` reports "not found"; `claude plugin marketplace add
