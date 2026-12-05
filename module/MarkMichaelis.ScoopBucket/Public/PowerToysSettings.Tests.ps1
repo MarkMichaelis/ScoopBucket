@@ -350,6 +350,17 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
             Ignored 'Engine' | Should -BeFalse
         }
 
+        It 'marks a module-level Logs folder and Dropbox''s renamed copies of a Logs folder' {
+            foreach ($dir in 'Logs', 'Engine\Logs (1)', 'Engine\Logs (DAKAR''s conflicted copy 2026-12-05)', 'Engine\LogsArchive') {
+                New-Item -ItemType Directory -Path (Join-Path $script:km $dir) -Force | Out-Null
+            }
+            Connect
+            Ignored 'Logs' | Should -BeTrue
+            Ignored 'Engine\Logs (1)' | Should -BeTrue
+            Ignored 'Engine\Logs (DAKAR''s conflicted copy 2026-12-05)' | Should -BeTrue
+            Ignored 'Engine\LogsArchive' | Should -BeFalse
+        }
+
         It 'marks them when the module is already linked, and a second run changes nothing' {
             Connect
             # PowerToys recreates a Logs folder Dropbox removed; the new one is unmarked.
