@@ -35,6 +35,26 @@ function Get-PowerToysSharedSettingsRoot {
     return [System.IO.Path]::Combine($dropbox, 'Profile', 'PowerToys')
 }
 
+function Set-PowerToysSyncIgnored {
+    # Marks a shared module folder's Logs folders (one per module part:
+    # Engine, ModuleInterface, WinUI3Editor) and its lock files ignored by
+    # Dropbox, which reads the com.dropbox.ignored NTFS stream (#608).
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return }
+    $items = @(Get-ChildItem -LiteralPath $Path -Directory -Force | ForEach-Object {
+            Get-Item -LiteralPath (Join-Path $_.FullName 'Logs') -Force -ErrorAction SilentlyContinue
+        }) + @(Get-ChildItem -LiteralPath $Path -File -Filter '*.lock' -Force)
+    foreach ($item in $items | Where-Object { $_ }) {
+        # Get-Content, not Get-Item: Windows PowerShell's Get-Item -Stream misses a folder's streams.
+        if (Get-Content -LiteralPath $item.FullName -Stream 'com.dropbox.ignored' -ErrorAction SilentlyContinue) { continue }
+        try {
+            Set-Content -LiteralPath $item.FullName -Stream 'com.dropbox.ignored' -Value 1 -ErrorAction Stop
+        } catch {
+            Write-Warning "PowerToys settings sync: could not keep $($item.FullName) out of Dropbox: $($_.Exception.Message)"
+        }
+    }
+}
+
 function Test-PowerToysLinkedPath {
     <#
     .SYNOPSIS

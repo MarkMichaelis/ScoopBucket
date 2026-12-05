@@ -21,6 +21,10 @@ function Connect-PowerToysSharedSettings {
         path, since Client Base imports the snapshot without restarting it.
         Without Dropbox (no SharedRoot) it links nothing. A machine picks up
         another machine's changes the next time PowerToys starts.
+
+        Each module's Logs folders and lock files are marked ignored by Dropbox
+        (#608), so only settings sync: both machines writing the same daily log
+        produced conflicted copies. Each machine keeps its own logs.
     .PARAMETER Module
         Module folder names to share (default: Keyboard Manager).
     .PARAMETER SettingsRoot
@@ -65,14 +69,12 @@ function Connect-PowerToysSharedSettings {
             if ($target -and [System.IO.Path]::GetFullPath($target).TrimEnd('\') -eq [System.IO.Path]::GetFullPath($shared).TrimEnd('\')) { continue }
             [pscustomobject]@{ Name = $name; Live = $live; Shared = $shared; Item = $item; Target = $target }
         }
-        if (-not $pending) { return }
-
-        Stop-PowerToysProcess
+        if ($pending) { Stop-PowerToysProcess }
         # A process that would not stop (e.g. PowerToys running elevated) could
         # recreate a folder mid-swap; leave everything as it is.
-        if (@(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue).Count -gt 0) {
+        if ($pending -and @(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue).Count -gt 0) {
             Write-Warning 'PowerToys settings sync: PowerToys is still running; nothing was linked. Close PowerToys and run the update again.'
-            return
+            $pending = $null
         }
         foreach ($p in $pending) {
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -97,6 +99,9 @@ function Connect-PowerToysSharedSettings {
             New-Item -ItemType Junction -Path $p.Live -Target $p.Shared | Out-Null
             Write-Host "PowerToys settings sync: $($p.Name) -> $($p.Shared)"
         }
+        # Every run, linked or not: PowerToys recreates a Logs folder that
+        # another machine's Dropbox removed, and the new folder is unmarked.
+        foreach ($name in $Module) { Set-PowerToysSyncIgnored -Path (Join-Path $SharedRoot $name) }
     } finally {
         Start-PowerToysProcess
     }

@@ -323,6 +323,56 @@ Describe 'Connect-PowerToysSharedSettings (#604)' -Tag 'Light', 'Module' {
         LinkTarget | Should -BeNullOrEmpty
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess -Times 0 -Exactly
     }
+
+    Context 'keeping logs and lock files out of Dropbox (#608)' {
+        BeforeEach {
+            $script:km = Join-Path $script:shared 'Keyboard Manager'
+            foreach ($dir in 'Engine\Logs\v1', 'ModuleInterface\Logs\v1', 'WinUI3Editor\Logs\v1') {
+                New-Item -ItemType Directory -Path (Join-Path $script:km $dir) -Force | Out-Null
+            }
+            foreach ($file in 'default.json', 'settings.json', 'editorSettings.json', 'editorTransaction.lock', 'Engine\Logs\v1\log.log') {
+                Set-Content -Path (Join-Path $script:km $file) -Value 'x'
+            }
+            function script:Ignored([string]$RelativePath) {
+                [bool](Get-Content -LiteralPath (Join-Path $script:km $RelativePath) -Stream 'com.dropbox.ignored' -ErrorAction SilentlyContinue)
+            }
+        }
+
+        It 'marks every Logs folder and lock file ignored, and no settings file' {
+            Connect
+            Ignored 'Engine\Logs' | Should -BeTrue
+            Ignored 'ModuleInterface\Logs' | Should -BeTrue
+            Ignored 'WinUI3Editor\Logs' | Should -BeTrue
+            Ignored 'editorTransaction.lock' | Should -BeTrue
+            Ignored 'default.json' | Should -BeFalse
+            Ignored 'settings.json' | Should -BeFalse
+            Ignored 'editorSettings.json' | Should -BeFalse
+            Ignored 'Engine' | Should -BeFalse
+        }
+
+        It 'marks them when the module is already linked, and a second run changes nothing' {
+            Connect
+            # PowerToys recreates a Logs folder Dropbox removed; the new one is unmarked.
+            Remove-Item -LiteralPath (Join-Path $script:km 'Engine\Logs') -Recurse -Force
+            New-Item -ItemType Directory -Path (Join-Path $script:km 'Engine\Logs') | Out-Null
+            Connect
+            Ignored 'Engine\Logs' | Should -BeTrue
+            $before = (Get-Item -LiteralPath (Join-Path $script:km 'editorTransaction.lock')).LastWriteTimeUtc
+            Connect
+            (Get-Item -LiteralPath (Join-Path $script:km 'editorTransaction.lock')).LastWriteTimeUtc | Should -Be $before
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Stop-PowerToysProcess -Times 1 -Exactly
+        }
+
+        It 'warns and still starts PowerToys when an item cannot be marked' {
+            Connect
+            Mock -ModuleName MarkMichaelis.ScoopBucket Set-Content { throw 'no streams on this drive' } -ParameterFilter { $Stream -eq 'com.dropbox.ignored' }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Write-Warning { }
+            New-Item -ItemType Directory -Path (Join-Path $script:km 'NewPart\Logs') -Force | Out-Null
+            { Connect } | Should -Not -Throw
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Write-Warning -ParameterFilter { $Message -match 'no streams on this drive' }
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Start-PowerToysProcess -Times 2 -Exactly
+        }
+    }
 }
 
 Describe 'Get-PowerToysSharedSettingsRoot (#604)' -Tag 'Light', 'Module' {
