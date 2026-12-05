@@ -211,30 +211,30 @@ treated as user state the scripts provision but never overwrite wholesale.
 - Do not assume a green PR check means the change is verified -- the PR gate runs
   `Light` only, and the `Heavy` workflow runs post-merge over five named files.
 - Do not use bare `git config`; always `git config --global`.
-- Do not expect SSH key sign-in to work for a work (Azure AD / Entra ID) account:
-  Win32-OpenSSH does not support it (PowerShell/Win32-OpenSSH#1787). The bare
-  name fails with `Invalid user <name>`, and `azuread\<name>` gets `Connection
-  reset` before authentication. Automation that signs in over SSH needs a local
-  account. The `OpenSSHServer` item's follow-up is #611.
-- Do not rely on `Get-WindowsCapability` or `Add-WindowsCapability` under
-  PowerShell 7: they can fail with "Class not registered". Use
-  `dism.exe /Online /Add-Capability /CapabilityName:<name> /NoRestart`, which
-  works from any shell; exit code 3010 means success, with a restart pending.
-- Write an SSH `authorized_keys` file as ASCII. Windows PowerShell 5.1's `>`
-  writes UTF-16, which sshd cannot read. An administrator account's keys go in
-  `C:\ProgramData\ssh\administrators_authorized_keys`, which only
-  Administrators and SYSTEM may access.
-- To run PowerShell on a Windows PC over SSH, remember that the default shell is
-  `cmd.exe`, which caps a command at 8,191 characters. Send the script with
-  `pwsh -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand <base64>`;
-  without `-OutputFormat Text`, warnings and errors come back as CLIXML.
+- Do not expect SSH **key** sign-in for a work (Azure AD / Entra ID) account:
+  Win32-OpenSSH does not support it (PowerShell/Win32-OpenSSH#1787). Observed:
+  the bare name gets `Invalid user`, `azuread\<name>` gets `Connection reset`.
+  Use a local account for SSH automation (see #611).
+- Note: on one PC, `Get-/Add-WindowsCapability` failed under PowerShell 7 with
+  "Class not registered", while other Windows PowerShell modules did not load
+  either; the cause is unconfirmed. Check `$env:PSModulePath` for
+  `...\WindowsPowerShell\v1.0\Modules`, or fall back to the elevated
+  `dism.exe /Online /Add-Capability /CapabilityName:<name> /NoRestart` (3010 =
+  success, restart pending). See #611 for the `OpenSSHServer` item.
+- Do write SSH `authorized_keys` files as ASCII: Windows PowerShell 5.1's `>`
+  writes UTF-16, which sshd cannot read. An administrator's keys go in
+  `C:\ProgramData\ssh\administrators_authorized_keys` (Administrators and
+  SYSTEM only).
+- Note: over SSH a Windows PC runs commands through `cmd.exe` (8,191 characters).
+  `pwsh -EncodedCommand` avoids quoting problems but grows the script about
+  2.7x, so keep it under about 3,000 characters; copy a longer script with
+  `scp` and run `pwsh -File`. Observed: add `-OutputFormat Text`, or warnings
+  and errors come back as CLIXML.
 - Do not put `enabledPlugins`, `extraKnownMarketplaces` or `permissions` in the
-  Claude Code settings config: `Import-ClaudeCodeSettings` replaces each
-  top-level key whole, so it would erase a PC's other plugins, marketplaces or
-  rules (#610 makes it merge). The Claude settings this bucket applies reach
-  Windows only; a Linux machine needs its own copy.
-- After `ref` is added to a Claude Code marketplace's settings entry,
-  `claude plugin marketplace update` reports the marketplace "not found".
-  `claude plugin marketplace add <owner>/<repo>#<ref>` re-registers it, but
-  rewrites the entry without `autoUpdate`, so set that again afterwards
-  (Claude Code CLI 2.1.332).
+  Claude Code settings config until #610 lands: `Import-ClaudeCodeSettings`
+  replaces each top-level key whole. Its settings reach Windows only.
+- Note: observed with Claude Code CLI 2.1.332 (re-check on newer versions):
+  after `ref` is added to a marketplace's settings entry, `claude plugin
+  marketplace update` reports "not found"; `claude plugin marketplace add
+  <owner>/<repo>#<ref>` re-registers it but drops `autoUpdate` from the entry,
+  so set it again.
