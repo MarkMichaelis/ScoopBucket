@@ -71,10 +71,14 @@ while ($MaxIterations -eq 0 -or $iteration -lt $MaxIterations) {
         Write-LauncherLog "Starting $name"
         $dockerArgs = New-RunnerDockerArgument -Image $Image -Memory $Memory -Cpus $Cpus
         $started = Get-Date
-        & $DockerPath @dockerArgs 2>&1 | ForEach-Object { Add-Content -LiteralPath $LogPath -Value "  $_" }
+        $ranJob = $false
+        & $DockerPath @dockerArgs 2>&1 | ForEach-Object {
+            if ("$_" -match 'Running job:') { $ranJob = $true }
+            Add-Content -LiteralPath $LogPath -Value "  $_"
+        }
         $exitCode = $LASTEXITCODE
         $elapsed = (Get-Date) - $started
-        if (Test-RunnerRunFailed -ExitCode $exitCode -Duration $elapsed) {
+        if (Test-RunnerRunFailed -ExitCode $exitCode -Duration $elapsed -RanJob:$ranJob) {
             throw ('{0} exited with {1} after {2:N0} s' -f $name, $exitCode, $elapsed.TotalSeconds)
         }
         Write-LauncherLog "$name finished"

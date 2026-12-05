@@ -57,6 +57,7 @@ function New-RunnerDockerArgument {
         '--isolation=hyperv',
         '--memory', $Memory,
         '--cpus', "$Cpus",
+        '--label', 'scoop-runner=1',
         '--env', 'ACTIONS_RUNNER_INPUT_JITCONFIG',
         $Image
     )
@@ -72,9 +73,11 @@ function Test-RunnerRunFailed {
     param(
         [Parameter(Mandatory)][int]$ExitCode,
         [Parameter(Mandatory)][TimeSpan]$Duration,
-        [TimeSpan]$MinimumDuration = [TimeSpan]::FromSeconds(60)
+        [TimeSpan]$MinimumDuration = [TimeSpan]::FromSeconds(60),
+        # The runner printed 'Running job:' -- a quick job, not a failed start.
+        [switch]$RanJob
     )
-    $ExitCode -ne 0 -or $Duration -lt $MinimumDuration
+    $ExitCode -ne 0 -or (-not $RanJob -and $Duration -lt $MinimumDuration)
 }
 
 function Set-StoredRunnerToken {
