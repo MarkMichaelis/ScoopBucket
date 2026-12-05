@@ -1,0 +1,70 @@
+<#
+.SYNOPSIS
+    Keep one ephemeral GitHub Actions runner available, each job in a fresh
+    Hyper-V isolated Server Core container.
+
+.DESCRIPTION
+    Forever: ask GitHub for a just-in-time (single-use) runner config, then
+    `docker run --rm` the runner image with it. The container takes exactly one
+    job, exits, and is deleted; the loop then starts the next one.
+
+    Runs unattended (a scheduled task at startup, as SYSTEM -- see
+    Install-RunnerHost.ps1). It never prompts. Errors are logged and retried
+    with a capped back-off so a GitHub or Docker outage does not spin the CPU.
+
+.PARAMETER MaxIterations
+    Stop after this many containers. 0 (default) runs forever. For testing.
+#>
+[CmdletBinding()]
+param(
+    [string]$Owner = 'MarkMichaelis',
+    [string]$Repo = 'ScoopBucket',
+    [string]$Image = 'scoop-runner:ltsc2025',
+    [string[]]$Label = @('self-hosted', 'Windows', 'X64', 'servercore-ltsc2025'),
+    [string]$NamePrefix = $env:COMPUTERNAME.ToLowerInvariant(),
+    [string]$TokenPath = (Join-Path $env:ProgramData 'scoop-runner\token.bin'),
+    [string]$LogPath = (Join-Path $env:ProgramData 'scoop-runner\launcher.log'),
+    [string]$Memory = '8g',
+    [int]$Cpus = 4,
+    [int]$MaxIterations = 0
+)
+
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'RunnerLauncher.psm1') -Force
+
+function Write-LauncherLog([string]$Message) {
+    $line = '{0:u} {1}' -f (Get-Date).ToUniversalTime(), $Message
+    Write-Host $line
+    Add-Content -LiteralPath $LogPath -Value $line
+}
+
+$logDir = Split-Path -Parent $LogPath
+if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+
+$delay = 15
+$iteration = 0
+while ($MaxIterations -eq 0 -or $iteration -lt $MaxIterations) {
+    $iteration++
+    try {
+        $token = Get-StoredRunnerToken -Path $TokenPath
+        $name = New-RunnerName -Prefix $NamePrefix
+        $env:RUNNER_JITCONFIG = Get-RunnerJitConfig -Owner $Owner -Repo $Repo -Token $token -Name $name -Label $Label
+        $token = $null
+        Write-LauncherLog "Starting $name"
+        $dockerArgs = New-RunnerDockerArgument -Image $Image -Memory $Memory -Cpus $Cpus
+        & docker @dockerArgs 2>&1 | ForEach-Object { Add-Content -LiteralPath $LogPath -Value "  $_" }
+        # A failed job still exits 0; non-zero means docker or the runner itself
+        # broke, so back off rather than mint JIT runners in a tight loop.
+        if ($LASTEXITCODE -ne 0) { throw "$name exited with $LASTEXITCODE" }
+        Write-LauncherLog "$name finished"
+        $delay = 15
+    }
+    catch {
+        Write-LauncherLog "Error: $($_.Exception.Message); retrying in $delay s"
+        Start-Sleep -Seconds $delay
+        $delay = [Math]::Min($delay * 2, 600)
+    }
+    finally {
+        Remove-Item Env:RUNNER_JITCONFIG -ErrorAction SilentlyContinue
+    }
+}

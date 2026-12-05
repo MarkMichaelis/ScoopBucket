@@ -1,0 +1,49 @@
+# escape=`
+# Ephemeral GitHub Actions runner on Windows Server Core LTSC 2025.
+# Build:  docker build -t scoop-runner:ltsc2025 scripts\runner
+# The launcher (Start-EphemeralRunnerLoop.ps1) runs it with a JIT config in
+# RUNNER_JITCONFIG; the runner takes one job and the container is removed.
+#
+# Versions resolve to the latest release at build time. Pin with
+#   --build-arg RUNNER_VERSION=2.x.y  (likewise PWSH_VERSION, GIT_VERSION).
+#
+# RUN lines use single quotes only: docker hands shell-form RUN to
+# powershell -Command as one command line, where double quotes get stripped.
+
+FROM mcr.microsoft.com/windows/servercore:ltsc2025
+
+ARG RUNNER_VERSION=latest
+ARG PWSH_VERSION=latest
+ARG GIT_VERSION=latest
+
+SHELL ["powershell", "-NoLogo", "-NoProfile", "-Command", "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = 'Tls12';"]
+
+# PowerShell 7 (workflows here use `shell: pwsh`).
+RUN $tag = if ($env:PWSH_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $env:PWSH_VERSION }; `
+    $rel = Invoke-RestMethod ('https://api.github.com/repos/PowerShell/PowerShell/releases/' + $tag) -Headers @{ 'User-Agent' = 'scoop-runner-build' }; `
+    $asset = $rel.assets | Where-Object { $_.name -like 'PowerShell-*-win-x64.msi' } | Select-Object -First 1; `
+    Invoke-WebRequest $asset.browser_download_url -OutFile C:\pwsh.msi; `
+    $p = Start-Process msiexec.exe -ArgumentList '/i', 'C:\pwsh.msi', '/qn', '/norestart', 'ADD_PATH=1' -Wait -PassThru; `
+    if ($p.ExitCode -ne 0) { throw ('pwsh install failed: ' + $p.ExitCode) }; `
+    Remove-Item C:\pwsh.msi
+
+# Git (MinGit: no installer, no UI).
+RUN $tag = if ($env:GIT_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $env:GIT_VERSION + '.windows.1' }; `
+    $rel = Invoke-RestMethod ('https://api.github.com/repos/git-for-windows/git/releases/' + $tag) -Headers @{ 'User-Agent' = 'scoop-runner-build' }; `
+    $asset = $rel.assets | Where-Object { $_.name -match '^MinGit-[\d.]+-64-bit\.zip$' } | Select-Object -First 1; `
+    Invoke-WebRequest $asset.browser_download_url -OutFile C:\mingit.zip; `
+    Expand-Archive C:\mingit.zip C:\git; Remove-Item C:\mingit.zip; `
+    $path = [Environment]::GetEnvironmentVariable('Path', 'Machine'); `
+    [Environment]::SetEnvironmentVariable('Path', $path + ';C:\git\cmd', 'Machine')
+
+# Actions runner.
+RUN $tag = if ($env:RUNNER_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $env:RUNNER_VERSION }; `
+    $rel = Invoke-RestMethod ('https://api.github.com/repos/actions/runner/releases/' + $tag) -Headers @{ 'User-Agent' = 'scoop-runner-build' }; `
+    $asset = $rel.assets | Where-Object { $_.name -match '^actions-runner-win-x64-[\d.]+\.zip$' } | Select-Object -First 1; `
+    Invoke-WebRequest $asset.browser_download_url -OutFile C:\runner.zip; `
+    Expand-Archive C:\runner.zip C:\actions-runner; Remove-Item C:\runner.zip
+
+COPY entrypoint.ps1 C:/actions-runner/entrypoint.ps1
+WORKDIR C:/actions-runner
+
+ENTRYPOINT ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-NoLogo", "-NoProfile", "-File", "C:\\actions-runner\\entrypoint.ps1"]
