@@ -82,18 +82,26 @@ if (($machinePath -split ';') -notcontains $dockerDir) {
     [Environment]::SetEnvironmentVariable('Path', "$machinePath;$dockerDir", 'Machine')
 }
 if (($env:Path -split ';') -notcontains $dockerDir) { $env:Path += ";$dockerDir" }
+if (Get-Service com.docker.service -ErrorAction SilentlyContinue) {
+    throw 'Docker Desktop is installed; it uses the same docker_engine pipe as the Docker Engine service. Uninstall it first.'
+}
 # Images live on the data drive, not C:. Merge into any existing daemon.json.
+# Changing data-root on a host already in use restarts Docker (killing any job
+# in progress) and leaves the old images behind; step 4 rebuilds the image.
+$dataDrive = Split-Path -Qualifier $DataRoot
+$volume = Get-Volume -DriveLetter $dataDrive.TrimEnd(':') -ErrorAction SilentlyContinue
+if (-not $volume -or $volume.FileSystem -ne 'NTFS') {
+    throw "Docker data root $DataRoot needs an NTFS volume at $dataDrive; pass -DataRoot <path> on another NTFS drive."
+}
 $configDir = Join-Path $env:ProgramData 'docker\config'
 $configPath = Join-Path $configDir 'daemon.json'
 if (-not (Test-Path -LiteralPath $configDir)) { New-Item -ItemType Directory -Path $configDir -Force | Out-Null }
-$config = if (Test-Path -LiteralPath $configPath) { Get-Content -Raw $configPath | ConvertFrom-Json -AsHashtable } else { @{} }
+$config = if (Test-Path -LiteralPath $configPath) { Get-Content -Raw $configPath | ConvertFrom-Json -AsHashtable } else { $null }
+$config = $config ?? @{}
 if ($config['data-root'] -ne $DataRoot) {
     $config['data-root'] = $DataRoot
     $config | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     if ((Get-Service docker -ErrorAction SilentlyContinue).Status -eq 'Running') { Restart-Service docker }
-}
-if (Get-Service com.docker.service -ErrorAction SilentlyContinue) {
-    throw 'Docker Desktop is installed; it uses the same docker_engine pipe as the Docker Engine service. Uninstall it first.'
 }
 if (-not (Get-Service docker -ErrorAction SilentlyContinue)) {
     & $dockerd --register-service
@@ -170,7 +178,7 @@ Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Se
 # the task does not stop its container, so stop that too.
 if ($launcherChanged -and (Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {
     Stop-ScheduledTask -TaskName $taskName
-    $running = & $docker ps -q --filter "ancestor=$Image"
+    $running = & $docker ps -q --filter label=scoop-runner=1
     if ($running) { & $docker stop $running | Out-Null }
 }
 if ((Get-ScheduledTask -TaskName $taskName).State -ne 'Running') { Start-ScheduledTask -TaskName $taskName }

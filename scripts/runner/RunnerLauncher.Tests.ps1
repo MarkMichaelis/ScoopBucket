@@ -29,6 +29,10 @@ Describe 'New-RunnerDockerArgument' -Tag 'Light' {
         $argList[[array]::IndexOf($argList, '--cpus') + 1] | Should -Be '4'
     }
 
+    It 'labels the container so setup can find it whatever image it came from' {
+        $argList[[array]::IndexOf($argList, '--label') + 1] | Should -Be 'scoop-runner=1'
+    }
+
     It 'names the image last' {
         $argList[-1] | Should -Be 'scoop-runner:ltsc2025'
     }
@@ -101,6 +105,9 @@ Describe 'Test-RunnerRunFailed' -Tag 'Light' {
     }
     It 'fails a zero exit that ended too quickly to have run a job' {
         Test-RunnerRunFailed -ExitCode 0 -Duration ([TimeSpan]::FromSeconds(20)) | Should -BeTrue
+    }
+    It 'passes a quick zero exit when the runner reported running a job' {
+        Test-RunnerRunFailed -ExitCode 0 -Duration ([TimeSpan]::FromSeconds(20)) -RanJob | Should -BeFalse
     }
     It 'passes a zero exit after a real job' {
         Test-RunnerRunFailed -ExitCode 0 -Duration ([TimeSpan]::FromMinutes(3)) | Should -BeFalse
