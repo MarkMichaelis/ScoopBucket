@@ -829,6 +829,8 @@ function Update-TextBlock {
         [Parameter(Mandatory)][string]$End
     )
     $nl = Get-FileNewLine $Text
+    # $null (an 'if' that yields nothing) means no block, not one empty line.
+    $Block = @($Block | Where-Object { $null -ne $_ })
     $lines = @(if ($Text) { $Text -split "\r?\n" })
     if ($lines.Count -and $lines[-1] -eq '') { $lines = @($lines | Select-Object -SkipLast 1) }
     $start = [array]::IndexOf([string[]]$lines, $Begin)
@@ -878,7 +880,7 @@ function Set-SudoProfileBlock {
     $exists = Test-Path -LiteralPath $path -PathType Leaf
     if ($Remove -and -not $exists) { return }
     $text = if ($exists) { [IO.File]::ReadAllText($path) } else { '' }
-    $block = if ($Remove) { @() } else { Get-SudoProfileBlock }
+    $block = @(if (-not $Remove) { Get-SudoProfileBlock })
     $new = Update-TextBlock -Text $text -Block $block -Begin $script:ProfileBegin -End $script:ProfileEnd
     if ($new -ne $text) { [IO.File]::WriteAllText($path, $new, [Text.UTF8Encoding]::new($false)) }
 }
