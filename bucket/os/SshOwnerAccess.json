@@ -7,9 +7,10 @@
         "Sessions sign in as the User of this PC's entry in the shared config; without one, as the only enabled local administrator account. It never creates accounts: on a PC with only a work (Entra) account, add a local or personal Microsoft account as an administrator first (https://github.com/PowerShell/Win32-OpenSSH/issues/1787).",
         "Trusting the key writes C:\\ProgramData\\ssh\\administrators_authorized_keys, which needs an ELEVATED shell (e.g. 'sudo scoop install MarkMichaelis/SshOwnerAccess'). A run with nothing to change needs none.",
         "Then, from any PC that shares the config: ssh <this pc>.",
+        "administrators_authorized_keys applies to every administrator account, so the shared key signs in as any of them: treat it as administrator access to this PC.",
         "Uninstalling removes the shared key from administrators_authorized_keys; the config entry and git safe.directory stay."
     ],
-    "version": "1.00.000",
+    "version": "1.01.000",
     "depends": [
         "OpenSSHServer"
     ],

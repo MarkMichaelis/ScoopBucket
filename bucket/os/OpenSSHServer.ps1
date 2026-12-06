@@ -145,6 +145,8 @@ function ConvertTo-FirewallAddress {
     param([Parameter(Mandatory)][string]$Address)
     if ($Address -match '^(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})$' -and [int]$Matches[2] -le 32) {
         $bits = [int]$Matches[2]
+        # A single address reads back without a prefix.
+        if ($bits -eq 32) { return $Matches[1] }
         $mask = if ($bits -eq 0) { [uint32]0 } else { [uint32]::MaxValue -shl (32 - $bits) }
         $bytes = [BitConverter]::GetBytes($mask)
         [Array]::Reverse($bytes)

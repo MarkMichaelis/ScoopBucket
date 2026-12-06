@@ -78,6 +78,7 @@ Describe 'ConvertTo-FirewallAddress' -Tag 'Light' {
 
     It 'leaves a single address, a keyword and an IPv6 prefix as they are' {
         ConvertTo-FirewallAddress '10.1.2.3' | Should -Be '10.1.2.3'
+        ConvertTo-FirewallAddress '10.1.2.3/32' | Should -Be '10.1.2.3'
         ConvertTo-FirewallAddress 'LocalSubnet' | Should -Be 'LocalSubnet'
         ConvertTo-FirewallAddress 'fd7a:115c:a1e0::/48' | Should -Be 'fd7a:115c:a1e0::/48'
     }

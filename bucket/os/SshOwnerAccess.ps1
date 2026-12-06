@@ -45,9 +45,13 @@
     from any shell (scoop update included). When the key still has to be
     trusted, an unelevated run fails before changing anything.
 
+    administrators_authorized_keys applies to every administrator account,
+    so the shared key signs in as any of them, not only the account named in
+    the config: treat the key as administrator access to this PC.
+
     Uninstall removes the shared key's line from
-    administrators_authorized_keys. It keeps the config entry (other PCs
-    still name this one) and safe.directory.
+    administrators_authorized_keys, and any line with its tag. It keeps the
+    config entry (other PCs still name this one) and safe.directory.
 
 .PARAMETER Uninstall
     Stop trusting the shared key instead of installing.
@@ -265,6 +269,8 @@ function Resolve-SshAccount {
         [string]$ConfigPath = 'the shared SSH config'
     )
     $enabled = @($Administrator | Where-Object { $_ -and -not $_.Disabled -and $_.SID -notmatch '-500$' })
+    # 'PC\user' and '.\user' name the same local account.
+    if ($ConfigUser) { $ConfigUser = $ConfigUser -replace "^(?i)(\.|$([regex]::Escape([string]$env:COMPUTERNAME)))\\", '' }
     if ($ConfigUser) {
         $match = $enabled | Where-Object { $_.Name -ieq $ConfigUser } | Select-Object -First 1
         if ($match) { return $match.Name }
@@ -316,7 +322,9 @@ function Invoke-SshAsAccount {
     .SYNOPSIS
         Run a PowerShell script on this PC over SSH as the account, with the
         shared key; returns ExitCode, Output and Error. The script travels
-        as -EncodedCommand, so no quoting survives two shells.
+        as -EncodedCommand, so no quoting survives two shells. It connects
+        to localhost, so name resolution, the network and a firewall range
+        play no part, and checks the host key under this PC's own name.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -329,7 +337,8 @@ function Invoke-SshAsAccount {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $sshArgs = @(
         '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=20'
-        '-i', $KeyPath, '-l', $Account, $Computer.ToLowerInvariant()
+        '-o', "HostKeyAlias=$($Computer.ToLowerInvariant())"
+        '-i', $KeyPath, '-l', $Account, 'localhost'
         "pwsh -NoProfile -NonInteractive -EncodedCommand $encoded"
     )
     $all = @(& ssh.exe @sshArgs 2>&1)
@@ -511,8 +520,15 @@ function Install-SshOwnerAccess {
         switch ($change) {
             'ConfigEntry' { Add-SshConfigHostEntry -Path $paths.Config -Entry (New-SshConfigHostEntry -Computer $computer -Account $account) }
             'TrustKey'    {
-                Add-TextLine -Path $keysPath -Line "$keyBody $script:KeyTag"
-                Set-AuthorizedKeysAcl -Path $keysPath
+                # A new file gets its access list before any key is in it.
+                if (-not (Test-Path -LiteralPath $keysPath -PathType Leaf)) {
+                    [IO.File]::WriteAllText($keysPath, '')
+                    Set-AuthorizedKeysAcl -Path $keysPath
+                    Add-TextLine -Path $keysPath -Line "$keyBody $script:KeyTag"
+                } else {
+                    Add-TextLine -Path $keysPath -Line "$keyBody $script:KeyTag"
+                    Set-AuthorizedKeysAcl -Path $keysPath
+                }
             }
             'KeyFileAcl'  { Set-AuthorizedKeysAcl -Path $keysPath }
         }
@@ -522,11 +538,18 @@ function Install-SshOwnerAccess {
     $missing = @()
     $want = @(Get-WantedSafeDirectory)
     if ($want) {
-        $have = @(Get-AccountSafeDirectory -Account $account -Computer $computer -KeyPath $paths.Key)
-        $missing = @(Get-SafeDirectoryToAdd -Have $have -Want $want)
-        if ($missing) {
-            Add-AccountSafeDirectory -Account $account -Computer $computer -KeyPath $paths.Key -Directory $missing
-            Write-Host "SSH owner access: $account now trusts $($missing -join ', ') for git."
+        # SSH access is in place by now; git trust is a convenience on top,
+        # so a failure here warns rather than failing the install.
+        try {
+            $have = @(Get-AccountSafeDirectory -Account $account -Computer $computer -KeyPath $paths.Key)
+            $missing = @(Get-SafeDirectoryToAdd -Have $have -Want $want)
+            if ($missing) {
+                Add-AccountSafeDirectory -Account $account -Computer $computer -KeyPath $paths.Key -Directory $missing
+                Write-Host "SSH owner access: $account now trusts $($missing -join ', ') for git."
+            }
+        } catch {
+            $missing = @()
+            Write-Warning "$($_.Exception.Message) -- so git safe.directory for $account was not checked. Install this again once that is fixed."
         }
     }
     if ($changes.Count -eq 0 -and -not $missing) {
@@ -539,31 +562,36 @@ function Install-SshOwnerAccess {
 function Uninstall-SshOwnerAccess {
     <#
     .SYNOPSIS
-        Stop trusting the shared key. Idempotent; a no-op when it no longer
-        signs in.
+        Stop trusting the shared key. Idempotent; a no-op when no key file
+        exists or it holds no shared key.
+    .DESCRIPTION
+        Removes every line holding the current shared key and every line
+        tagged MarkMichaelis-Dropbox-shared, so a rotated or deleted key is
+        removed too. Unelevated, the key file cannot be read, and a failed
+        sign-in proves nothing (sshd may only be stopped), so it then needs
+        elevation whenever the file exists.
     #>
     [CmdletBinding()]
     param()
-    $paths = Get-SharedSshPath
-    $keyBody = Get-SshKeyBody (@(Get-Content -LiteralPath $paths.PublicKey) | Where-Object { $_.Trim() } | Select-Object -First 1)
     $keysPath = Get-AdministratorsAuthorizedKeysPath
     $keep = 'The config entry and git safe.directory stay.'
-
+    if (-not (Test-Path -LiteralPath $keysPath)) {
+        Write-Host "SSH owner access: there is no administrators_authorized_keys; nothing to undo. $keep"
+        return
+    }
     if (-not (Test-IsElevated)) {
-        $computer = $env:COMPUTERNAME
-        $configLines = if (Test-Path -LiteralPath $paths.Config -PathType Leaf) { @(Get-Content -LiteralPath $paths.Config) } else { @() }
-        $account = try {
-            Resolve-SshAccount -ConfigUser (Find-SshConfigHost -Line $configLines -Name $computer).User -Administrator (Get-LocalAdministratorAccount) -ConfigPath $paths.Config
-        } catch { $null }
-        if (-not $account -or -not (Test-SshSignIn -Account $account -Computer $computer -KeyPath $paths.Key)) {
-            Write-Host 'SSH owner access: the shared key does not sign in here; nothing to undo.'
-            return
-        }
-        throw "SSH owner access: nothing was changed. The shared key still signs in as $account; removing it from administrators_authorized_keys takes an elevated (Run as administrator) PowerShell, e.g. 'sudo scoop uninstall SshOwnerAccess'."
+        throw "SSH owner access: nothing was changed. Removing the shared key from administrators_authorized_keys takes an elevated (Run as administrator) PowerShell, e.g. 'sudo scoop uninstall SshOwnerAccess'."
     }
 
+    $keyBody = try {
+        $paths = Get-SharedSshPath
+        Get-SshKeyBody (@(Get-Content -LiteralPath $paths.PublicKey) | Where-Object { $_.Trim() } | Select-Object -First 1)
+    } catch { $null }
     $lines = Get-AuthorizedKeyLine -Path $keysPath
-    $kept = @($lines | Where-Object { (Get-SshKeyBody $_) -cne $keyBody })
+    $kept = @($lines | Where-Object {
+        $body = Get-SshKeyBody $_
+        -not (($keyBody -and $body -ceq $keyBody) -or ($body -and ($_.Trim() -split '\s+')[-1] -ceq $script:KeyTag))
+    })
     if ($kept.Count -eq $lines.Count) {
         Write-Host "SSH owner access: the shared key is not trusted here; nothing to undo. $keep"
         return
