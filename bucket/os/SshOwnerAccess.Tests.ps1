@@ -262,9 +262,10 @@ Describe 'Get-NormalKeyLine / Get-SudoKeyLine' -Tag 'Light' {
         @{ Shell = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' }
     ) {
         Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
-        Mock Get-SshDefaultShell { $Shell }
+        $want = $Shell
+        Mock Get-SshDefaultShell -MockWith ({ $want }.GetNewClosure())
         Get-NormalKeyLine $script:KeyBody |
-            Should -Be "command=`"& 'C:\ProgramData\ssh\bin\SshNormalSession.exe'; exit `$LASTEXITCODE`" $script:KeyBody MarkMichaelis-Dropbox-shared"
+            Should -Be "command=`"& 'C:\ProgramData\ssh\bin\SshNormalSession.exe'; exit `$(if (`$null -eq `$LASTEXITCODE) { 255 } else { `$LASTEXITCODE })`" $script:KeyBody MarkMichaelis-Dropbox-shared"
     }
 
     It 'leaves the key itself readable behind a PowerShell forced command' {
@@ -780,5 +781,28 @@ Describe 'SshNormalSession.cs' -Tag 'Light' {
             & $exe | Out-Null
             $LASTEXITCODE | Should -Be 7
         } finally { Remove-Item Env:SSH_ORIGINAL_COMMAND }
+    }
+
+    It 'keeps the exit code of <Command> when the shell is PowerShell' -Skip:(-not $IsWindows) -ForEach @(
+        @{ Command = 'cmd /c exit 7'; Code = 7 }
+        @{ Command = 'cmd /c exit 0 # a trailing comment'; Code = 0 }
+        @{ Command = 'Write-Error nope -ErrorAction Continue'; Code = 1 }
+        @{ Command = 'exit 3'; Code = 3 }
+    ) {
+        if (-not ('SshNormalSession' -as [type])) {
+            Add-Type -TypeDefinition (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'SshNormalSession.cs'))
+        }
+        $shell = (Get-Process -Id $PID).Path
+        $line = [SshNormalSession]::CommandLine($Command, $shell, '-c')
+        $prefix = "`"$shell`" "
+        $line.StartsWith($prefix) | Should -BeTrue
+        $start = [Diagnostics.ProcessStartInfo]::new($shell, '-NoProfile ' + $line.Substring($prefix.Length))
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($start)
+        $null = $process.StandardOutput.ReadToEnd(); $null = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+        $process.ExitCode | Should -Be $Code
     }
 }
