@@ -3,14 +3,14 @@
     "homepage": "https://github.com/MarkMichaelis/ScoopBucket",
     "description": "Opt-in: make this PC reachable over SSH from your other PCs, signing in as a local administrator account with the keys and config shared through Dropbox ($env:Data\\Profile\\.ssh). Sessions start non-elevated; sudo in a session elevates. Work (Entra) accounts cannot sign in with a key. Idempotent; uninstalling stops trusting the keys.",
     "notes": [
-        "Needs $env:Data and the shared key pair id_ed25519 / id_ed25519.pub in $env:Data\\Profile\\.ssh. Installs OpenSSHServer first. The first install creates the sudo key pair id_ed25519_sudo there; Dropbox brings it to your other PCs.",
+        "Needs $env:Data and the shared key pair id_ed25519 / id_ed25519.pub in $env:Data\\Profile\\.ssh. Installs OpenSSHServer first. The first install creates the sudo key pair id_ed25519_sudo there; Dropbox brings it to your other PCs, and each install gives the SSH account its own copy in C:\\ProgramData\\ssh\\sudo.",
         "Sessions sign in as the User of this PC's entry in the shared config; without one, as the only enabled local administrator account. It never creates accounts: on a PC with only a work (Entra) account, add a local or personal Microsoft account as an administrator first (https://github.com/PowerShell/Win32-OpenSSH/issues/1787).",
         "'ssh <this pc>' opens a NON-elevated session, though the account is an administrator: the shared key runs every session through C:\\ProgramData\\ssh\\bin\\SshNormalSession.exe (#617). In that session, 'sudo <command>' runs one command elevated and 'sudo' alone opens an elevated shell, with no password prompt. From another PC, 'ssh -i ~/.ssh/id_ed25519_sudo <this pc>' is elevated directly.",
         "Install from an ELEVATED shell (e.g. 'sudo scoop install MarkMichaelis/SshOwnerAccess'): it writes C:\\ProgramData\\ssh\\administrators_authorized_keys, C:\\ProgramData\\ssh\\bin and the machine-wide PowerShell 7 profile. A run with nothing to change needs none.",
         "administrators_authorized_keys applies to every administrator account, so either key signs in as any of them: treat both keys as administrator access to this PC.",
-        "Uninstalling removes both keys from administrators_authorized_keys, C:\\ProgramData\\ssh\\bin and the sudo profile block; the config entry, git safe.directory and the key pairs in Dropbox stay."
+        "Uninstalling removes both keys from administrators_authorized_keys, C:\\ProgramData\\ssh\\bin, C:\\ProgramData\\ssh\\sudo and the sudo profile block; the config entry, git safe.directory and the key pairs in Dropbox stay."
     ],
-    "version": "1.06.000",
+    "version": "1.07.000",
     "depends": [
         "OpenSSHServer"
     ],

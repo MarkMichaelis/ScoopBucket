@@ -280,7 +280,9 @@ installs `OpenSSHServer`, then:
   local administrator account (it never creates accounts; with several, it
   names them and you add the entry by hand);
 - creates the sudo key `id_ed25519_sudo` in the shared folder, once, if it is
-  not there yet;
+  not there yet, and gives the SSH account its own copy in
+  `C:\ProgramData\ssh\sudo` (Windows OpenSSH refuses a private key that
+  another account can read, and Dropbox does not carry permissions);
 - builds `SshNormalSession.exe` (with Windows PowerShell 5.1, so no SDK) and
   puts it and `SshSudo.ps1` in `C:\ProgramData\ssh\bin`, which only
   administrators can change;

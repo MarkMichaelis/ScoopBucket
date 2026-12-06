@@ -32,13 +32,16 @@
 function Get-SshSudoKeyPath {
     <#
     .SYNOPSIS
-        The sudo key this account can use: ~\.ssh first (GitLinkSshToData
-        links it to the shared folder), then $env:Data's shared folder.
+        The sudo key this account can use: this PC's copy for the account,
+        which SshOwnerAccess makes readable by it alone (Windows OpenSSH
+        refuses a key another account can read); then ~\.ssh and
+        $env:Data's shared folder.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param()
     $candidate = @(
+        (Join-Path $env:ProgramData "ssh\sudo\id_ed25519_sudo-$([Environment]::UserName.ToLowerInvariant())")
         (Join-Path $HOME '.ssh\id_ed25519_sudo')
         if ($env:Data) { Join-Path $env:Data 'Profile\.ssh\id_ed25519_sudo' }
     )
@@ -113,7 +116,7 @@ function Get-SshSudoArgument {
 if ($MyInvocation.InvocationName -ne '.') {
     $key = Get-SshSudoKeyPath
     if (-not $key) {
-        Write-Error "sudo: there is no sudo key (id_ed25519_sudo) in ~\.ssh or `$env:Data\Profile\.ssh that this session can read. Install MarkMichaelis/SshOwnerAccess (elevated) on any of your PCs to create it."
+        Write-Error "sudo: there is no sudo key this session can read. Install MarkMichaelis/SshOwnerAccess (elevated) on this PC to give this account its copy in `$env:ProgramData\ssh\sudo."
         exit 1
     }
     & ssh.exe @(Get-SshSudoArgument -KeyPath $key -Command @($args | ForEach-Object { [string]$_ }))

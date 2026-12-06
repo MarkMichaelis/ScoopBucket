@@ -41,7 +41,10 @@
          local administrator other than the built-in Administrator. With
          several, it stops and names them: add the entry by hand.
       3. The sudo key pair exists in the shared folder (the first PC creates
-         it, without a passphrase; Dropbox brings it to the rest).
+         it, without a passphrase; Dropbox brings it to the rest), and the
+         account has its own copy in C:\ProgramData\ssh\sudo that only it,
+         SYSTEM and Administrators can read: Windows OpenSSH refuses a key
+         another account can read, and Dropbox does not carry permissions.
       4. C:\ProgramData\ssh\bin holds SshNormalSession.exe, compiled here from
          SshNormalSession.cs by Windows PowerShell 5.1, and SshSudo.ps1. Only
          SYSTEM and Administrators can change the folder, so a non-elevated
@@ -107,6 +110,7 @@ $script:ChangeDescription = @{
     ConfigEntry  = 'add an entry for this PC to the shared SSH config'
     SudoKeyPair  = 'create the sudo key (id_ed25519_sudo) in the shared SSH folder'
     SshBin       = 'install the non-elevated session launcher and sudo in C:\ProgramData\ssh\bin'
+    SudoKeyCopy  = 'give the SSH account its own copy of the sudo key in C:\ProgramData\ssh\sudo'
     SudoProfile  = 'define sudo for SSH sessions in the machine-wide PowerShell 7 profile'
     TrustSudoKey = 'trust the sudo key for elevated sign-in'
     NormalKey    = 'make the shared SSH key open non-elevated sessions'
@@ -646,10 +650,7 @@ function New-SudoKeyPair {
         in the shared folder, from where Dropbox takes it to every PC.
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][string]$Account
-    )
+    param([Parameter(Mandatory)][string]$Path)
     # Through ArgumentList, so the empty passphrase reaches ssh-keygen as an
     # argument on every PowerShell 7 (7.0-7.2 drop an empty native one).
     $start = [Diagnostics.ProcessStartInfo]::new('ssh-keygen.exe')
@@ -660,12 +661,109 @@ function New-SudoKeyPair {
     if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$Path.pub" -PathType Leaf)) {
         throw "SSH owner access: ssh-keygen could not create the sudo key $Path (exit code $($process.ExitCode))."
     }
-    # Made by an elevated session, the key can end up readable only through
-    # Administrators, which a non-elevated session cannot use: sudo runs
-    # from one, so the account reads the key in its own right.
-    $principal = if ($Account -match '[\\@]') { $Account } else { "$($env:COMPUTERNAME)\$Account" }
-    $null = & icacls.exe $Path /grant "$($principal):(R)"
-    if ($LASTEXITCODE -ne 0) { Write-Warning "SSH owner access: could not let $Account read $Path (icacls exit code $LASTEXITCODE); sudo may not work until it can." }
+}
+
+function Get-AccountPrincipal {
+    <#
+    .SYNOPSIS
+        The account as Windows names it: as given when qualified (PC\user,
+        user@domain), else this PC's local account.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Account)
+    if ($Account -match '[\\@]') { return $Account }
+    return "$($env:COMPUTERNAME)\$Account"
+}
+
+function Remove-SudoKeyGrant {
+    <#
+    .SYNOPSIS
+        Take back a read grant for the SSH account on the shared sudo key, as
+        an earlier build of this package added. Windows OpenSSH refuses a
+        private key that any account but the one running ssh (and SYSTEM and
+        Administrators) can read, so the grant broke the key for its owner.
+        A no-op when there is none.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Account
+    )
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    $principal = Get-AccountPrincipal $Account
+    $sid = try { [Security.Principal.NTAccount]::new($principal).Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+    if (-not $sid -or $sid -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { return }
+    $granted = @((Get-Acl -LiteralPath $Path).Access | Where-Object {
+            -not $_.IsInherited -and $(try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid } catch { $false })
+        })
+    if (-not $granted) { return }
+    $null = & icacls.exe $Path /remove:g $principal
+    if ($LASTEXITCODE -ne 0) { Write-Warning "SSH owner access: could not take $principal's access off $Path (icacls exit code $LASTEXITCODE); ssh will refuse that key until it is removed." }
+    else { Write-Host "SSH owner access: took $principal's access off $Path, which made ssh refuse the key." }
+}
+
+function Get-SudoKeyCopyPath {
+    <#
+    .SYNOPSIS
+        This PC's copy of the sudo key for the SSH account. sudo runs as that
+        account, non-elevated, and Windows OpenSSH loads a private key only
+        when no other account can read it -- so the Dropbox key, which its
+        owner uses, cannot serve both. Dropbox does not carry permissions,
+        so each PC makes its own.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Account)
+    return (Join-Path $env:ProgramData "ssh\sudo\$script:SudoKeyName-$($Account.ToLowerInvariant())")
+}
+
+function Test-SudoKeyCopyCurrent {
+    <#
+    .SYNOPSIS
+        Whether the account's copy is of the current shared sudo key, by the
+        hash recorded next to it (the copy itself only the account can read).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Account,
+        [Parameter(Mandatory)][string]$SourcePath
+    )
+    $sidecar = "$(Get-SudoKeyCopyPath $Account).sha256"
+    if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf)) { return $false }
+    $want = Get-FileHashText $SourcePath
+    return [bool]$want -and (Get-Content -LiteralPath $sidecar -Raw).Trim() -eq $want
+}
+
+function Install-SudoKeyCopy {
+    <#
+    .SYNOPSIS
+        Copy the shared sudo key for the account: owner Administrators, read
+        for the account, full control for SYSTEM and Administrators only --
+        the access list Windows OpenSSH accepts when the account runs ssh.
+        The access list is set before the key goes in.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Account,
+        [Parameter(Mandatory)][string]$SourcePath
+    )
+    $copy = Get-SudoKeyCopyPath $Account
+    $folder = Split-Path $copy -Parent
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+    $folderSecurity = [System.Security.AccessControl.DirectorySecurity]::new()
+    $folderSecurity.SetSecurityDescriptorSddlForm($script:SshBinSddl, 'Access')
+    [System.IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($folder), $folderSecurity)
+
+    $sid = [Security.Principal.NTAccount]::new((Get-AccountPrincipal $Account)).Translate([Security.Principal.SecurityIdentifier]).Value
+    if (-not (Test-Path -LiteralPath $copy -PathType Leaf)) { [IO.File]::WriteAllText($copy, '') }
+    $security = [System.Security.AccessControl.FileSecurity]::new()
+    $security.SetSecurityDescriptorSddlForm("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;$sid)", 'Owner, Access')
+    [System.IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]::new($copy), $security)
+    # Truncating in place keeps the access list just set.
+    [IO.File]::WriteAllBytes($copy, [IO.File]::ReadAllBytes($SourcePath))
+    Set-Content -LiteralPath "$copy.sha256" -Value (Get-FileHashText $SourcePath) -NoNewline
 }
 
 function Get-FileHashText {
@@ -913,7 +1011,9 @@ function Install-SshOwnerAccess {
     if (-not $entry.Found) { $changes.Add('ConfigEntry') }
     $hasSudoKey = (Test-Path -LiteralPath $paths.SudoKey -PathType Leaf) -and (Test-Path -LiteralPath $paths.SudoPublicKey -PathType Leaf)
     if (-not $hasSudoKey) { $changes.Add('SudoKeyPair') }
+    if ($hasSudoKey) { Remove-SudoKeyGrant -Path $paths.SudoKey -Account $account }
     if (-not (Test-SshBinCurrent)) { $changes.Add('SshBin') }
+    if (-not $hasSudoKey -or -not (Test-SudoKeyCopyCurrent -Account $account -SourcePath $paths.SudoKey)) { $changes.Add('SudoKeyCopy') }
     if (-not (Test-SudoProfileCurrent)) { $changes.Add('SudoProfile') }
     if ($elevated) {
         $lines = @(Get-AuthorizedKeyLine -Path $keysPath)
@@ -937,10 +1037,11 @@ function Install-SshOwnerAccess {
         & $done 'ConfigEntry'
     }
     if ($changes.Contains('SudoKeyPair')) {
-        New-SudoKeyPair -Path $paths.SudoKey -Account $account
+        New-SudoKeyPair -Path $paths.SudoKey
         & $done 'SudoKeyPair'
     }
     if ($changes.Contains('SshBin')) { Install-SshBin; & $done 'SshBin' }
+    if ($changes.Contains('SudoKeyCopy')) { Install-SudoKeyCopy -Account $account -SourcePath $paths.SudoKey; & $done 'SudoKeyCopy' }
     if ($changes.Contains('SudoProfile')) { Set-SudoProfileBlock; & $done 'SudoProfile' }
     if ($changes.Contains('TrustSudoKey')) {
         $sudoBody = Get-SshKeyBody (@(Get-Content -LiteralPath $paths.SudoPublicKey) | Where-Object { $_.Trim() } | Select-Object -First 1)
@@ -981,7 +1082,7 @@ function Install-SshOwnerAccess {
     if ($changes.Count -or $elevated) {
         if (-not (Test-SudoFromNormalSession @ssh -KeyPath $paths.Key)) {
             $warned = $true
-            Write-Warning "SSH owner access: in a non-elevated SSH session as $account, sudo did not run elevated. Check that $account can read $($paths.SudoKey) without administrator rights, then install this again."
+            Write-Warning "SSH owner access: in a non-elevated SSH session as $account, sudo did not run elevated. Check that $account can read $(Get-SudoKeyCopyPath $account) and that only SYSTEM, Administrators and $account have access to it, then install this again."
         }
     }
 
@@ -1031,6 +1132,8 @@ function Uninstall-SshOwnerAccess {
     $keep = 'The config entry, git safe.directory and the shared keys in Dropbox stay.'
     $hasKeys = Test-Path -LiteralPath $keysPath
     $hasBin = Test-Path -LiteralPath $bin
+    $sudoCopies = Split-Path (Get-SudoKeyCopyPath 'x') -Parent
+    $hasSudoCopies = Test-Path -LiteralPath $sudoCopies
     $profilePath = Get-SudoProfilePath
     $profileText = if (Test-Path -LiteralPath $profilePath -PathType Leaf) { [IO.File]::ReadAllText($profilePath) } else { '' }
     $hasProfile = try {
@@ -1042,12 +1145,12 @@ function Uninstall-SshOwnerAccess {
         Write-Warning "$($_.Exception.Message) The sudo profile block in $profilePath was left alone."
         $false
     }
-    if (-not ($hasKeys -or $hasBin -or $hasProfile)) {
+    if (-not ($hasKeys -or $hasBin -or $hasSudoCopies -or $hasProfile)) {
         Write-Host "SSH owner access: nothing to undo. $keep"
         return
     }
     if (-not (Test-IsElevated)) {
-        throw "SSH owner access: nothing was changed. Removing the trusted keys, the launcher and the sudo profile block takes an elevated (Run as administrator) PowerShell, e.g. 'sudo scoop uninstall SshOwnerAccess'."
+        throw "SSH owner access: nothing was changed. Removing the trusted keys, the launcher, the sudo key copies and the sudo profile block takes an elevated (Run as administrator) PowerShell, e.g. 'sudo scoop uninstall SshOwnerAccess'."
     }
 
     if ($hasKeys) {
@@ -1078,6 +1181,10 @@ function Uninstall-SshOwnerAccess {
     if ($hasProfile) {
         Set-SudoProfileBlock -Remove
         Write-Host 'SSH owner access: removed sudo for SSH sessions from the machine-wide PowerShell profile.'
+    }
+    if ($hasSudoCopies) {
+        Remove-Item -LiteralPath $sudoCopies -Recurse -Force
+        Write-Host "SSH owner access: removed this PC's copies of the sudo key ($sudoCopies)."
     }
     if ($hasBin) {
         try {
