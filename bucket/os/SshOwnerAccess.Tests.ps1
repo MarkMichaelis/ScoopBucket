@@ -294,6 +294,11 @@ Describe 'Update-TextBlock / Get-SudoProfileBlock' -Tag 'Light' {
         Update-TextBlock -Text $once -Block @() @script:tb | Should -Be ''
     }
 
+    It 'treats a $null block as no block, not as one empty line' {
+        $once = Update-TextBlock -Text "a`n" -Block $script:block @script:tb
+        Update-TextBlock -Text $once -Block $null @script:tb | Should -Be "a`n"
+    }
+
     It 'stops rather than duplicate a block whose end line is missing' {
         { Update-TextBlock -Text "a`n# >>> b >>>`nmine`n" -Block $script:block @script:tb } |
             Should -Throw -ExpectedMessage '*without*by hand*'
