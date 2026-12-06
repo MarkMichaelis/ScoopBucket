@@ -53,6 +53,8 @@
     SetPowerConfiguration      = @{ Verify = 'Custom'; Script = { ((powercfg /GETACTIVESCHEME) -join "`n") -match 'Power Scheme GUID' } }
     OpenSSHServer              = @{ Verify = 'Custom'; Manual = $true; PreserveIfInstalled = $true
                                     Script = {
+                                        # NetSecurity lives in the Windows PowerShell module folder, which a replaced PSModulePath can drop (#611).
+                                        Import-Module (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules\NetSecurity') -ErrorAction SilentlyContinue
                                         $sshd = Get-Service sshd -ErrorAction SilentlyContinue
                                         $rule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
                                         ($sshd.Status -eq 'Running') -and ([string]$sshd.StartType -in @('Automatic', 'AutomaticDelayedStart')) -and ([string]$rule.Enabled -eq 'True')
