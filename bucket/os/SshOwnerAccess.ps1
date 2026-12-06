@@ -374,7 +374,9 @@ function Invoke-SshAsAccount {
     )
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
     $sshArgs = @(
-        '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=20'
+        # -n: no stdin, so a session that starts a shell instead of the
+        # command ends at once rather than waiting for input.
+        '-n', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=20'
         '-o', "HostKeyAlias=$($Computer.ToLowerInvariant())"
         '-i', $KeyPath, '-l', $Account, 'localhost'
         "pwsh -NoProfile -NonInteractive -EncodedCommand $encoded"
@@ -644,11 +646,19 @@ function New-SudoKeyPair {
         in the shared folder, from where Dropbox takes it to every PC.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Account
+    )
     & ssh-keygen.exe -q -t ed25519 -N '' -C $script:SudoKeyTag -f $Path
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$Path.pub" -PathType Leaf)) {
         throw "SSH owner access: ssh-keygen could not create the sudo key $Path (exit code $LASTEXITCODE)."
     }
+    # Made by an elevated session, the key can end up readable only through
+    # Administrators, which a non-elevated session cannot use: sudo runs
+    # from one, so the account reads the key in its own right.
+    $null = & icacls.exe $Path /grant "$($env:COMPUTERNAME)\$($Account):(R)"
+    if ($LASTEXITCODE -ne 0) { Write-Warning "SSH owner access: could not let $Account read $Path (icacls exit code $LASTEXITCODE); sudo may not work until it can." }
 }
 
 function Get-FileHashText {
@@ -731,7 +741,9 @@ function Install-SshBin {
     $security.SetSecurityDescriptorSddlForm($script:SshBinSddl, 'Access')
     [System.IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($bin), $security)
 
-    $temp = Join-Path ([IO.Path]::GetTempPath()) "$script:LauncherName-$([guid]::NewGuid().ToString('N'))"
+    # Built inside the admin-only folder, not %TEMP%: a non-elevated
+    # process must not be able to swap the program between build and copy.
+    $temp = Join-Path $bin "build-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $temp -Force | Out-Null
     try {
         $built = Join-Path $temp "$script:LauncherName.exe"
@@ -802,6 +814,9 @@ function Update-TextBlock {
     if ($lines.Count -and $lines[-1] -eq '') { $lines = @($lines | Select-Object -SkipLast 1) }
     $start = [array]::IndexOf([string[]]$lines, $Begin)
     $stop = if ($start -ge 0) { [array]::IndexOf([string[]]$lines, $End, $start) } else { -1 }
+    if ($start -ge 0 -and $stop -lt 0) {
+        throw "SSH owner access: the profile has the line '$Begin' without '$End' after it. Fix or remove that block by hand, then run this again."
+    }
     if ($start -ge 0 -and $stop -ge $start) {
         $before = if ($start -gt 0) { @($lines[0..($start - 1)]) } else { @() }
         $after = if ($stop -lt $lines.Count - 1) { @($lines[($stop + 1)..($lines.Count - 1)]) } else { @() }
@@ -817,14 +832,19 @@ function Update-TextBlock {
 function Test-SudoProfileCurrent {
     <#
     .SYNOPSIS
-        Whether the machine-wide profile already holds this block.
+        Whether the machine-wide profile already holds this block, whatever
+        its line ends.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param()
     $path = Get-SudoProfilePath
-    $text = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllText($path) } else { '' }
-    return (Update-TextBlock -Text $text -Block (Get-SudoProfileBlock) -Begin $script:ProfileBegin -End $script:ProfileEnd) -eq $text
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $lines = [string[]]@([IO.File]::ReadAllText($path) -split "\r?\n")
+    $block = [string[]]@(Get-SudoProfileBlock)
+    $start = [array]::IndexOf($lines, $block[0])
+    if ($start -lt 0 -or $start + $block.Count -gt $lines.Count) { return $false }
+    return (@($lines[$start..($start + $block.Count - 1)]) -join "`n") -ceq ($block -join "`n")
 }
 
 function Set-SudoProfileBlock {
@@ -896,7 +916,7 @@ function Install-SshOwnerAccess {
         & $done 'ConfigEntry'
     }
     if ($changes.Contains('SudoKeyPair')) {
-        New-SudoKeyPair -Path $paths.SudoKey
+        New-SudoKeyPair -Path $paths.SudoKey -Account $account
         & $done 'SudoKeyPair'
     }
     if ($changes.Contains('SshBin')) { Install-SshBin; & $done 'SshBin' }
@@ -914,20 +934,25 @@ function Install-SshOwnerAccess {
         if ((Get-SshSessionElevation @ssh -KeyPath $paths.SudoKey) -ne $true) {
             throw "SSH owner access: the sudo key is trusted in administrators_authorized_keys, but it does not open an elevated session as $account, so the shared key was left as it was. Check that sshd is running and see why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.SudoKey)`" -l $account localhost exit"
         }
-        if ($changes.Contains('NormalKey')) {
-            $before = @(Get-AuthorizedKeyLine -Path $keysPath)
-            Write-AuthorizedKeyLine -Path $keysPath -Line (Update-AuthorizedKeyLine -Line $before -Want (Get-NormalKeyLine $keyBody))
-            & $done 'NormalKey'
-        }
-        $normal = Get-SshSessionElevation @ssh -KeyPath $paths.Key
-        if ($normal -ne $false) {
-            $what = if ($null -eq $normal) { 'does not sign in' } else { 'still opens an elevated session' }
+        $before = @(Get-AuthorizedKeyLine -Path $keysPath)
+        $proven = $false
+        try {
             if ($changes.Contains('NormalKey')) {
-                Write-AuthorizedKeyLine -Path $keysPath -Line $before
-                $what += '; its line was put back as it was'
+                Write-AuthorizedKeyLine -Path $keysPath -Line (Update-AuthorizedKeyLine -Line $before -Want (Get-NormalKeyLine $keyBody))
             }
+            $normal = Get-SshSessionElevation @ssh -KeyPath $paths.Key
+            $proven = $normal -eq $false
+        } finally {
+            # Any way out but a proven non-elevated session -- a failed check,
+            # an error, Ctrl+C -- puts the shared key's line back.
+            if (-not $proven -and $changes.Contains('NormalKey')) { Write-AuthorizedKeyLine -Path $keysPath -Line $before }
+        }
+        if (-not $proven) {
+            $what = if ($null -eq $normal) { 'does not sign in' } else { 'still opens an elevated session' }
+            if ($changes.Contains('NormalKey')) { $what += '; its line was put back as it was' }
             throw "SSH owner access: the shared key $what as $account. 'sudo' sign-in still works. See why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.Key)`" -l $account localhost exit"
         }
+        if ($changes.Contains('NormalKey')) { & $done 'NormalKey' }
         if ($changes.Contains('KeyFileAcl')) { Set-AuthorizedKeysAcl -Path $keysPath; & $done 'KeyFileAcl' }
     }
 

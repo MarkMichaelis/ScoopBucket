@@ -72,7 +72,13 @@ public static class SshNormalSession
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr h);
-    [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+    delegate bool ConsoleCtrlHandler(uint ctrlType);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(ConsoleCtrlHandler handler, bool add);
+
+    // Ctrl+C belongs to the child: this process only waits for it. A
+    // handler, unlike SetConsoleCtrlHandler(NULL, TRUE), is not inherited, so
+    // the child still gets Ctrl+C. Kept in a field so it is not collected.
+    static readonly ConsoleCtrlHandler IgnoreCtrl = delegate(uint ctrlType) { return true; };
 
     static void Check(bool ok, string what)
     {
@@ -126,19 +132,68 @@ public static class SshNormalSession
             || name.Equals("sftp-server", StringComparison.OrdinalIgnoreCase);
     }
 
+    // sftp-server.exe: the configured path when it is a full one, else next
+    // to the running sshd service, the Windows feature's or the MSI's copy.
     static string SftpServer(string original)
     {
         string text = original.Trim().Trim('"');
         if (Path.IsPathRooted(text) && File.Exists(text)) return text;
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"OpenSSH\sftp-server.exe");
+        string[] folders = new string[] {
+            SshdFolder(),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OpenSSH"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenSSH")
+        };
+        foreach (string folder in folders)
+        {
+            if (String.IsNullOrEmpty(folder)) continue;
+            string candidate = Path.Combine(folder, "sftp-server.exe");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(folders[1], "sftp-server.exe");
     }
 
-    // The command line to start with the normal-user token.
+    // The folder of the sshd service's executable, or null.
+    static string SshdFolder()
+    {
+        using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\sshd"))
+        {
+            if (key == null) return null;
+            string image = key.GetValue("ImagePath") as string;
+            if (String.IsNullOrEmpty(image)) return null;
+            image = Environment.ExpandEnvironmentVariables(image.Trim());
+            if (image.StartsWith("\"")) { int end = image.IndexOf('"', 1); image = end > 0 ? image.Substring(1, end - 1) : image.Trim('"'); }
+            try { return Path.GetDirectoryName(image); } catch (ArgumentException) { return null; }
+        }
+    }
+
+    // One argument, quoted the way CommandLineToArgvW and .NET read it back,
+    // so the shell gets exactly the text the client sent.
+    public static string QuoteArgument(string text)
+    {
+        StringBuilder quoted = new StringBuilder("\"");
+        int backslashes = 0;
+        foreach (char c in text)
+        {
+            if (c == '\\') { backslashes++; continue; }
+            if (c == '"') { quoted.Append('\\', backslashes * 2 + 1); quoted.Append('"'); }
+            else { quoted.Append('\\', backslashes); quoted.Append(c); }
+            backslashes = 0;
+        }
+        quoted.Append('\\', backslashes * 2);
+        quoted.Append('"');
+        return quoted.ToString();
+    }
+
+    // The command line to start with the normal-user token. cmd.exe parses
+    // its own command line after /c, so it gets the command as it came;
+    // every other shell gets it as one argument.
     public static string CommandLine(string original, string shell, string option)
     {
         if (String.IsNullOrEmpty(original) || original.Trim().Length == 0) return Quote(shell);
         if (IsSftp(original)) return Quote(SftpServer(original));
-        return Quote(shell) + " " + option + " " + original;
+        if (Path.GetFileName(shell).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase))
+            return Quote(shell) + " " + option + " " + original;
+        return Quote(shell) + " " + option + " " + QuoteArgument(original);
     }
 
     static IntPtr NormalUserToken()
@@ -173,8 +228,7 @@ public static class SshNormalSession
     {
         try
         {
-            // Ctrl+C belongs to the child; this process just waits for it.
-            SetConsoleCtrlHandler(IntPtr.Zero, true);
+            SetConsoleCtrlHandler(IgnoreCtrl, true);
 
             string shell = DefaultShell();
             string command = CommandLine(Environment.GetEnvironmentVariable("SSH_ORIGINAL_COMMAND"), shell, CommandOption(shell));

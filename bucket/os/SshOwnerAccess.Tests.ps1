@@ -294,6 +294,11 @@ Describe 'Update-TextBlock / Get-SudoProfileBlock' -Tag 'Light' {
         Update-TextBlock -Text $once -Block @() @script:tb | Should -Be ''
     }
 
+    It 'stops rather than duplicate a block whose end line is missing' {
+        { Update-TextBlock -Text "a`n# >>> b >>>`nmine`n" -Block $script:block @script:tb } |
+            Should -Throw -ExpectedMessage '*without*by hand*'
+    }
+
     It 'defines sudo only in SSH sessions, so the desktop keeps sudo.exe' {
         Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
         $text = (Get-SudoProfileBlock) -join "`n"
@@ -605,6 +610,16 @@ Describe 'SshSudo' -Tag 'Light' {
         ConvertTo-PowerShellArgument '$env:x' | Should -Be "'`$env:x'"
     }
 
+    It 'quotes a comma or a leading @, which PowerShell would read as an array or a splat' {
+        ConvertTo-PowerShellArgument 'a,b' | Should -Be "'a,b'"
+        ConvertTo-PowerShellArgument '@x' | Should -Be "'@x'"
+    }
+
+    It 'calls the command with &, so a quoted program path runs' {
+        New-SshSudoScript -Command @('C:\Program Files\x.exe', '/s') -Location 'C:\' |
+            Should -Match ([regex]::Escape("& 'C:\Program Files\x.exe' /s"))
+    }
+
     It 'runs the command in the caller''s folder and exits with its result' {
         $script = New-SshSudoScript -Command @('scoop', 'install', 'a b') -Location "D:\it's"
         $script | Should -Match ([regex]::Escape("Set-Location -LiteralPath 'D:\it''s'"))
@@ -616,7 +631,7 @@ Describe 'SshSudo' -Tag 'Light' {
         $sshArgs = Get-SshSudoArgument -KeyPath 'C:\k\id_ed25519_sudo' -Command @('whoami') -Location 'C:\' -Interactive $false
         $sshArgs | Should -Contain 'HostKeyAlias=dakar'
         $sshArgs[($sshArgs.IndexOf('-i') + 1)] | Should -Be 'C:\k\id_ed25519_sudo'
-        $sshArgs[($sshArgs.IndexOf('-l') + 1)] | Should -Be 'mark'
+        $sshArgs[($sshArgs.IndexOf('-l') + 1)] | Should -Be ([Environment]::UserName)
         $sshArgs | Should -Contain 'localhost'
         $sshArgs[-1] | Should -Match '^pwsh -NoLogo -EncodedCommand '
     }
