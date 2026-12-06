@@ -1,15 +1,17 @@
 {
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
     "homepage": "https://github.com/MarkMichaelis/ScoopBucket",
-    "description": "Opt-in: install and start the Windows OpenSSH Server so other machines can connect to this one over SSH (opens inbound TCP 22). Idempotent; uninstalling closes it again.",
+    "description": "Opt-in: install and start the Windows OpenSSH Server so other machines can connect to this one over SSH (opens inbound TCP 22). Key sign-in needs a local or personal Microsoft account: work (Entra) accounts cannot use one. Idempotent; uninstalling closes it again.",
     "notes": [
         "Install from an ELEVATED shell (e.g. 'sudo scoop install MarkMichaelis/OpenSSHServer'): adding the Windows feature, changing the sshd service and opening the firewall need administrator rights. A run that has nothing to change needs none.",
         "Connect from another machine with: ssh <user>@<this machine>. Sessions start in PowerShell 7 when it is installed machine-wide, otherwise in cmd.exe.",
         "Sign in with your Windows password or an SSH key. Keys for an administrator account go in C:\\ProgramData\\ssh\\administrators_authorized_keys, not ~\\.ssh\\authorized_keys.",
+        "A work (Entra ID / Azure AD) account cannot sign in with a key: Windows OpenSSH does not support it (https://github.com/PowerShell/Win32-OpenSSH/issues/1787). Sign in as a local account or one linked to a personal Microsoft account; SshOwnerAccess sets that up across your PCs.",
+        "To accept connections only from a VPN range, such as Tailscale's, run the script directly from an elevated shell: & \"$(scoop prefix OpenSSHServer)\\OpenSSHServer.ps1\" -RemoteAddress 100.64.0.0/10. Later runs keep the range.",
         "Installing replaces an existing OpenSSH DefaultShell with PowerShell 7. The 'OpenSSH-Server-In-TCP' firewall rule keeps the network profiles Windows gives it; check them with 'Get-NetFirewallRule -Name OpenSSH-Server-In-TCP | Select-Object Profile' if a connection is refused.",
         "Uninstalling disables the firewall rule and sets sshd to Disabled, then stops sshd, which drops an SSH session it is run from. The Windows feature, host keys and sshd_config stay."
     ],
-    "version": "1.09.000",
+    "version": "1.10.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/OpenSSHServer.ps1"
     ],
