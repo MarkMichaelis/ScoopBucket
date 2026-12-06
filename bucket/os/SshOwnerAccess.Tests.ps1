@@ -333,6 +333,10 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Mock Test-SudoFromNormalSession { $true }
         Mock Test-SshBinCurrent { $true }
         Mock Install-SshBin { }
+        Mock Remove-SudoKeyGrant { }
+        Mock Get-SudoKeyCopyPath { Join-Path $TestDrive "sudo\id_ed25519_sudo-$Account" }
+        Mock Test-SudoKeyCopyCurrent { $true }
+        Mock Install-SudoKeyCopy { }
         Mock Test-SudoProfileCurrent { $true }
         Mock Set-SudoProfileBlock { }
         Mock New-SudoKeyPair { Set-Content -LiteralPath $Path -Value 'PRIVATE'; Set-Content -LiteralPath "$Path.pub" -Value "$script:SudoKey MarkMichaelis-Dropbox-sudo" }
@@ -426,6 +430,7 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
             Should -Be "Host diskstation`n  HostName diskstation`n`nHost globetrotter GLOBETROTTER`n  HostName globetrotter`n  User owner`n  IdentityFile ~/.ssh/id_ed25519`n"
         Should -Invoke New-SudoKeyPair -Times 1 -Exactly
         Should -Invoke Install-SshBin -Times 1 -Exactly
+        Should -Invoke Install-SudoKeyCopy -Times 1 -Exactly -ParameterFilter { $Account -eq 'Owner' }
         Should -Invoke Set-SudoProfileBlock -Times 1 -Exactly -ParameterFilter { -not $Remove }
         Get-Content -LiteralPath $script:keys | Should -Be @($script:sudoLine, $script:normalLine)
         Should -Invoke Add-AccountSafeDirectory -Times 1 -Exactly -ParameterFilter { $Account -eq 'Owner' -and $Directory -contains 'D:/Git/*' }
@@ -447,6 +452,23 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Mock Test-SshBinCurrent { $false }
 
         { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*nothing was changed*launcher*'
+    }
+
+    It 'refuses to run unelevated when this PC''s copy of the sudo key is not current' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Mock Test-IsElevated { $false }
+        Mock Test-SudoKeyCopyCurrent { $false }
+
+        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*nothing was changed*own copy of the sudo key*'
+    }
+
+    It 'takes back a grant on the shared sudo key that made ssh refuse it' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Mock Test-IsElevated { $false }
+
+        Install-SshOwnerAccess
+
+        Should -Invoke Remove-SudoKeyGrant -Times 1 -Exactly -ParameterFilter { $Account -eq 'Mark' -and $Path -like '*id_ed25519_sudo' }
     }
 
     It 'adds the config entry unelevated when that is all that is missing' {
@@ -517,6 +539,9 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Mock Get-AdministratorsAuthorizedKeysPath { $script:keys }
         Mock Get-SshBinPath { $script:bin }
         Mock Get-SudoProfilePath { $script:profilePath }
+        $script:sudoCopies = Join-Path $TestDrive 'sudo'
+        Remove-Item -LiteralPath $script:sudoCopies -Recurse -ErrorAction SilentlyContinue
+        Mock Get-SudoKeyCopyPath { Join-Path $script:sudoCopies "id_ed25519_sudo-$Account" }
         Mock Set-AuthorizedKeysAcl { }
         Mock Get-LocalAdministratorAccount { @(New-Admin 'Mark') }
         Mock Write-Host { }
@@ -546,6 +571,18 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
 
         Test-Path -LiteralPath $script:bin | Should -BeFalse
         [IO.File]::ReadAllText($script:profilePath) | Should -Be $mine
+    }
+
+    It 'removes this PC''s copies of the sudo key' {
+        New-SharedSsh | Out-Null
+        Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $script:sudoCopies | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sudoCopies 'id_ed25519_sudo-mark') -Value 'PRIVATE'
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Test-Path -LiteralPath $script:sudoCopies | Should -BeFalse
     }
 
     It 'is a no-op, needing no elevation, when nothing is installed' {
@@ -645,6 +682,17 @@ Describe 'SshSudo' -Tag 'Light' {
         (Get-SshSudoArgument -KeyPath 'k' -Interactive $true)[0] | Should -Be '-t'
         (Get-SshSudoArgument -KeyPath 'k' -Command @('x') -Location 'C:\' -Interactive $true)[0] | Should -Be '-t'
         (Get-SshSudoArgument -KeyPath 'k' -Command @('x') -Location 'C:\' -Interactive $false)[0] | Should -Be '-T'
+    }
+
+    It 'uses this PC''s copy of the sudo key for this account first' {
+        $saved = $env:ProgramData
+        try {
+            $env:ProgramData = Join-Path $TestDrive 'pd'
+            $copy = Join-Path $env:ProgramData "ssh\sudo\id_ed25519_sudo-$([Environment]::UserName.ToLowerInvariant())"
+            New-Item -ItemType Directory -Path (Split-Path $copy -Parent) -Force | Out-Null
+            Set-Content -LiteralPath $copy -Value 'PRIVATE'
+            Get-SshSudoKeyPath | Should -Be $copy
+        } finally { $env:ProgramData = $saved }
     }
 
     It 'opens an elevated shell when given no command' {
