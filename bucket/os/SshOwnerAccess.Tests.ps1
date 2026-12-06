@@ -247,10 +247,30 @@ Describe 'Update-AuthorizedKeyLine' -Tag 'Light' {
 }
 
 Describe 'Get-NormalKeyLine / Get-SudoKeyLine' -Tag 'Light' {
+    BeforeEach {
+        Mock Get-SshDefaultShell { 'C:\Windows\System32\cmd.exe' }
+    }
+
     It 'forces every shared-key session through the launcher in the admin-only bin folder' {
         Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
         Get-NormalKeyLine $script:KeyBody |
             Should -Be "command=`"C:\ProgramData\ssh\bin\SshNormalSession.exe`" $script:KeyBody MarkMichaelis-Dropbox-shared"
+    }
+
+    It 'hands the launcher''s exit code on itself when sshd''s shell is <Shell>' -ForEach @(
+        @{ Shell = 'C:\Program Files\PowerShell\7\pwsh.exe' }
+        @{ Shell = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' }
+    ) {
+        Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
+        Mock Get-SshDefaultShell { $Shell }
+        Get-NormalKeyLine $script:KeyBody |
+            Should -Be "command=`"& 'C:\ProgramData\ssh\bin\SshNormalSession.exe'; exit `$LASTEXITCODE`" $script:KeyBody MarkMichaelis-Dropbox-shared"
+    }
+
+    It 'leaves the key itself readable behind a PowerShell forced command' {
+        Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
+        Mock Get-SshDefaultShell { 'C:\Program Files\PowerShell\7\pwsh.exe' }
+        Get-SshKeyBody (Get-NormalKeyLine $script:KeyBody) | Should -Be $script:KeyBody
     }
 
     It 'gives the sudo key no forced command, so its sessions are elevated' {
@@ -331,6 +351,8 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         # As a set-up PC answers: the shared key non-elevated, the sudo key elevated.
         Mock Get-SshSessionElevation { $KeyPath -like '*_sudo' }
         Mock Test-SudoFromNormalSession { $true }
+        Mock Test-SshExitCode { $true }
+        Mock Get-SshDefaultShell { 'C:\Windows\System32\cmd.exe' }
         Mock Test-SshBinCurrent { $true }
         Mock Install-SshBin { }
         Mock Remove-SudoKeyGrant { }
@@ -479,6 +501,17 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Install-SshOwnerAccess
 
         Get-Content -LiteralPath (Join-Path $ssh 'config') | Should -Contain 'Host dakar DAKAR'
+    }
+
+    It 'warns when a command''s exit code does not come back over SSH' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @($script:sudoLine, $script:normalLine)
+        Mock Test-IsElevated { $true }
+        Mock Test-SshExitCode { $false }
+        Mock Write-Warning { }
+
+        { Install-SshOwnerAccess } | Should -Not -Throw
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*exit code does not come back*'exit 7'*" }
     }
 
     It 'warns when sudo does not run elevated from a non-elevated session' {
