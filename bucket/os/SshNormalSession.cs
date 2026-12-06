@@ -198,6 +198,19 @@ public static class SshNormalSession
         return quoted.ToString();
     }
 
+    // PowerShell's -c turns a failing native command's exit code into 1, so
+    // a PowerShell command ends with this on a line of its own (a trailing
+    // comment can't swallow it): the native code, or 1 for a failed cmdlet.
+    public const string PowerShellExit =
+        "exit $(if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })";
+
+    static bool IsPowerShell(string shell)
+    {
+        string name = Path.GetFileNameWithoutExtension(shell);
+        return name.Equals("pwsh", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("powershell", StringComparison.OrdinalIgnoreCase);
+    }
+
     // The command line to start with the normal-user token. cmd.exe parses
     // its own command line after /c, so it gets the command as it came;
     // every other shell gets it as one argument.
@@ -207,6 +220,7 @@ public static class SshNormalSession
         if (IsSftp(original)) return Quote(SftpServer(original));
         if (Path.GetFileName(shell).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase))
             return Quote(shell) + " " + option + " " + original;
+        if (IsPowerShell(shell)) original = original + "\n" + PowerShellExit;
         return Quote(shell) + " " + option + " " + QuoteArgument(original);
     }
 

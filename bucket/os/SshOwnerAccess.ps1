@@ -582,9 +582,9 @@ function Get-NormalKeyLine {
     # sshd runs a forced command through its DefaultShell. PowerShell's -c
     # turns a native command's exit code into 0 or 1, so under PowerShell the
     # command hands the launcher's code on itself, or `ssh <pc> 'exit 7'`
-    # would end with 1.
+    # would end with 1; 255, as the launcher's own failure, when it can't run.
     if ((Split-Path (Get-SshDefaultShell) -Leaf) -match '^(pwsh|powershell)(\.exe)?$') {
-        return "command=`"& '$launcher'; exit `$LASTEXITCODE`" $KeyBody $script:KeyTag"
+        return "command=`"& '$launcher'; exit `$(if (`$null -eq `$LASTEXITCODE) { 255 } else { `$LASTEXITCODE })`" $KeyBody $script:KeyTag"
     }
     return "command=`"$launcher`" $KeyBody $script:KeyTag"
 }
@@ -1062,7 +1062,8 @@ function Install-SshOwnerAccess {
         # Unelevated, the key file cannot be read: sign in with each key and
         # see what kind of session it opens.
         if (-not $hasSudoKey -or (Get-SshSessionElevation @ssh -KeyPath $paths.SudoKey) -ne $true) { $changes.Add('TrustSudoKey') }
-        if ((Get-SshSessionElevation @ssh -KeyPath $paths.Key) -ne $false) { $changes.Add('NormalKey') }
+        # A non-elevated shared key that loses exit codes has an old line.
+        if ((Get-SshSessionElevation @ssh -KeyPath $paths.Key) -ne $false -or -not (Test-SshExitCode @ssh -KeyPath $paths.Key)) { $changes.Add('NormalKey') }
     }
     $needsElevation = @($changes | Where-Object { $_ -notin @('ConfigEntry', 'SudoKeyPair') })
     if ($needsElevation) { Assert-ElevatedForChange -Change $needsElevation -Command 'sudo scoop install MarkMichaelis/SshOwnerAccess' }
