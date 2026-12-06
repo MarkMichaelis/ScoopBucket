@@ -270,7 +270,7 @@ shell; later runs keep the range:
 #### Reach each of your PCs over SSH (opt-in)
 
 `SshOwnerAccess` makes this PC reachable from your other PCs with
-`ssh <pc>`, using the key and config shared through Dropbox
+`ssh <pc>`, using the keys and config shared through Dropbox
 (`$env:Data\Profile\.ssh`, what `GitLinkSshToData` links `~\.ssh` to). It
 installs `OpenSSHServer`, then:
 
@@ -279,22 +279,44 @@ installs `OpenSSHServer`, then:
 - signs sessions in as that entry's `User` or, without one, the only enabled
   local administrator account (it never creates accounts; with several, it
   names them and you add the entry by hand);
-- trusts the shared `id_ed25519` key in
-  `C:\ProgramData\ssh\administrators_authorized_keys`, which it keeps readable
-  by SYSTEM and Administrators only;
+- creates the sudo key `id_ed25519_sudo` in the shared folder, once, if it is
+  not there yet;
+- builds `SshNormalSession.exe` (with Windows PowerShell 5.1, so no SDK) and
+  puts it and `SshSudo.ps1` in `C:\ProgramData\ssh\bin`, which only
+  administrators can change;
+- trusts both keys in `C:\ProgramData\ssh\administrators_authorized_keys`,
+  which it keeps readable by SYSTEM and Administrators only: the shared
+  `id_ed25519` with a forced command that starts every session through
+  `SshNormalSession.exe`, the sudo key without one;
+- defines `sudo` for SSH sessions in the machine-wide PowerShell 7 profile;
 - adds the git folders that exist (`D:\Git`, `C:\Git`) to that account's
   `safe.directory`, over SSH as the account.
 
-Only trusting the key needs an elevated shell; a run on a PC already set up
-changes nothing from any shell:
+SSH sessions start **non-elevated**, like a desktop window, even though the
+account is an administrator (#617). Windows OpenSSH would otherwise give an
+administrator a fully elevated session
+([Win32-OpenSSH#1652](https://github.com/PowerShell/Win32-OpenSSH/issues/1652)),
+and Windows' own `sudo.exe` cannot elevate over SSH, because its UAC prompt
+appears on the PC's screen. Inside an SSH session, `sudo <command>` runs one
+command elevated and `sudo` alone opens an elevated shell, by signing in to
+the same PC again with the sudo key. There is no password prompt: holding the
+sudo key is the permission. The desktop keeps Windows' `sudo.exe`.
+
+The install never locks you out: it proves the sudo key opens an elevated
+session before it adds the forced command to the shared key, and puts the
+shared key's line back if that key then does not open a non-elevated one.
+
+Installing needs an elevated shell; a run on a PC already set up changes
+nothing from any shell:
 
 ```powershell
 sudo scoop install MarkMichaelis/SshOwnerAccess
 ssh -o BatchMode=yes $env:COMPUTERNAME whoami   # prints <pc>\<account>
 ```
 
-`sudo scoop uninstall SshOwnerAccess` stops trusting the shared key and keeps
-the config entry and `safe.directory`.
+`sudo scoop uninstall SshOwnerAccess` stops trusting both keys and removes
+`C:\ProgramData\ssh\bin` and the `sudo` profile block; it keeps the config
+entry, `safe.directory` and the keys in Dropbox.
 
 Top-level helpers for cross-bundle queries:
 

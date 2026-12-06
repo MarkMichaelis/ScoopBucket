@@ -22,6 +22,7 @@ BeforeAll {
 
     $script:KeyBody = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK7shared0000000000000000000000000000000000'
     $script:OtherKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtherkey000000000000000000000000000000000'
+    $script:SudoKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISudokey0000000000000000000000000000000000'
 
     function New-Admin {
         param([string]$Name, [bool]$Disabled = $false, [string]$Rid = '1001')
@@ -29,13 +30,18 @@ BeforeAll {
     }
 
     function New-SharedSsh {
-        # A Data folder with the shared key and config, as Dropbox syncs it.
-        param([string]$Config = '')
+        # A Data folder with the shared keys and config, as Dropbox syncs it.
+        param([string]$Config = '', [switch]$NoSudoKey)
         $env:Data = Join-Path $TestDrive 'Data'
         $ssh = Join-Path $env:Data 'Profile\.ssh'
         New-Item -ItemType Directory -Path $ssh -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $ssh 'id_ed25519') -Value 'PRIVATE' -NoNewline
         Set-Content -LiteralPath (Join-Path $ssh 'id_ed25519.pub') -Value "$script:KeyBody owner@laptop" -NoNewline
+        Remove-Item -LiteralPath (Join-Path $ssh 'id_ed25519_sudo'), (Join-Path $ssh 'id_ed25519_sudo.pub') -ErrorAction SilentlyContinue
+        if (-not $NoSudoKey) {
+            Set-Content -LiteralPath (Join-Path $ssh 'id_ed25519_sudo') -Value 'PRIVATE' -NoNewline
+            Set-Content -LiteralPath (Join-Path $ssh 'id_ed25519_sudo.pub') -Value "$script:SudoKey MarkMichaelis-Dropbox-sudo" -NoNewline
+        }
         Remove-Item -LiteralPath (Join-Path $ssh 'config') -ErrorAction SilentlyContinue
         if ($Config) { [IO.File]::WriteAllText((Join-Path $ssh 'config'), $Config) }
         return $ssh
@@ -214,11 +220,96 @@ Describe 'Get-WantedSafeDirectory' -Tag 'Light' {
     }
 }
 
+Describe 'Update-AuthorizedKeyLine' -Tag 'Light' {
+    BeforeAll {
+        $script:want = "command=`"C:\ProgramData\ssh\bin\SshNormalSession.exe`" $script:KeyBody MarkMichaelis-Dropbox-shared"
+    }
+
+    It 'turns the #615 line for the shared key into the forced-command line, in place' {
+        Update-AuthorizedKeyLine -Line @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared", '# end') -Want $script:want |
+            Should -Be @("$script:OtherKey globetrotter", $script:want, '# end')
+    }
+
+    It 'keeps one line for the key when it was trusted twice' {
+        Update-AuthorizedKeyLine -Line @("$script:KeyBody hand-added", "$script:KeyBody MarkMichaelis-Dropbox-shared") -Want $script:want |
+            Should -Be @($script:want)
+    }
+
+    It 'appends the line when the key is not trusted yet' {
+        Update-AuthorizedKeyLine -Line @("$script:OtherKey globetrotter") -Want "$script:SudoKey MarkMichaelis-Dropbox-sudo" |
+            Should -Be @("$script:OtherKey globetrotter", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
+    }
+
+    It 'changes nothing when the line is already exactly as wanted' {
+        $lines = @("$script:OtherKey globetrotter", $script:want)
+        Update-AuthorizedKeyLine -Line $lines -Want $script:want | Should -Be $lines
+    }
+}
+
+Describe 'Get-NormalKeyLine / Get-SudoKeyLine' -Tag 'Light' {
+    It 'forces every shared-key session through the launcher in the admin-only bin folder' {
+        Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
+        Get-NormalKeyLine $script:KeyBody |
+            Should -Be "command=`"C:\ProgramData\ssh\bin\SshNormalSession.exe`" $script:KeyBody MarkMichaelis-Dropbox-shared"
+    }
+
+    It 'gives the sudo key no forced command, so its sessions are elevated' {
+        Get-SudoKeyLine $script:SudoKey | Should -Be "$script:SudoKey MarkMichaelis-Dropbox-sudo"
+    }
+
+    It 'leaves the key itself readable behind the forced command' {
+        Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
+        Get-SshKeyBody (Get-NormalKeyLine $script:KeyBody) | Should -Be $script:KeyBody
+    }
+}
+
+Describe 'Update-TextBlock / Get-SudoProfileBlock' -Tag 'Light' {
+    BeforeAll {
+        $script:block = @('# >>> b >>>', 'x', '# <<< b <<<')
+        $script:tb = @{ Begin = '# >>> b >>>'; End = '# <<< b <<<' }
+    }
+
+    It 'appends the block after a blank line, in the text''s own line ends' {
+        Update-TextBlock -Text "a`r`n" -Block $script:block @script:tb | Should -Be "a`r`n`r`n# >>> b >>>`r`nx`r`n# <<< b <<<`r`n"
+    }
+
+    It 'replaces the block in place and leaves the rest' {
+        Update-TextBlock -Text "a`n# >>> b >>>`nold`n# <<< b <<<`nz`n" -Block $script:block @script:tb |
+            Should -Be "a`n# >>> b >>>`nx`n# <<< b <<<`nz`n"
+    }
+
+    It 'changes nothing on a second run' {
+        $once = Update-TextBlock -Text "a`n" -Block $script:block @script:tb
+        Update-TextBlock -Text $once -Block $script:block @script:tb | Should -Be $once
+    }
+
+    It 'removes the block, and the blank line it added, leaving the text as it was' {
+        $once = Update-TextBlock -Text "a`n" -Block $script:block @script:tb
+        Update-TextBlock -Text $once -Block @() @script:tb | Should -Be "a`n"
+    }
+
+    It 'writes a new profile from nothing and empties it again' {
+        $once = Update-TextBlock -Text '' -Block $script:block @script:tb
+        $once | Should -Be "# >>> b >>>`r`nx`r`n# <<< b <<<`r`n"
+        Update-TextBlock -Text $once -Block @() @script:tb | Should -Be ''
+    }
+
+    It 'defines sudo only in SSH sessions, so the desktop keeps sudo.exe' {
+        Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
+        $text = (Get-SudoProfileBlock) -join "`n"
+        $text | Should -Match ([regex]::Escape('if ($env:SSH_CONNECTION'))
+        $text | Should -Match ([regex]::Escape("function sudo { & 'C:\ProgramData\ssh\bin\SshSudo.ps1' @args }"))
+    }
+}
+
 Describe 'Install-SshOwnerAccess' -Tag 'Light' {
     BeforeEach {
         $script:savedData = $env:Data
         $script:keys = Join-Path $TestDrive 'administrators_authorized_keys'
         Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue
+        $script:normalLine = "command=`"C:\ProgramData\ssh\bin\SshNormalSession.exe`" $script:KeyBody MarkMichaelis-Dropbox-shared"
+        $script:sudoLine = "$script:SudoKey MarkMichaelis-Dropbox-sudo"
+        Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
         Mock Get-AdministratorsAuthorizedKeysPath { $script:keys }
         Mock Get-LocalAdministratorAccount { @(New-Admin 'Administrator' -Disabled $true -Rid '500'; New-Admin 'Mark'; New-Admin 'markadmin' -Rid '1011') }
         Mock Set-AuthorizedKeysAcl { }
@@ -227,7 +318,14 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Mock Get-WantedSafeDirectory { @('D:/Git/*') }
         Mock Get-AccountSafeDirectory { @('D:/Git/*') }
         Mock Add-AccountSafeDirectory { }
-        Mock Test-SshSignIn { $true }
+        # As a set-up PC answers: the shared key non-elevated, the sudo key elevated.
+        Mock Get-SshSessionElevation { $KeyPath -like '*_sudo' }
+        Mock Test-SudoFromNormalSession { $true }
+        Mock Test-SshBinCurrent { $true }
+        Mock Install-SshBin { }
+        Mock Test-SudoProfileCurrent { $true }
+        Mock Set-SudoProfileBlock { }
+        Mock New-SudoKeyPair { Set-Content -LiteralPath $Path -Value 'PRIVATE'; Set-Content -LiteralPath "$Path.pub" -Value "$script:SudoKey MarkMichaelis-Dropbox-sudo" }
         Mock Write-Host { }
         $script:computer = $env:COMPUTERNAME
         $env:COMPUTERNAME = 'DAKAR'
@@ -237,7 +335,7 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         $env:COMPUTERNAME = $script:computer
     }
 
-    It 'changes nothing, and needs no elevation, on DAKAR as it was set up by hand' {
+    It 'changes nothing, and needs no elevation, on a PC already set up' {
         $ssh = New-SharedSsh -Config "Host dakar DAKAR`n  HostName dakar`n  User mark`n  IdentityFile ~/.ssh/id_ed25519`n"
         $before = [IO.File]::ReadAllText((Join-Path $ssh 'config'))
         Mock Test-IsElevated { $false }
@@ -246,13 +344,15 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
 
         [IO.File]::ReadAllText((Join-Path $ssh 'config')) | Should -Be $before
         Should -Invoke Set-AuthorizedKeysAcl -Times 0 -Exactly
-        Should -Invoke Add-AccountSafeDirectory -Times 0 -Exactly
+        Should -Invoke Install-SshBin -Times 0 -Exactly
+        Should -Invoke New-SudoKeyPair -Times 0 -Exactly
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like '*nothing to change*not elevated*sudo*' }
         Test-Path -LiteralPath $script:keys | Should -BeFalse
     }
 
-    It 'changes nothing elevated either, when the key is already trusted under another tag' {
+    It 'changes nothing elevated either, when both lines are already as wanted' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
-        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "$script:KeyBody hand-added")
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", $script:sudoLine, $script:normalLine)
         $before = [IO.File]::ReadAllText($script:keys)
         Mock Test-IsElevated { $true }
 
@@ -262,53 +362,81 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Should -Invoke Set-AuthorizedKeysAcl -Times 0 -Exactly
     }
 
-    It 'sets up a new PC: config entry, trusted key with its tag, safe access list, git folders' {
-        $ssh = New-SharedSsh -Config "Host diskstation`n  HostName diskstation`n"
+    It 'moves a #615 PC over: sudo key trusted and proven elevated before the shared key gets its forced command' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared")
+        Mock Test-IsElevated { $true }
+        $script:order = [System.Collections.Generic.List[string]]::new()
+        Mock Get-SshSessionElevation {
+            $script:order.Add("$(Split-Path $KeyPath -Leaf):$([IO.File]::ReadAllText($script:keys) -match 'command=')")
+            $KeyPath -like '*_sudo'
+        }
+
+        Install-SshOwnerAccess
+
+        Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter", $script:normalLine, $script:sudoLine)
+        # The sudo key was proven while the shared key's line was still plain.
+        $script:order[0] | Should -Be 'id_ed25519_sudo:False'
+        $script:order[-1] | Should -Be 'id_ed25519:True'
+    }
+
+    It 'leaves the shared key''s line alone when the sudo key does not open an elevated session' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
+        Mock Test-IsElevated { $true }
+        Mock Get-SshSessionElevation { $null }
+
+        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*sudo key*does not open an elevated session*shared key was left as it was*'
+        Get-Content -LiteralPath $script:keys | Should -Contain "$script:KeyBody MarkMichaelis-Dropbox-shared"
+        Get-Content -LiteralPath $script:keys | Should -Not -Contain $script:normalLine
+    }
+
+    It 'puts the shared key''s line back when it then fails to sign in' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @($script:sudoLine, "$script:KeyBody MarkMichaelis-Dropbox-shared")
+        Mock Test-IsElevated { $true }
+        Mock Get-SshSessionElevation { if ($KeyPath -like '*_sudo') { $true } else { $null } }
+
+        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*shared key does not sign in*put back*'
+        Get-Content -LiteralPath $script:keys | Should -Be @($script:sudoLine, "$script:KeyBody MarkMichaelis-Dropbox-shared")
+    }
+
+    It 'sets up a new PC: config entry, sudo key, launcher, profile, both keys, git folders' {
+        $ssh = New-SharedSsh -Config "Host diskstation`n  HostName diskstation`n" -NoSudoKey
         $env:COMPUTERNAME = 'GLOBETROTTER'
         Mock Get-LocalAdministratorAccount { @(New-Admin 'Administrator' -Disabled $true -Rid '500'; New-Admin 'Owner') }
         Mock Test-IsElevated { $true }
+        Mock Test-SshBinCurrent { $false }
+        Mock Test-SudoProfileCurrent { $false }
         Mock Get-AccountSafeDirectory { @() }
 
         Install-SshOwnerAccess
 
         [IO.File]::ReadAllText((Join-Path $ssh 'config')) |
             Should -Be "Host diskstation`n  HostName diskstation`n`nHost globetrotter GLOBETROTTER`n  HostName globetrotter`n  User owner`n  IdentityFile ~/.ssh/id_ed25519`n"
-        (Get-Content -LiteralPath $script:keys) | Should -Contain "$script:KeyBody MarkMichaelis-Dropbox-shared"
-        Should -Invoke Set-AuthorizedKeysAcl -Times 1 -Exactly
+        Should -Invoke New-SudoKeyPair -Times 1 -Exactly
+        Should -Invoke Install-SshBin -Times 1 -Exactly
+        Should -Invoke Set-SudoProfileBlock -Times 1 -Exactly -ParameterFilter { -not $Remove }
+        Get-Content -LiteralPath $script:keys | Should -Be @($script:sudoLine, $script:normalLine)
         Should -Invoke Add-AccountSafeDirectory -Times 1 -Exactly -ParameterFilter { $Account -eq 'Owner' -and $Directory -contains 'D:/Git/*' }
     }
 
-    It 'keeps the keys already trusted when it adds the shared one' {
+    It 'refuses to run unelevated while the shared key still opens an elevated session, changing nothing' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
-        [IO.File]::WriteAllText($script:keys, "$script:OtherKey globetrotter")
-        Mock Test-IsElevated { $true }
-
-        Install-SshOwnerAccess
-
-        Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared")
-    }
-
-    It 'only fixes the access list when the key is there but others can read the file' {
-        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
-        Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
-        Mock Test-IsElevated { $true }
-        Mock Test-AuthorizedKeysAcl { $false }
-
-        Install-SshOwnerAccess
-
-        Should -Invoke Set-AuthorizedKeysAcl -Times 1 -Exactly
-        (Get-Content -LiteralPath $script:keys).Count | Should -Be 1
-    }
-
-    It 'refuses to run unelevated when the key is not trusted yet, changing nothing' {
-        $ssh = New-SharedSsh -Config ''
-        Mock Get-LocalAdministratorAccount { @(New-Admin 'Mark') }
         Mock Test-IsElevated { $false }
-        Mock Test-SshSignIn { $false }
+        Mock Get-SshSessionElevation { $true }
 
-        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*nothing was changed*trust the shared SSH key*elevated*'
-        Test-Path -LiteralPath (Join-Path $ssh 'config') | Should -BeFalse
+        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*nothing was changed*non-elevated sessions*elevated*'
+        Should -Invoke Install-SshBin -Times 0 -Exactly
         Should -Invoke Add-AccountSafeDirectory -Times 0 -Exactly
+    }
+
+    It 'refuses to run unelevated when the launcher is out of date' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Mock Test-IsElevated { $false }
+        Mock Test-SshBinCurrent { $false }
+
+        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*nothing was changed*launcher*'
     }
 
     It 'adds the config entry unelevated when that is all that is missing' {
@@ -319,6 +447,18 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Install-SshOwnerAccess
 
         Get-Content -LiteralPath (Join-Path $ssh 'config') | Should -Contain 'Host dakar DAKAR'
+    }
+
+    It 'warns when sudo does not run elevated from a non-elevated session' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @($script:sudoLine, $script:normalLine)
+        Mock Test-IsElevated { $true }
+        Mock Test-SudoFromNormalSession { $false }
+        Mock Write-Warning { }
+
+        { Install-SshOwnerAccess } | Should -Not -Throw
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*sudo did not run elevated*id_ed25519_sudo*' }
+        Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { $Object -like '*nothing to change*' }
     }
 
     It 'stops, naming the fix, when the shared key is missing' {
@@ -334,35 +474,17 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*$env:Data*'
     }
 
-    It 'warns with ssh''s own reason, keeping the trusted key, when git cannot be set up over SSH' {
+    It 'warns with ssh''s own reason, keeping the trusted keys, when git cannot be set up over SSH' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
         Mock Test-IsElevated { $true }
         Mock Write-Warning { }
         Mock Get-AccountSafeDirectory { throw "SSH sign-in as Mark failed: Permission denied (publickey)." }
         { Install-SshOwnerAccess } | Should -Not -Throw
         Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*Permission denied*' }
-        (Get-Content -LiteralPath $script:keys) | Should -Contain "$script:KeyBody MarkMichaelis-Dropbox-shared"
+        (Get-Content -LiteralPath $script:keys) | Should -Contain $script:normalLine
     }
 
-    It 'fails, naming the account, when the key is trusted but still does not sign in' {
-        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
-        Mock Test-IsElevated { $true }
-        Mock Test-SshSignIn { $false }
-        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*trusted*signing in as Mark still fails*'
-        Should -Invoke Add-AccountSafeDirectory -Times 0 -Exactly
-    }
-
-    It 'does not claim nothing changed after git could not be checked' {
-        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
-        Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
-        Mock Test-IsElevated { $true }
-        Mock Write-Warning { }
-        Mock Get-AccountSafeDirectory { throw 'git is not on the PATH' }
-        Install-SshOwnerAccess
-        Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { $Object -like '*nothing to change*' }
-    }
-
-    It 'sets the safe access list on a new key file before the key goes in' {
+    It 'sets the safe access list on a new key file before any key goes in' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
         Mock Test-IsElevated { $true }
         $script:order = [System.Collections.Generic.List[string]]::new()
@@ -378,15 +500,22 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
     BeforeEach {
         $script:savedData = $env:Data
         $script:keys = Join-Path $TestDrive 'administrators_authorized_keys'
+        $script:bin = Join-Path $TestDrive 'bin'
+        $script:profilePath = Join-Path $TestDrive 'profile.ps1'
+        Remove-Item -LiteralPath $script:bin -Recurse -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $script:profilePath -ErrorAction SilentlyContinue
         Mock Get-AdministratorsAuthorizedKeysPath { $script:keys }
+        Mock Get-SshBinPath { $script:bin }
+        Mock Get-SudoProfilePath { $script:profilePath }
+        Mock Set-AuthorizedKeysAcl { }
         Mock Get-LocalAdministratorAccount { @(New-Admin 'Mark') }
         Mock Write-Host { }
     }
     AfterEach { $env:Data = $script:savedData }
 
-    It 'stops trusting the shared key and keeps every other key' {
+    It 'stops trusting both keys and keeps every other key' {
         New-SharedSsh | Out-Null
-        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared")
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "command=`"x`" $script:KeyBody MarkMichaelis-Dropbox-shared", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
         Mock Test-IsElevated { $true }
 
         Uninstall-SshOwnerAccess
@@ -394,7 +523,22 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter")
     }
 
-    It 'is a no-op, needing no elevation, when there is no key file at all' {
+    It 'removes the launcher folder and the profile block, keeping the rest of the profile' {
+        New-SharedSsh | Out-Null
+        Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $script:bin | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:bin 'SshNormalSession.exe') -Value 'exe'
+        $mine = "Set-Alias ll Get-ChildItem`n"
+        [IO.File]::WriteAllText($script:profilePath, (Update-TextBlock -Text $mine -Block (Get-SudoProfileBlock) -Begin $script:ProfileBegin -End $script:ProfileEnd))
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Test-Path -LiteralPath $script:bin | Should -BeFalse
+        [IO.File]::ReadAllText($script:profilePath) | Should -Be $mine
+    }
+
+    It 'is a no-op, needing no elevation, when nothing is installed' {
         New-SharedSsh | Out-Null
         Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue
         Mock Test-IsElevated { $false }
@@ -402,11 +546,9 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
     }
 
     It 'refuses to run unelevated while the key file exists, since it cannot be read' {
-        # A failed sign-in proves nothing: sshd may just be stopped.
         New-SharedSsh | Out-Null
         Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
         Mock Test-IsElevated { $false }
-        Mock Test-SshSignIn { $false }
         { Uninstall-SshOwnerAccess } | Should -Throw -ExpectedMessage '*elevated*'
         Get-Content -LiteralPath $script:keys | Should -Be "$script:KeyBody MarkMichaelis-Dropbox-shared"
     }
@@ -429,9 +571,9 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Test-Path -LiteralPath $script:keys | Should -BeFalse
     }
 
-    It 'removes the tagged line even when the shared key is gone from Dropbox' {
+    It 'removes the tagged lines even when the keys are gone from Dropbox' {
         $env:Data = Join-Path $TestDrive 'NoData'
-        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "ssh-ed25519 AAAAold MarkMichaelis-Dropbox-shared")
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", 'ssh-ed25519 AAAAold MarkMichaelis-Dropbox-shared', 'ssh-ed25519 AAAAoldsudo MarkMichaelis-Dropbox-sudo')
         Mock Test-IsElevated { $true }
 
         Uninstall-SshOwnerAccess
@@ -440,13 +582,65 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
     }
 }
 
+Describe 'SshSudo' -Tag 'Light' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'SshSudo.ps1')
+    }
+    BeforeEach {
+        $script:computer = $env:COMPUTERNAME
+        $script:user = $env:USERNAME
+        $env:COMPUTERNAME = 'DAKAR'
+        $env:USERNAME = 'mark'
+    }
+    AfterEach {
+        $env:COMPUTERNAME = $script:computer
+        $env:USERNAME = $script:user
+    }
+
+    It 'quotes only arguments that are not plain words' {
+        ConvertTo-PowerShellArgument 'MarkMichaelis/SshOwnerAccess' | Should -Be 'MarkMichaelis/SshOwnerAccess'
+        ConvertTo-PowerShellArgument '-g' | Should -Be '-g'
+        ConvertTo-PowerShellArgument 'C:\Program Files' | Should -Be "'C:\Program Files'"
+        ConvertTo-PowerShellArgument "it's" | Should -Be "'it''s'"
+        ConvertTo-PowerShellArgument '$env:x' | Should -Be "'`$env:x'"
+    }
+
+    It 'runs the command in the caller''s folder and exits with its result' {
+        $script = New-SshSudoScript -Command @('scoop', 'install', 'a b') -Location "D:\it's"
+        $script | Should -Match ([regex]::Escape("Set-Location -LiteralPath 'D:\it''s'"))
+        $script | Should -Match ([regex]::Escape("scoop install 'a b'"))
+        $script | Should -Match 'exit \$LASTEXITCODE'
+    }
+
+    It 'signs in to this PC as this account with the sudo key' {
+        $sshArgs = Get-SshSudoArgument -KeyPath 'C:\k\id_ed25519_sudo' -Command @('whoami') -Location 'C:\' -Interactive $false
+        $sshArgs | Should -Contain 'HostKeyAlias=dakar'
+        $sshArgs[($sshArgs.IndexOf('-i') + 1)] | Should -Be 'C:\k\id_ed25519_sudo'
+        $sshArgs[($sshArgs.IndexOf('-l') + 1)] | Should -Be 'mark'
+        $sshArgs | Should -Contain 'localhost'
+        $sshArgs[-1] | Should -Match '^pwsh -NoLogo -EncodedCommand '
+    }
+
+    It 'asks for a terminal for a bare sudo and an interactive command, not for a piped one' {
+        (Get-SshSudoArgument -KeyPath 'k' -Interactive $true)[0] | Should -Be '-t'
+        (Get-SshSudoArgument -KeyPath 'k' -Command @('x') -Location 'C:\' -Interactive $true)[0] | Should -Be '-t'
+        (Get-SshSudoArgument -KeyPath 'k' -Command @('x') -Location 'C:\' -Interactive $false)[0] | Should -Be '-T'
+    }
+
+    It 'opens an elevated shell when given no command' {
+        (Get-SshSudoArgument -KeyPath 'k' -Interactive $true)[-1] | Should -Be 'localhost'
+    }
+}
+
 Describe 'SshOwnerAccess manifest' -Tag 'Light' {
     BeforeAll {
         $script:manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'SshOwnerAccess.json') | ConvertFrom-Json
     }
 
-    It 'ships the script it runs' {
-        @($script:manifest.url) | Should -Contain 'https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/SshOwnerAccess.ps1'
+    It 'ships the script it runs, the launcher source and sudo' {
+        foreach ($file in 'SshOwnerAccess.ps1', 'SshNormalSession.cs', 'SshSudo.ps1') {
+            @($script:manifest.url) | Should -Contain "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/$file"
+        }
         ($script:manifest.installer.script -join "`n") | Should -Match ([regex]::Escape('SshOwnerAccess.ps1'))
     }
 
@@ -454,9 +648,36 @@ Describe 'SshOwnerAccess manifest' -Tag 'Light' {
         @($script:manifest.depends) | Should -Contain 'OpenSSHServer'
     }
 
-    It 'does not stop trusting the key while scoop is updating it (#401)' {
+    It 'does not stop trusting the keys while scoop is updating it (#401)' {
         $uninstaller = $script:manifest.uninstaller.script -join "`n"
         $uninstaller | Should -Match 'update_app'
         $uninstaller.IndexOf('update_app') | Should -BeLessThan $uninstaller.IndexOf('-Uninstall')
+    }
+}
+
+Describe 'SshNormalSession.cs' -Tag 'Light' {
+    BeforeAll {
+        $script:source = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'SshNormalSession.cs')
+    }
+
+    It 'drops to Safer''s normal-user level at Medium integrity' {
+        $script:source | Should -Match 'SAFER_LEVELID_NORMALUSER = 0x20000'
+        $script:source | Should -Match '"S-1-16-8192"'
+    }
+
+    It 'never falls back to the elevated token' {
+        $script:source | Should -Match 'return 255;'
+        $script:source | Should -Not -Match 'Process\.Start'
+    }
+
+    It 'compiles as one console program and runs it as described' -Skip:(-not $IsWindows) {
+        $exe = Join-Path $TestDrive 'SshNormalSession.exe'
+        Invoke-LauncherCompile -Source (Join-Path $PSScriptRoot 'SshNormalSession.cs') -Output $exe
+        Test-Path -LiteralPath $exe | Should -BeTrue
+        $env:SSH_ORIGINAL_COMMAND = 'exit 7'
+        try {
+            & $exe | Out-Null
+            $LASTEXITCODE | Should -Be 7
+        } finally { Remove-Item Env:SSH_ORIGINAL_COMMAND }
     }
 }
