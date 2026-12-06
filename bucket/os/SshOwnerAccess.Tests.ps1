@@ -421,6 +421,14 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         { Uninstall-SshOwnerAccess } | Should -Not -Throw
     }
 
+    It 'removes an empty key file an interrupted install left' {
+        New-SharedSsh | Out-Null
+        [IO.File]::WriteAllText($script:keys, '')
+        Mock Test-IsElevated { $true }
+        Uninstall-SshOwnerAccess
+        Test-Path -LiteralPath $script:keys | Should -BeFalse
+    }
+
     It 'removes the tagged line even when the shared key is gone from Dropbox' {
         $env:Data = Join-Path $TestDrive 'NoData'
         Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "ssh-ed25519 AAAAold MarkMichaelis-Dropbox-shared")
