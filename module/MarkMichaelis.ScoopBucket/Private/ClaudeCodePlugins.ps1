@@ -15,13 +15,17 @@ function Invoke-ClaudeCli {
     )
 
     $command = "claude $($Arguments -join ' ')"
+    # Neither git's terminal prompt nor Git Credential Manager's sign-in window.
     $savedPrompt = $env:GIT_TERMINAL_PROMPT
+    $savedGcm = $env:GCM_INTERACTIVE
     $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GCM_INTERACTIVE = 'never'
     try {
         $records = @(& claude @Arguments 2>&1)
         $exitCode = $LASTEXITCODE
     } finally {
         $env:GIT_TERMINAL_PROMPT = $savedPrompt
+        $env:GCM_INTERACTIVE = $savedGcm
     }
     $stdout = @($records | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
     $stderr = @($records | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
@@ -39,6 +43,23 @@ function Invoke-ClaudeCli {
     $parsed
 }
 
+function Add-MissingRegistryPath {
+    # Appends to this process's PATH each Machine and User PATH entry (from the
+    # registry) that it lacks, so a CLI installed earlier in this run is found. Unlike
+    # Update-PathFromRegistry, it keeps the entries only this process has.
+    [CmdletBinding()]
+    param()
+
+    $current = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $env:PATH -split ';') { if ($entry) { $current.Add($entry.TrimEnd('\')) | Out-Null } }
+    $added = foreach ($scope in 'Machine', 'User') {
+        foreach ($entry in [Environment]::GetEnvironmentVariable('Path', $scope) -split ';') {
+            if ($entry -and $current.Add($entry.TrimEnd('\'))) { $entry }
+        }
+    }
+    if ($added) { $env:PATH = (@($env:PATH.TrimEnd(';')) + $added) -join ';' }
+}
+
 function Sync-ClaudeCodePlugin {
     # For each GitHub marketplace in $Settings.extraKnownMarketplaces that the CLI does
     # not have at the declared repo and ref: adds it, merges $Settings into the settings
@@ -50,8 +71,8 @@ function Sync-ClaudeCodePlugin {
     #
     # Does nothing when $ClaudeHome is not the folder the CLI uses (CLAUDE_CONFIG_DIR,
     # else ~/.claude), so an import into another folder -- a test's -- never touches the
-    # real CLI state. Warns and does nothing when claude is not on PATH, even after PATH
-    # is read again from the registry (a fresh install adds claude to PATH there).
+    # real CLI state. Warns and does nothing when claude is not on PATH, even after the
+    # registry's PATH entries are added (a fresh install adds claude to PATH there).
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([string])]
     param(
@@ -73,7 +94,7 @@ function Sync-ClaudeCodePlugin {
     $hasMarketplaces = $marketplaces -is [System.Collections.IDictionary] -and $marketplaces.Count -gt 0
     if (-not $hasMarketplaces -and -not $wantedPlugins) { return }
 
-    if (-not (Get-Command -Name claude -ErrorAction SilentlyContinue)) { Update-PathFromRegistry }
+    if (-not (Get-Command -Name claude -ErrorAction SilentlyContinue)) { Add-MissingRegistryPath }
     if (-not (Get-Command -Name claude -ErrorAction SilentlyContinue)) {
         Write-Warning 'claude is not on PATH, so the Claude Code plugins and marketplaces are set in settings.json but not registered or installed. Run Update-Package again once claude is on PATH.'
         return
