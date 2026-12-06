@@ -134,6 +134,13 @@ Describe 'Resolve-SshAccount' -Tag 'Light' {
         Resolve-SshAccount -ConfigUser 'mark' -Administrator $script:admins | Should -Be 'Mark'
     }
 
+    It 'accepts a configured user written as PC\user' {
+        $saved = $env:COMPUTERNAME
+        $env:COMPUTERNAME = 'DAKAR'
+        try { Resolve-SshAccount -ConfigUser 'dakar\mark' -Administrator $script:admins | Should -Be 'Mark' }
+        finally { $env:COMPUTERNAME = $saved }
+    }
+
     It 'refuses a configured user that is not an enabled local administrator here' {
         { Resolve-SshAccount -ConfigUser 'nobody' -Administrator $script:admins } |
             Should -Throw -ExpectedMessage "*'nobody'*not an enabled local administrator*"
@@ -327,12 +334,25 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*$env:Data*'
     }
 
-    It 'fails with ssh''s own reason when the account still cannot sign in' {
+    It 'warns with ssh''s own reason, keeping the trusted key, when git cannot be set up over SSH' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
         Mock Test-IsElevated { $true }
-        Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
+        Mock Write-Warning { }
         Mock Get-AccountSafeDirectory { throw "SSH sign-in as Mark failed: Permission denied (publickey)." }
-        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*Permission denied*'
+        { Install-SshOwnerAccess } | Should -Not -Throw
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*Permission denied*' }
+        (Get-Content -LiteralPath $script:keys) | Should -Contain "$script:KeyBody MarkMichaelis-Dropbox-shared"
+    }
+
+    It 'sets the safe access list on a new key file before the key goes in' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Mock Test-IsElevated { $true }
+        $script:order = [System.Collections.Generic.List[string]]::new()
+        Mock Set-AuthorizedKeysAcl { $script:order.Add("acl:$(Test-Path -LiteralPath $script:keys):$([IO.File]::ReadAllText($script:keys))") }
+
+        Install-SshOwnerAccess
+
+        $script:order[0] | Should -Be 'acl:True:'
     }
 }
 
@@ -356,19 +376,31 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter")
     }
 
-    It 'is a no-op, needing no elevation, when the shared key cannot sign in' {
+    It 'is a no-op, needing no elevation, when there is no key file at all' {
         New-SharedSsh | Out-Null
+        Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue
         Mock Test-IsElevated { $false }
-        Mock Test-SshSignIn { $false }
         { Uninstall-SshOwnerAccess } | Should -Not -Throw
     }
 
-    It 'refuses to run unelevated while the shared key still signs in' {
-        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+    It 'refuses to run unelevated while the key file exists, since it cannot be read' {
+        # A failed sign-in proves nothing: sshd may just be stopped.
+        New-SharedSsh | Out-Null
+        Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
         Mock Test-IsElevated { $false }
-        Mock Test-SshSignIn { $true }
-        Mock Get-LocalAdministratorAccount { @(New-Admin 'Mark') }
+        Mock Test-SshSignIn { $false }
         { Uninstall-SshOwnerAccess } | Should -Throw -ExpectedMessage '*elevated*'
+        Get-Content -LiteralPath $script:keys | Should -Be "$script:KeyBody MarkMichaelis-Dropbox-shared"
+    }
+
+    It 'removes the tagged line even when the shared key is gone from Dropbox' {
+        $env:Data = Join-Path $TestDrive 'NoData'
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "ssh-ed25519 AAAAold MarkMichaelis-Dropbox-shared")
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter")
     }
 }
 
