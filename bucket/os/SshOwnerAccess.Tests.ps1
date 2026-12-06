@@ -515,6 +515,16 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*exit code does not come back*'exit 7'*" }
     }
 
+    It 'only warns, without asking for elevation, when exit codes are lost on an unelevated run' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Mock Test-IsElevated { $false }
+        Mock Test-SshExitCode { $false }
+        Mock Write-Warning { }
+
+        { Install-SshOwnerAccess } | Should -Not -Throw
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like '*exit code does not come back*sudo scoop install*' }
+    }
+
     It 'does not blame exit codes when ssh itself fails' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
         Set-Content -LiteralPath $script:keys -Value @($script:sudoLine, $script:normalLine)

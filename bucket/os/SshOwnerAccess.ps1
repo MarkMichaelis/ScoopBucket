@@ -1121,7 +1121,9 @@ function Install-SshOwnerAccess {
     # Every run, so a PC with an older shared-key line hears about it.
     if ((Test-SshExitCode @ssh -KeyPath $paths.Key) -eq $false) {
         $warned = $true
-        Write-Warning "SSH owner access: in an SSH session as $account, a command's exit code does not come back (ssh $($computer.ToLowerInvariant()) 'exit 7' should end with 7). Install this again elevated (sudo scoop install MarkMichaelis/SshOwnerAccess); if that does not fix it, check the shared key's command= line in administrators_authorized_keys against sshd's DefaultShell."
+        $fix = "check the shared key's command= line in administrators_authorized_keys against sshd's DefaultShell"
+        if (-not $elevated) { $fix = "install this again elevated (sudo scoop install MarkMichaelis/SshOwnerAccess); if that does not fix it, $fix" }
+        Write-Warning "SSH owner access: in an SSH session as $account, a command's exit code does not come back (ssh $($computer.ToLowerInvariant()) 'exit 7' should end with 7). To fix it, $fix."
     }
     if ($changes.Count -or $elevated) {
         if (-not (Test-SudoFromNormalSession @ssh -KeyPath $paths.Key)) {
