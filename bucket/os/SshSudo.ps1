@@ -54,7 +54,8 @@ function ConvertTo-PowerShellArgument {
     [CmdletBinding()]
     [OutputType([string])]
     param([AllowEmptyString()][string]$Argument)
-    if ($Argument -match '^[\w\-.:/\\=,@%+*]+$') { return $Argument }
+    # Not , or @ (an array, a splat) nor $ ( ; and the like: those quote.
+    if ($Argument -match '^[\w\-.:/\\=+]+$') { return $Argument }
     return "'$($Argument -replace "'", "''")'"
 }
 
@@ -62,8 +63,8 @@ function New-SshSudoScript {
     <#
     .SYNOPSIS
         The script the elevated session runs: in the caller's folder, the
-        command, then exit with its result (1 when a cmdlet failed without
-        an exit code).
+        command (behind &, so a quoted program path still runs), then exit
+        with its result (1 when a cmdlet failed without an exit code).
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -76,7 +77,7 @@ function New-SshSudoScript {
     return @"
 Set-Location -LiteralPath '$folder'
 `$global:LASTEXITCODE = 0
-$text
+& $text
 if (-not `$?) { if (`$LASTEXITCODE) { exit `$LASTEXITCODE } else { exit 1 } }
 exit `$LASTEXITCODE
 "@
@@ -100,7 +101,7 @@ function Get-SshSudoArgument {
         if ($Command -and -not $Interactive) { '-T' } else { '-t' }
         '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=accept-new'
         '-o', "HostKeyAlias=$($env:COMPUTERNAME.ToLowerInvariant())"
-        '-i', $KeyPath, '-l', $env:USERNAME, 'localhost'
+        '-i', $KeyPath, '-l', [Environment]::UserName, 'localhost'
     )
     if ($Command) {
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-SshSudoScript -Command $Command -Location $Location)))
