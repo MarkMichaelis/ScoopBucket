@@ -255,6 +255,47 @@ A run with nothing to change needs no elevation. Reverse it with
 `sudo scoop uninstall OpenSSHServer`, which stops and disables `sshd` and the
 firewall rule but leaves the Windows feature and host keys.
 
+A work (Entra ID / Azure AD) account cannot sign in with a key: Windows
+OpenSSH does not support it
+([Win32-OpenSSH#1787](https://github.com/PowerShell/Win32-OpenSSH/issues/1787)).
+Sign in as a local account, or one linked to a personal Microsoft account,
+instead; `SshOwnerAccess` below sets that up. To accept connections only from
+a VPN range, such as Tailscale's, run the script directly from an elevated
+shell; later runs keep the range:
+
+```powershell
+& "$(scoop prefix OpenSSHServer)\OpenSSHServer.ps1" -RemoteAddress 100.64.0.0/10
+```
+
+#### Reach each of your PCs over SSH (opt-in)
+
+`SshOwnerAccess` makes this PC reachable from your other PCs with
+`ssh <pc>`, using the key and config shared through Dropbox
+(`$env:Data\Profile\.ssh`, what `GitLinkSshToData` links `~\.ssh` to). It
+installs `OpenSSHServer`, then:
+
+- adds a `Host <pc> <PC>` entry for this PC to the shared config, unless one
+  already names it;
+- signs sessions in as that entry's `User` or, without one, the only enabled
+  local administrator account (it never creates accounts; with several, it
+  names them and you add the entry by hand);
+- trusts the shared `id_ed25519` key in
+  `C:\ProgramData\ssh\administrators_authorized_keys`, which it keeps readable
+  by SYSTEM and Administrators only;
+- adds the git folders that exist (`D:\Git`, `C:\Git`) to that account's
+  `safe.directory`, over SSH as the account.
+
+Only trusting the key needs an elevated shell; a run on a PC already set up
+changes nothing from any shell:
+
+```powershell
+sudo scoop install MarkMichaelis/SshOwnerAccess
+ssh -o BatchMode=yes $env:COMPUTERNAME whoami   # prints <pc>\<account>
+```
+
+`sudo scoop uninstall SshOwnerAccess` stops trusting the shared key and keeps
+the config entry and `safe.directory`.
+
 Top-level helpers for cross-bundle queries:
 
 ```powershell
@@ -344,7 +385,7 @@ default set in one command, from any starting state:
   row naming the command that installs it. An optional package that a default
   one needs (`DependsOn` / `Companions`) is installed anyway.
 - Config-only manifests (`SetPowerConfiguration`,
-  `EnableRemoteDesktop`, `OpenSSHServer`, `McAfeeUninstall`, `PowerToysSettingsBackup`, ...) are
+  `EnableRemoteDesktop`, `OpenSSHServer`, `SshOwnerAccess`, `McAfeeUninstall`, `PowerToysSettingsBackup`, ...) are
   never included; run them by name.
 - A package or bundle named explicitly alongside `*` installs regardless of
   its default.
