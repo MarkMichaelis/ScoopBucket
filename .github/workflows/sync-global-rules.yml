@@ -1,0 +1,17 @@
+# Keeps .claude/rules/intellisdlc-global.md current, so Claude project cloud
+# threads load the IntelliSDLC.ai global rules (issue #619). The reusable
+# workflow lives in IntelliSDLC.ai and follows its `deployed` branch.
+name: Sync Global Rules
+on:
+  schedule:
+    - cron: '17 9 * * *'   # daily
+  workflow_dispatch:
+  push:                    # first run, as soon as this file lands
+    branches: [main]
+    paths: [.github/workflows/sync-global-rules.yml]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  sync:
+    uses: IntelliTect-Samples/IntelliSDLC.ai/.github/workflows/sync-global-rules.yml@deployed
