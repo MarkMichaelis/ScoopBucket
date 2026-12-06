@@ -233,11 +233,11 @@ treated as user state the scripts provision but never overwrite wholesale.
   warnings and errors come back as CLIXML.
 - Note: since #610, `Import-ClaudeCodeSettings` merges the committed Claude Code
   settings into a PC's settings one level down, so the PC's own plugins,
-  marketplaces and other keys stay. A committed value always wins. Its settings
-  reach Windows only; a Linux machine needs its own copy.
+  marketplaces and other keys stay. A committed value always wins. The settings
+  it applies reach Windows only; a Linux machine needs its own copy.
 - Note: observed with Claude Code CLI 2.1.332 (re-check on newer versions):
   after `ref` is added to a marketplace's settings entry, `claude plugin
   marketplace update` reports "not found"; `claude plugin marketplace add
   <owner>/<repo>#<ref>` re-registers it but drops `autoUpdate` from the entry,
-  so set it again. `Import-ClaudeCodeSettings` does both steps; this matters
-  only for a manual change.
+  so set it again. `Import-ClaudeCodeSettings` does both steps when `claude` is
+  on PATH; this matters only for a manual change.
