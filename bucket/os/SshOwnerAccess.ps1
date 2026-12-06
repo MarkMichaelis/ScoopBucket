@@ -579,7 +579,43 @@ function Get-NormalKeyLine {
     [OutputType([string])]
     param([Parameter(Mandatory)][string]$KeyBody)
     $launcher = Join-Path (Get-SshBinPath) "$script:LauncherName.exe"
+    # sshd runs a forced command through its DefaultShell. PowerShell's -c
+    # turns a native command's exit code into 0 or 1, so under PowerShell the
+    # command hands the launcher's code on itself, or `ssh <pc> 'exit 7'`
+    # would end with 1.
+    if ((Split-Path (Get-SshDefaultShell) -Leaf) -match '^(pwsh|powershell)(\.exe)?$') {
+        return "command=`"& '$launcher'; exit `$LASTEXITCODE`" $KeyBody $script:KeyTag"
+    }
     return "command=`"$launcher`" $KeyBody $script:KeyTag"
+}
+
+function Get-SshDefaultShell {
+    <#
+    .SYNOPSIS
+        sshd's DefaultShell, as OpenSSHServer sets it; cmd.exe without one.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $shell = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -ErrorAction SilentlyContinue).DefaultShell
+    if ($shell) { return $shell }
+    return 'cmd.exe'
+}
+
+function Test-SshExitCode {
+    <#
+    .SYNOPSIS
+        Whether a command's exit code comes back through an SSH session as
+        the account with this key.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Account,
+        [Parameter(Mandatory)][string]$Computer,
+        [Parameter(Mandatory)][string]$KeyPath
+    )
+    return (Invoke-SshAsAccount -Account $Account -Computer $Computer -KeyPath $KeyPath -Script 'exit 7').ExitCode -eq 7
 }
 
 function Get-SudoKeyLine {
@@ -1080,6 +1116,10 @@ function Install-SshOwnerAccess {
 
     $warned = $false
     if ($changes.Count -or $elevated) {
+        if (-not (Test-SshExitCode @ssh -KeyPath $paths.Key)) {
+            $warned = $true
+            Write-Warning "SSH owner access: in an SSH session as $account, a command's exit code does not come back (ssh $($computer.ToLowerInvariant()) 'exit 7' should end with 7). Check the shared key's command= line in administrators_authorized_keys against sshd's DefaultShell, then install this again."
+        }
         if (-not (Test-SudoFromNormalSession @ssh -KeyPath $paths.Key)) {
             $warned = $true
             Write-Warning "SSH owner access: in a non-elevated SSH session as $account, sudo did not run elevated. Check that $account can read $(Get-SudoKeyCopyPath $account) and that only SYSTEM, Administrators and $account have access to it, then install this again."
