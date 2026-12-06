@@ -2,23 +2,34 @@
 <#
 .SYNOPSIS
     Make this PC reachable over SSH from the owner's other PCs, as a local
-    administrator account, with the key and config shared through Dropbox --
-    or, with -Uninstall, stop trusting that key.
+    administrator account, with the keys and config shared through Dropbox:
+    non-elevated by default, with sudo to elevate -- or, with -Uninstall,
+    stop trusting those keys.
 
 .DESCRIPTION
-    Opt-in (#615): it lets anyone holding the shared key run commands here as
-    an administrator, so no bundle declares it and Install-Package '*' never
-    adds it. Install it by name. It depends on OpenSSHServer, which installs
-    and opens sshd.
+    Opt-in (#615): it lets anyone holding the shared keys run commands here
+    as an administrator, so no bundle declares it and Install-Package '*'
+    never adds it. Install it by name. It depends on OpenSSHServer, which
+    installs and opens sshd.
 
     Why a local account: Windows OpenSSH cannot sign in a work (Entra ID /
     Azure AD) account with a key (PowerShell/Win32-OpenSSH#1787). Sessions
     sign in as a local account, or one linked to a personal Microsoft
     account, that is an administrator here. This package never creates one.
 
+    Why sessions start non-elevated (#617): Windows OpenSSH gives an
+    administrator account a fully elevated session, with no UAC split
+    (PowerShell/Win32-OpenSSH#1652), and Windows' sudo.exe cannot elevate
+    over SSH (its UAC prompt shows on the PC's own screen). So the shared
+    key's line forces every session through SshNormalSession.exe, which
+    starts it with a normal-user token (Administrators deny-only, Medium
+    integrity). A second key, the sudo key, has no forced command and so
+    opens an elevated session; 'sudo' in an SSH session signs in again with
+    it. The account stays an administrator: the desktop is unchanged.
+
     The shared files live in $env:Data\Profile\.ssh (what ~\.ssh links to
-    through GitLinkSshToData, #563): the key id_ed25519 and its .pub, and
-    the config.
+    through GitLinkSshToData, #563): the key id_ed25519 and its .pub, the
+    sudo key id_ed25519_sudo and its .pub, and the config.
 
     Install brings the machine to this state, changing only what differs:
       1. The shared config has an entry for this PC -- 'Host <pc> <PC>' with
@@ -29,35 +40,47 @@
       2. The account: the User of that entry; without one, the only enabled
          local administrator other than the built-in Administrator. With
          several, it stops and names them: add the entry by hand.
-      3. The shared public key is a line in
-         C:\ProgramData\ssh\administrators_authorized_keys (the only key file
-         sshd reads for an administrator), tagged MarkMichaelis-Dropbox-shared.
-         A line with the same key under any tag counts. The file's access
-         list is SYSTEM and Administrators only, which sshd requires.
-      4. The account trusts the owner's git folders that exist here (D:\Git,
+      3. The sudo key pair exists in the shared folder (the first PC creates
+         it, without a passphrase; Dropbox brings it to the rest).
+      4. C:\ProgramData\ssh\bin holds SshNormalSession.exe, compiled here from
+         SshNormalSession.cs by Windows PowerShell 5.1, and SshSudo.ps1. Only
+         SYSTEM and Administrators can change the folder, so a non-elevated
+         session cannot replace them.
+      5. The machine-wide PowerShell 7 profile defines 'sudo' as SshSudo.ps1
+         in SSH sessions only; the desktop keeps sudo.exe.
+      6. C:\ProgramData\ssh\administrators_authorized_keys (the only key file
+         sshd reads for an administrator) trusts the sudo key, tagged
+         MarkMichaelis-Dropbox-sudo, and the shared key with
+         command="...\SshNormalSession.exe", tagged MarkMichaelis-Dropbox-shared.
+         The file's access list is SYSTEM and Administrators only, which sshd
+         requires. The sudo key is proven to open an elevated session before
+         the shared key's line changes, and the shared key's line is put back
+         if it then does not open a non-elevated one: no step locks you out.
+      7. The account trusts the owner's git folders that exist here (D:\Git,
          C:\Git) as safe.directory, so git works on the owner's clones in an
          SSH session. This runs over SSH as the account itself, so the
          account's own .gitconfig is written by it.
 
-    Only reading or changing administrators_authorized_keys needs
-    elevation. Without it, a working key sign-in as the account stands in
-    for reading the file, so a run on a PC that is already set up is a no-op
-    from any shell (scoop update included). When the key still has to be
-    trusted, an unelevated run fails before changing anything.
+    Steps 4 to 6 need elevation. Without it, signing in with each key and
+    seeing what kind of session it opens stands in for reading the key
+    file, so a run on a PC that is already set up is a no-op from any shell
+    (scoop update included). When something still needs elevation, an
+    unelevated run fails before changing it.
 
     administrators_authorized_keys applies to every administrator account,
-    so the shared key signs in as any of them, not only the account named in
-    the config: treat the key as administrator access to this PC.
+    so the keys sign in as any of them, not only the account named in the
+    config: treat them as administrator access to this PC.
 
-    Uninstall removes the shared key's line from
-    administrators_authorized_keys, and any line with its tag. It keeps the
-    config entry (other PCs still name this one) and safe.directory.
+    Uninstall removes both keys' lines from administrators_authorized_keys
+    (and any line with their tags), the bin folder and the profile block. It
+    keeps the config entry (other PCs still name this one), safe.directory
+    and the key pairs in Dropbox.
 
 .PARAMETER Uninstall
-    Stop trusting the shared key instead of installing.
+    Stop trusting the shared keys instead of installing.
 
 .EXAMPLE
-    scoop install MarkMichaelis/SshOwnerAccess
+    sudo scoop install MarkMichaelis/SshOwnerAccess
 
 .EXAMPLE
     .\SshOwnerAccess.ps1 -Uninstall
@@ -67,14 +90,27 @@ param([switch]$Uninstall)
 
 $script:KeyName = 'id_ed25519'
 $script:KeyTag = 'MarkMichaelis-Dropbox-shared'
+$script:SudoKeyName = 'id_ed25519_sudo'
+$script:SudoKeyTag = 'MarkMichaelis-Dropbox-sudo'
 $script:GitFolder = @('D:\Git', 'C:\Git')
 # Well-known SIDs: LocalSystem and BUILTIN\Administrators.
 $script:KeyFileSid = @('S-1-5-18', 'S-1-5-32-544')
+$script:LauncherName = 'SshNormalSession'
+$script:ProfileBegin = '# >>> MarkMichaelis/SshOwnerAccess: sudo in SSH sessions (#617) >>>'
+$script:ProfileEnd = '# <<< MarkMichaelis/SshOwnerAccess: sudo in SSH sessions <<<'
+# SYSTEM and Administrators full control, Authenticated Users read and run:
+# sshd starts the launcher as the signed-in account, which must not be able
+# to replace it from a non-elevated session.
+$script:SshBinSddl = 'D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)'
 
 $script:ChangeDescription = @{
-    ConfigEntry = 'add an entry for this PC to the shared SSH config'
-    TrustKey    = 'trust the shared SSH key for administrator sign-in'
-    KeyFileAcl  = 'limit administrators_authorized_keys to SYSTEM and Administrators'
+    ConfigEntry  = 'add an entry for this PC to the shared SSH config'
+    SudoKeyPair  = 'create the sudo key (id_ed25519_sudo) in the shared SSH folder'
+    SshBin       = 'install the non-elevated session launcher and sudo in C:\ProgramData\ssh\bin'
+    SudoProfile  = 'define sudo for SSH sessions in the machine-wide PowerShell 7 profile'
+    TrustSudoKey = 'trust the sudo key for elevated sign-in'
+    NormalKey    = 'make the shared SSH key open non-elevated sessions'
+    KeyFileAcl   = 'limit administrators_authorized_keys to SYSTEM and Administrators'
 }
 
 function Test-IsElevated {
@@ -117,8 +153,10 @@ function Get-SharedSshPath {
     $paths = [pscustomobject]@{
         Folder    = $folder
         Key       = Join-Path $folder $script:KeyName
-        PublicKey = Join-Path $folder "$script:KeyName.pub"
-        Config    = Join-Path $folder 'config'
+        PublicKey     = Join-Path $folder "$script:KeyName.pub"
+        SudoKey       = Join-Path $folder $script:SudoKeyName
+        SudoPublicKey = Join-Path $folder "$script:SudoKeyName.pub"
+        Config        = Join-Path $folder 'config'
     }
     if (-not (Test-Path -LiteralPath $paths.PublicKey -PathType Leaf)) {
         throw "SSH owner access: there is no shared key $($paths.PublicKey). Put the shared key pair ($script:KeyName and $script:KeyName.pub) in $folder, then install this again."
@@ -352,11 +390,35 @@ function Invoke-SshAsAccount {
     }
 }
 
-function Test-SshSignIn {
+function Get-SshSessionElevation {
     <#
     .SYNOPSIS
-        Whether the shared key signs in to this PC as the account -- what a
-        trusted key amounts to, checked without elevation.
+        Sign in to this PC as the account with a key and report whether the
+        session is elevated: $true, $false, or $null when the sign-in fails.
+        The shared key should give $false (#617), the sudo key $true.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][string]$Account,
+        [Parameter(Mandatory)][string]$Computer,
+        [Parameter(Mandatory)][string]$KeyPath
+    )
+    if (-not (Test-Path -LiteralPath $KeyPath -PathType Leaf)) { return $null }
+    $probe = '"elevated=$(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"; exit 0'
+    $result = Invoke-SshAsAccount -Account $Account -Computer $Computer -KeyPath $KeyPath -Script $probe
+    if ($result.ExitCode -ne 0) { return $null }
+    $line = @($result.Output | Where-Object { $_ -match '^elevated=(True|False)$' }) | Select-Object -Last 1
+    if (-not $line) { return $null }
+    return $line -eq 'elevated=True'
+}
+
+function Test-SudoFromNormalSession {
+    <#
+    .SYNOPSIS
+        Whether sudo works end to end: in a non-elevated session opened with
+        the shared key, sudo (with the sudo key, read as that session can)
+        runs a command with a High integrity label.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -365,8 +427,12 @@ function Test-SshSignIn {
         [Parameter(Mandatory)][string]$Computer,
         [Parameter(Mandatory)][string]$KeyPath
     )
-    return (Invoke-SshAsAccount -Account $Account -Computer $Computer -KeyPath $KeyPath -Script 'exit 0').ExitCode -eq 0
+    $sudo = (Join-Path (Get-SshBinPath) 'SshSudo.ps1') -replace "'", "''"
+    $result = Invoke-SshAsAccount -Account $Account -Computer $Computer -KeyPath $KeyPath -Script "& '$sudo' whoami.exe /groups; exit `$LASTEXITCODE"
+    # S-1-16-12288: Mandatory Label\High Mandatory Level.
+    return $result.ExitCode -eq 0 -and [bool]($result.Output | Where-Object { $_ -match 'S-1-16-12288' })
 }
+
 
 function Get-WantedSafeDirectory {
     <#
@@ -486,10 +552,308 @@ function Assert-ElevatedForChange {
     throw "SSH owner access: nothing was changed. It still has to $what -- and that takes an elevated (Run as administrator) PowerShell. Run it again from one, e.g. '$Command'."
 }
 
+function Get-SshBinPath {
+    <#
+    .SYNOPSIS
+        The admin-only folder for the launcher and sudo (#617).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    return (Join-Path $env:ProgramData 'ssh\bin')
+}
+
+function Get-NormalKeyLine {
+    <#
+    .SYNOPSIS
+        The shared key's line: every session it opens goes through the
+        launcher, which starts it non-elevated.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$KeyBody)
+    $launcher = Join-Path (Get-SshBinPath) "$script:LauncherName.exe"
+    return "command=`"$launcher`" $KeyBody $script:KeyTag"
+}
+
+function Get-SudoKeyLine {
+    <#
+    .SYNOPSIS
+        The sudo key's line: no forced command, so its sessions are elevated.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$KeyBody)
+    return "$KeyBody $script:SudoKeyTag"
+}
+
+function Update-AuthorizedKeyLine {
+    <#
+    .SYNOPSIS
+        The key file's lines with one key's line made exactly the wanted
+        line: the first line holding that key is replaced, any others
+        holding it dropped, and the line appended when none does. Every
+        other line is kept as it is.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [AllowEmptyCollection()][string[]]$Line,
+        [Parameter(Mandatory)][string]$Want
+    )
+    $body = Get-SshKeyBody $Want
+    $result = [System.Collections.Generic.List[string]]::new()
+    $placed = $false
+    foreach ($text in @($Line)) {
+        if ((Get-SshKeyBody $text) -ceq $body) {
+            if (-not $placed) { $result.Add($Want); $placed = $true }
+            continue
+        }
+        $result.Add($text)
+    }
+    if (-not $placed) { $result.Add($Want) }
+    return [string[]]$result.ToArray()
+}
+
+function Write-AuthorizedKeyLine {
+    <#
+    .SYNOPSIS
+        Write the key file's lines, UTF-8 without a byte-order mark, in its
+        own line ends, with its access list SYSTEM and Administrators only.
+        A new file gets that access list before any key is in it.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Line
+    )
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        [IO.File]::WriteAllText($Path, '')
+        Set-AuthorizedKeysAcl -Path $Path
+    }
+    $nl = Get-FileNewLine ([IO.File]::ReadAllText($Path))
+    $text = if ($Line) { ($Line -join $nl) + $nl } else { '' }
+    [IO.File]::WriteAllText($Path, $text, [Text.UTF8Encoding]::new($false))
+    Set-AuthorizedKeysAcl -Path $Path
+}
+
+function New-SudoKeyPair {
+    <#
+    .SYNOPSIS
+        Create the sudo key pair, without a passphrase (sudo runs unattended),
+        in the shared folder, from where Dropbox takes it to every PC.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+    & ssh-keygen.exe -q -t ed25519 -N '' -C $script:SudoKeyTag -f $Path
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$Path.pub" -PathType Leaf)) {
+        throw "SSH owner access: ssh-keygen could not create the sudo key $Path (exit code $LASTEXITCODE)."
+    }
+}
+
+function Get-FileHashText {
+    <#
+    .SYNOPSIS
+        A file's SHA256, or $null when it is missing.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+
+function Get-SshBinSource {
+    <#
+    .SYNOPSIS
+        The launcher source and sudo script shipped next to this script.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+    return [pscustomobject]@{
+        Launcher = Join-Path $PSScriptRoot "$script:LauncherName.cs"
+        Sudo     = Join-Path $PSScriptRoot 'SshSudo.ps1'
+    }
+}
+
+function Test-SshBinCurrent {
+    <#
+    .SYNOPSIS
+        Whether the bin folder holds a launcher built from this source and
+        this sudo script. Reads without elevation.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    $bin = Get-SshBinPath
+    $source = Get-SshBinSource
+    $built = Join-Path $bin "$script:LauncherName.sha256"
+    if (-not (Test-Path -LiteralPath (Join-Path $bin "$script:LauncherName.exe") -PathType Leaf)) { return $false }
+    if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { return $false }
+    if ((Get-Content -LiteralPath $built -Raw).Trim() -ne (Get-FileHashText $source.Launcher)) { return $false }
+    return (Get-FileHashText (Join-Path $bin 'SshSudo.ps1')) -eq (Get-FileHashText $source.Sudo)
+}
+
+function Invoke-LauncherCompile {
+    <#
+    .SYNOPSIS
+        Compile the launcher with Windows PowerShell 5.1's Add-Type, which
+        every PC has: no SDK, and no binary in the repository.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Output
+    )
+    $script = "Add-Type -LiteralPath '$($Source -replace "'", "''")' -OutputType ConsoleApplication -OutputAssembly '$($Output -replace "'", "''")' -ErrorAction Stop"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $log = @(& $powershell -NoProfile -NonInteractive -EncodedCommand $encoded 2>&1)
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Output -PathType Leaf)) {
+        throw "SSH owner access: compiling $Source failed: $(($log | ForEach-Object { [string]$_ }) -join ' ')"
+    }
+}
+
+function Install-SshBin {
+    <#
+    .SYNOPSIS
+        Build the launcher and put it, sudo and the source hash in the bin
+        folder, with the folder's access list set first. A launcher a
+        running session still uses is renamed aside rather than overwritten.
+    #>
+    [CmdletBinding()]
+    param()
+    $bin = Get-SshBinPath
+    $source = Get-SshBinSource
+    if (-not (Test-Path -LiteralPath $bin -PathType Container)) { New-Item -ItemType Directory -Path $bin -Force | Out-Null }
+    $security = [System.Security.AccessControl.DirectorySecurity]::new()
+    $security.SetSecurityDescriptorSddlForm($script:SshBinSddl, 'Access')
+    [System.IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($bin), $security)
+
+    $temp = Join-Path ([IO.Path]::GetTempPath()) "$script:LauncherName-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $temp -Force | Out-Null
+    try {
+        $built = Join-Path $temp "$script:LauncherName.exe"
+        Invoke-LauncherCompile -Source $source.Launcher -Output $built
+        $exe = Join-Path $bin "$script:LauncherName.exe"
+        Get-ChildItem -LiteralPath $bin -Filter "$script:LauncherName.exe.old-*" -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $exe) {
+            Rename-Item -LiteralPath $exe -NewName "$script:LauncherName.exe.old-$([DateTime]::UtcNow.Ticks)"
+        }
+        # Copy, not move: a copy takes the bin folder's access list.
+        Copy-Item -LiteralPath $built -Destination $exe
+        Copy-Item -LiteralPath $source.Sudo -Destination (Join-Path $bin 'SshSudo.ps1') -Force
+        Set-Content -LiteralPath (Join-Path $bin "$script:LauncherName.sha256") -Value (Get-FileHashText $source.Launcher) -NoNewline
+    } finally {
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-SudoProfilePath {
+    <#
+    .SYNOPSIS
+        The machine-wide PowerShell 7 profile (AllUsersAllHosts), which only
+        administrators can change. sshd's DefaultShell is PowerShell 7.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    return (Join-Path $PSHOME 'profile.ps1')
+}
+
+function Get-SudoProfileBlock {
+    <#
+    .SYNOPSIS
+        The profile lines that make 'sudo' in an SSH session sign in again
+        with the sudo key; outside SSH, Windows' sudo.exe stays.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+    $sudo = (Join-Path (Get-SshBinPath) 'SshSudo.ps1') -replace "'", "''"
+    return @(
+        $script:ProfileBegin
+        "if (`$env:SSH_CONNECTION -and (Test-Path -LiteralPath '$sudo')) {"
+        "    function sudo { & '$sudo' @args }"
+        '}'
+        $script:ProfileEnd
+    )
+}
+
+function Update-TextBlock {
+    <#
+    .SYNOPSIS
+        A text with the block between Begin and End lines replaced by Block,
+        or removed when Block is empty; a missing block is appended after a
+        blank line. Keeps the text's own line ends.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowEmptyString()][string]$Text,
+        [AllowEmptyCollection()][string[]]$Block,
+        [Parameter(Mandatory)][string]$Begin,
+        [Parameter(Mandatory)][string]$End
+    )
+    $nl = Get-FileNewLine $Text
+    $lines = @(if ($Text) { $Text -split "\r?\n" })
+    if ($lines.Count -and $lines[-1] -eq '') { $lines = @($lines | Select-Object -SkipLast 1) }
+    $start = [array]::IndexOf([string[]]$lines, $Begin)
+    $stop = if ($start -ge 0) { [array]::IndexOf([string[]]$lines, $End, $start) } else { -1 }
+    if ($start -ge 0 -and $stop -ge $start) {
+        $before = if ($start -gt 0) { @($lines[0..($start - 1)]) } else { @() }
+        $after = if ($stop -lt $lines.Count - 1) { @($lines[($stop + 1)..($lines.Count - 1)]) } else { @() }
+        if (-not $Block -and $before.Count -and $before[-1] -eq '' -and -not $after) { $before = @($before | Select-Object -SkipLast 1) }
+        $lines = @($before) + @($Block) + @($after)
+    } elseif ($Block) {
+        $lines = if ($lines.Count) { @($lines) + '' + @($Block) } else { @($Block) }
+    }
+    if (-not $lines) { return '' }
+    return ($lines -join $nl) + $nl
+}
+
+function Test-SudoProfileCurrent {
+    <#
+    .SYNOPSIS
+        Whether the machine-wide profile already holds this block.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    $path = Get-SudoProfilePath
+    $text = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllText($path) } else { '' }
+    return (Update-TextBlock -Text $text -Block (Get-SudoProfileBlock) -Begin $script:ProfileBegin -End $script:ProfileEnd) -eq $text
+}
+
+function Set-SudoProfileBlock {
+    <#
+    .SYNOPSIS
+        Write (or, with -Remove, take out) the sudo block in the machine-wide
+        profile, in place, so the file keeps its access list.
+    #>
+    [CmdletBinding()]
+    param([switch]$Remove)
+    $path = Get-SudoProfilePath
+    $exists = Test-Path -LiteralPath $path -PathType Leaf
+    if ($Remove -and -not $exists) { return }
+    $text = if ($exists) { [IO.File]::ReadAllText($path) } else { '' }
+    $block = if ($Remove) { @() } else { Get-SudoProfileBlock }
+    $new = Update-TextBlock -Text $text -Block $block -Begin $script:ProfileBegin -End $script:ProfileEnd
+    if ($new -ne $text) { [IO.File]::WriteAllText($path, $new, [Text.UTF8Encoding]::new($false)) }
+}
+
 function Install-SshOwnerAccess {
     <#
     .SYNOPSIS
-        Make this PC reachable with the shared key. Idempotent.
+        Make this PC reachable with the shared key, non-elevated, and with
+        the sudo key, elevated. Idempotent.
+    .DESCRIPTION
+        Changes apply in an order that cannot lock the owner out: the sudo
+        key is trusted, and proven to open an elevated session, before the
+        shared key's line gets its forced command; when the shared key then
+        does not open a non-elevated session, its line is put back as it was.
     #>
     [CmdletBinding()]
     param()
@@ -501,126 +865,177 @@ function Install-SshOwnerAccess {
     $keyBody = Get-SshKeyBody (@(Get-Content -LiteralPath $paths.PublicKey) | Where-Object { $_.Trim() } | Select-Object -First 1)
     if (-not $keyBody) { throw "SSH owner access: $($paths.PublicKey) holds no SSH public key." }
     $keysPath = Get-AdministratorsAuthorizedKeysPath
+    $elevated = Test-IsElevated
+    $ssh = @{ Account = $account; Computer = $computer }
 
     $changes = [System.Collections.Generic.List[string]]::new()
     if (-not $entry.Found) { $changes.Add('ConfigEntry') }
-    if (Test-IsElevated) {
-        $lines = Get-AuthorizedKeyLine -Path $keysPath
-        if (-not ($lines | Where-Object { (Get-SshKeyBody $_) -ceq $keyBody })) { $changes.Add('TrustKey') }
-        elseif (-not (Test-AuthorizedKeysAcl -Acl (Get-Acl -LiteralPath $keysPath))) { $changes.Add('KeyFileAcl') }
-    } elseif (-not (Test-SshSignIn -Account $account -Computer $computer -KeyPath $paths.Key)) {
-        # Unelevated, the key file cannot be read; a key that does not sign
-        # in has to be (re)trusted.
-        $changes.Add('TrustKey')
+    $hasSudoKey = (Test-Path -LiteralPath $paths.SudoKey -PathType Leaf) -and (Test-Path -LiteralPath $paths.SudoPublicKey -PathType Leaf)
+    if (-not $hasSudoKey) { $changes.Add('SudoKeyPair') }
+    if (-not (Test-SshBinCurrent)) { $changes.Add('SshBin') }
+    if (-not (Test-SudoProfileCurrent)) { $changes.Add('SudoProfile') }
+    if ($elevated) {
+        $lines = @(Get-AuthorizedKeyLine -Path $keysPath)
+        $sudoBody = if ($hasSudoKey) { Get-SshKeyBody (@(Get-Content -LiteralPath $paths.SudoPublicKey) | Where-Object { $_.Trim() } | Select-Object -First 1) }
+        if (-not $sudoBody -or (@(Update-AuthorizedKeyLine -Line $lines -Want (Get-SudoKeyLine $sudoBody)) -join "`n") -cne ($lines -join "`n")) { $changes.Add('TrustSudoKey') }
+        if ((@(Update-AuthorizedKeyLine -Line $lines -Want (Get-NormalKeyLine $keyBody)) -join "`n") -cne ($lines -join "`n")) { $changes.Add('NormalKey') }
+        if (-not $changes.Contains('TrustSudoKey') -and -not $changes.Contains('NormalKey') -and
+            -not (Test-AuthorizedKeysAcl -Acl (Get-Acl -LiteralPath $keysPath))) { $changes.Add('KeyFileAcl') }
+    } else {
+        # Unelevated, the key file cannot be read: sign in with each key and
+        # see what kind of session it opens.
+        if (-not $hasSudoKey -or (Get-SshSessionElevation @ssh -KeyPath $paths.SudoKey) -ne $true) { $changes.Add('TrustSudoKey') }
+        if ((Get-SshSessionElevation @ssh -KeyPath $paths.Key) -ne $false) { $changes.Add('NormalKey') }
     }
-    $needsElevation = @($changes | Where-Object { $_ -ne 'ConfigEntry' })
-    if ($needsElevation) { Assert-ElevatedForChange -Change $changes -Command 'sudo scoop install MarkMichaelis/SshOwnerAccess' }
+    $needsElevation = @($changes | Where-Object { $_ -notin @('ConfigEntry', 'SudoKeyPair') })
+    if ($needsElevation) { Assert-ElevatedForChange -Change $needsElevation -Command 'sudo scoop install MarkMichaelis/SshOwnerAccess' }
 
-    foreach ($change in $changes) {
-        switch ($change) {
-            'ConfigEntry' { Add-SshConfigHostEntry -Path $paths.Config -Entry (New-SshConfigHostEntry -Computer $computer -Account $account) }
-            'TrustKey'    {
-                # A new file gets its access list before any key is in it.
-                if (-not (Test-Path -LiteralPath $keysPath -PathType Leaf)) {
-                    [IO.File]::WriteAllText($keysPath, '')
-                    Set-AuthorizedKeysAcl -Path $keysPath
-                    Add-TextLine -Path $keysPath -Line "$keyBody $script:KeyTag"
-                } else {
-                    Add-TextLine -Path $keysPath -Line "$keyBody $script:KeyTag"
-                    Set-AuthorizedKeysAcl -Path $keysPath
-                }
-            }
-            'KeyFileAcl'  { Set-AuthorizedKeysAcl -Path $keysPath }
+    $done = { param($change) Write-Host "SSH owner access: $($script:ChangeDescription[$change])." }
+    if ($changes.Contains('ConfigEntry')) {
+        Add-SshConfigHostEntry -Path $paths.Config -Entry (New-SshConfigHostEntry -Computer $computer -Account $account)
+        & $done 'ConfigEntry'
+    }
+    if ($changes.Contains('SudoKeyPair')) {
+        New-SudoKeyPair -Path $paths.SudoKey
+        & $done 'SudoKeyPair'
+    }
+    if ($changes.Contains('SshBin')) { Install-SshBin; & $done 'SshBin' }
+    if ($changes.Contains('SudoProfile')) { Set-SudoProfileBlock; & $done 'SudoProfile' }
+    if ($changes.Contains('TrustSudoKey')) {
+        $sudoBody = Get-SshKeyBody (@(Get-Content -LiteralPath $paths.SudoPublicKey) | Where-Object { $_.Trim() } | Select-Object -First 1)
+        if (-not $sudoBody) { throw "SSH owner access: $($paths.SudoPublicKey) holds no SSH public key." }
+        Write-AuthorizedKeyLine -Path $keysPath -Line (Update-AuthorizedKeyLine -Line @(Get-AuthorizedKeyLine -Path $keysPath) -Want (Get-SudoKeyLine $sudoBody))
+        & $done 'TrustSudoKey'
+    }
+
+    if ($elevated) {
+        # The way back in comes first: without an elevated sudo session, the
+        # shared key's line is not touched.
+        if ((Get-SshSessionElevation @ssh -KeyPath $paths.SudoKey) -ne $true) {
+            throw "SSH owner access: the sudo key is trusted in administrators_authorized_keys, but it does not open an elevated session as $account, so the shared key was left as it was. Check that sshd is running and see why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.SudoKey)`" -l $account localhost exit"
         }
-        Write-Host "SSH owner access: $($script:ChangeDescription[$change])."
+        if ($changes.Contains('NormalKey')) {
+            $before = @(Get-AuthorizedKeyLine -Path $keysPath)
+            Write-AuthorizedKeyLine -Path $keysPath -Line (Update-AuthorizedKeyLine -Line $before -Want (Get-NormalKeyLine $keyBody))
+            & $done 'NormalKey'
+        }
+        $normal = Get-SshSessionElevation @ssh -KeyPath $paths.Key
+        if ($normal -ne $false) {
+            $what = if ($null -eq $normal) { 'does not sign in' } else { 'still opens an elevated session' }
+            if ($changes.Contains('NormalKey')) {
+                Write-AuthorizedKeyLine -Path $keysPath -Line $before
+                $what += '; its line was put back as it was'
+            }
+            throw "SSH owner access: the shared key $what as $account. 'sudo' sign-in still works. See why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.Key)`" -l $account localhost exit"
+        }
+        if ($changes.Contains('KeyFileAcl')) { Set-AuthorizedKeysAcl -Path $keysPath; & $done 'KeyFileAcl' }
     }
 
-    # Elevated, the file was read rather than a sign-in tried: prove the key
-    # actually signs in (sshd running, access list accepted, host key known).
-    if ((Test-IsElevated) -and -not (Test-SshSignIn -Account $account -Computer $computer -KeyPath $paths.Key)) {
-        throw "SSH owner access: the shared key is trusted in administrators_authorized_keys, but signing in as $account still fails. Check that sshd is running and see why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.Key)`" -l $account localhost exit"
+    $warned = $false
+    if ($changes.Count -or $elevated) {
+        if (-not (Test-SudoFromNormalSession @ssh -KeyPath $paths.Key)) {
+            $warned = $true
+            Write-Warning "SSH owner access: in a non-elevated SSH session as $account, sudo did not run elevated. Check that $account can read $($paths.SudoKey) without administrator rights, then install this again."
+        }
     }
 
     $missing = @()
-    $gitUnchecked = $false
     $want = @(Get-WantedSafeDirectory)
     if ($want) {
         # SSH access is in place by now; git trust is a convenience on top,
         # so a failure here warns rather than failing the install.
         try {
-            $have = @(Get-AccountSafeDirectory -Account $account -Computer $computer -KeyPath $paths.Key)
+            $have = @(Get-AccountSafeDirectory @ssh -KeyPath $paths.Key)
             $missing = @(Get-SafeDirectoryToAdd -Have $have -Want $want)
             if ($missing) {
-                Add-AccountSafeDirectory -Account $account -Computer $computer -KeyPath $paths.Key -Directory $missing
+                Add-AccountSafeDirectory @ssh -KeyPath $paths.Key -Directory $missing
                 Write-Host "SSH owner access: $account now trusts $($missing -join ', ') for git."
             }
         } catch {
             $missing = @()
-            $gitUnchecked = $true
+            $warned = $true
             Write-Warning "$($_.Exception.Message) -- so git safe.directory for $account was not checked. Install this again once that is fixed."
         }
     }
-    if ($changes.Count -eq 0 -and -not $missing -and -not $gitUnchecked) {
-        Write-Host "SSH owner access: already set up; nothing to change. From any of your PCs: ssh $($computer.ToLowerInvariant()) (signs in as $account)."
+    $how = "From any of your PCs: ssh $($computer.ToLowerInvariant()) (signs in as $account, not elevated); in that session, sudo <command> runs it elevated and sudo alone opens an elevated shell."
+    if ($changes.Count -eq 0 -and -not $missing -and -not $warned) {
+        Write-Host "SSH owner access: already set up; nothing to change. $how"
         return
     }
-    Write-Host "SSH owner access: ready. From any of your PCs: ssh $($computer.ToLowerInvariant()) (signs in as $account)."
+    Write-Host "SSH owner access: ready. $how"
 }
 
 function Uninstall-SshOwnerAccess {
     <#
     .SYNOPSIS
-        Stop trusting the shared key. Idempotent; a no-op when no key file
-        exists or it holds no shared key.
+        Stop trusting the shared and sudo keys, and remove the launcher and
+        the sudo profile block. Idempotent.
     .DESCRIPTION
-        Removes every line holding the current shared key and every line
-        tagged MarkMichaelis-Dropbox-shared, so a rotated or deleted key is
-        removed too. Unelevated, the key file cannot be read, and a failed
-        sign-in proves nothing (sshd may only be stopped), so it then needs
-        elevation whenever the file exists.
+        Removes every line holding the current shared or sudo key and every
+        line tagged MarkMichaelis-Dropbox-shared or MarkMichaelis-Dropbox-sudo,
+        so a rotated or deleted key is removed too. Unelevated, the key file
+        cannot be read, and a failed sign-in proves nothing (sshd may only be
+        stopped), so it then needs elevation whenever there is anything to
+        remove. The sudo key pair stays in Dropbox: other PCs use it.
     #>
     [CmdletBinding()]
     param()
     $keysPath = Get-AdministratorsAuthorizedKeysPath
-    $keep = 'The config entry and git safe.directory stay.'
-    if (-not (Test-Path -LiteralPath $keysPath)) {
-        Write-Host "SSH owner access: there is no administrators_authorized_keys; nothing to undo. $keep"
+    $bin = Get-SshBinPath
+    $keep = 'The config entry, git safe.directory and the shared keys in Dropbox stay.'
+    $hasKeys = Test-Path -LiteralPath $keysPath
+    $hasBin = Test-Path -LiteralPath $bin
+    $profilePath = Get-SudoProfilePath
+    $profileText = if (Test-Path -LiteralPath $profilePath -PathType Leaf) { [IO.File]::ReadAllText($profilePath) } else { '' }
+    $hasProfile = (Update-TextBlock -Text $profileText -Block @() -Begin $script:ProfileBegin -End $script:ProfileEnd) -ne $profileText
+    if (-not ($hasKeys -or $hasBin -or $hasProfile)) {
+        Write-Host "SSH owner access: nothing to undo. $keep"
         return
     }
     if (-not (Test-IsElevated)) {
-        throw "SSH owner access: nothing was changed. Removing the shared key from administrators_authorized_keys takes an elevated (Run as administrator) PowerShell, e.g. 'sudo scoop uninstall SshOwnerAccess'."
+        throw "SSH owner access: nothing was changed. Removing the trusted keys, the launcher and the sudo profile block takes an elevated (Run as administrator) PowerShell, e.g. 'sudo scoop uninstall SshOwnerAccess'."
     }
 
-    $keyBody = try {
-        $paths = Get-SharedSshPath
-        Get-SshKeyBody (@(Get-Content -LiteralPath $paths.PublicKey) | Where-Object { $_.Trim() } | Select-Object -First 1)
-    } catch { $null }
-    $lines = Get-AuthorizedKeyLine -Path $keysPath
-    $kept = @($lines | Where-Object {
-        $body = Get-SshKeyBody $_
-        -not (($keyBody -and $body -ceq $keyBody) -or ($body -and ($_.Trim() -split '\s+')[-1] -ceq $script:KeyTag))
-    })
-    if ($lines.Count -eq 0) {
-        # An empty file left by an interrupted install: nothing to keep.
-        Remove-Item -LiteralPath $keysPath -Force
-        Write-Host "SSH owner access: removed an empty administrators_authorized_keys; nothing else to undo. $keep"
-        return
+    if ($hasKeys) {
+        $bodies = @(try {
+                $paths = Get-SharedSshPath
+                foreach ($pub in @($paths.PublicKey, $paths.SudoPublicKey)) {
+                    if (Test-Path -LiteralPath $pub -PathType Leaf) {
+                        Get-SshKeyBody (@(Get-Content -LiteralPath $pub) | Where-Object { $_.Trim() } | Select-Object -First 1)
+                    }
+                }
+            } catch { })
+        $bodies = @($bodies | Where-Object { $_ })
+        $lines = @(Get-AuthorizedKeyLine -Path $keysPath)
+        $kept = @($lines | Where-Object {
+                $body = Get-SshKeyBody $_
+                -not (($body -and $bodies -ccontains $body) -or ($body -and ($_.Trim() -split '\s+')[-1] -cin @($script:KeyTag, $script:SudoKeyTag)))
+            })
+        if ($lines.Count -eq 0 -or $kept.Count -eq 0) {
+            # No key left (or an empty file an interrupted install left):
+            # remove the file, so a later unelevated run sees nothing to undo.
+            Remove-Item -LiteralPath $keysPath -Force
+            Write-Host 'SSH owner access: the shared and sudo keys no longer sign in here.'
+        } elseif ($kept.Count -ne $lines.Count) {
+            Write-AuthorizedKeyLine -Path $keysPath -Line $kept
+            Write-Host 'SSH owner access: the shared and sudo keys no longer sign in here.'
+        }
     }
-    if ($kept.Count -eq $lines.Count) {
-        Write-Host "SSH owner access: the shared key is not trusted here; nothing to undo. $keep"
-        return
+    if ($hasProfile) {
+        Set-SudoProfileBlock -Remove
+        Write-Host 'SSH owner access: removed sudo for SSH sessions from the machine-wide PowerShell profile.'
     }
-    $text = [IO.File]::ReadAllText($keysPath)
-    $nl = Get-FileNewLine $text
-    if ($kept) {
-        [IO.File]::WriteAllText($keysPath, ($kept -join $nl) + $nl, [Text.UTF8Encoding]::new($false))
-    } else {
-        # No key left: remove the file, so a later unelevated run sees
-        # there is nothing to undo.
-        Remove-Item -LiteralPath $keysPath -Force
+    if ($hasBin) {
+        try {
+            Remove-Item -LiteralPath $bin -Recurse -Force -ErrorAction Stop
+            Write-Host "SSH owner access: removed $bin."
+        } catch {
+            Write-Warning "SSH owner access: could not remove $bin ($($_.Exception.Message)); an open SSH session may still use the launcher. Uninstall again once it has ended."
+        }
     }
-    Write-Host "SSH owner access: the shared key no longer signs in here. $keep"
+    Write-Host "SSH owner access: undone. $keep"
 }
+
 
 # Main orchestration: runs only when invoked (not when dot-sourced by tests).
 if ($MyInvocation.InvocationName -ne '.') {
