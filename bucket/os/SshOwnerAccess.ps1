@@ -535,7 +535,14 @@ function Install-SshOwnerAccess {
         Write-Host "SSH owner access: $($script:ChangeDescription[$change])."
     }
 
+    # Elevated, the file was read rather than a sign-in tried: prove the key
+    # actually signs in (sshd running, access list accepted, host key known).
+    if ((Test-IsElevated) -and -not (Test-SshSignIn -Account $account -Computer $computer -KeyPath $paths.Key)) {
+        throw "SSH owner access: the shared key is trusted in administrators_authorized_keys, but signing in as $account still fails. Check that sshd is running and see why with: ssh -v -o BatchMode=yes -i `"$($paths.Key)`" -l $account localhost exit"
+    }
+
     $missing = @()
+    $gitUnchecked = $false
     $want = @(Get-WantedSafeDirectory)
     if ($want) {
         # SSH access is in place by now; git trust is a convenience on top,
@@ -549,10 +556,11 @@ function Install-SshOwnerAccess {
             }
         } catch {
             $missing = @()
+            $gitUnchecked = $true
             Write-Warning "$($_.Exception.Message) -- so git safe.directory for $account was not checked. Install this again once that is fixed."
         }
     }
-    if ($changes.Count -eq 0 -and -not $missing) {
+    if ($changes.Count -eq 0 -and -not $missing -and -not $gitUnchecked) {
         Write-Host "SSH owner access: already set up; nothing to change. From any of your PCs: ssh $($computer.ToLowerInvariant()) (signs in as $account)."
         return
     }
@@ -598,8 +606,13 @@ function Uninstall-SshOwnerAccess {
     }
     $text = [IO.File]::ReadAllText($keysPath)
     $nl = Get-FileNewLine $text
-    $content = if ($kept) { ($kept -join $nl) + $nl } else { '' }
-    [IO.File]::WriteAllText($keysPath, $content, [Text.UTF8Encoding]::new($false))
+    if ($kept) {
+        [IO.File]::WriteAllText($keysPath, ($kept -join $nl) + $nl, [Text.UTF8Encoding]::new($false))
+    } else {
+        # No key left: remove the file, so a later unelevated run sees
+        # there is nothing to undo.
+        Remove-Item -LiteralPath $keysPath -Force
+    }
     Write-Host "SSH owner access: the shared key no longer signs in here. $keep"
 }
 
