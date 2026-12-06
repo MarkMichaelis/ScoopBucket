@@ -10,7 +10,7 @@
         "administrators_authorized_keys applies to every administrator account, so the shared key signs in as any of them: treat it as administrator access to this PC.",
         "Uninstalling removes the shared key from administrators_authorized_keys; the config entry and git safe.directory stay."
     ],
-    "version": "1.01.000",
+    "version": "1.02.000",
     "depends": [
         "OpenSSHServer"
     ],

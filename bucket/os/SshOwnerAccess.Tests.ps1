@@ -344,6 +344,24 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         (Get-Content -LiteralPath $script:keys) | Should -Contain "$script:KeyBody MarkMichaelis-Dropbox-shared"
     }
 
+    It 'fails, naming the account, when the key is trusted but still does not sign in' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Mock Test-IsElevated { $true }
+        Mock Test-SshSignIn { $false }
+        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*trusted*signing in as Mark still fails*'
+        Should -Invoke Add-AccountSafeDirectory -Times 0 -Exactly
+    }
+
+    It 'does not claim nothing changed after git could not be checked' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
+        Mock Test-IsElevated { $true }
+        Mock Write-Warning { }
+        Mock Get-AccountSafeDirectory { throw 'git is not on the PATH' }
+        Install-SshOwnerAccess
+        Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { $Object -like '*nothing to change*' }
+    }
+
     It 'sets the safe access list on a new key file before the key goes in' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
         Mock Test-IsElevated { $true }
@@ -391,6 +409,16 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Mock Test-SshSignIn { $false }
         { Uninstall-SshOwnerAccess } | Should -Throw -ExpectedMessage '*elevated*'
         Get-Content -LiteralPath $script:keys | Should -Be "$script:KeyBody MarkMichaelis-Dropbox-shared"
+    }
+
+    It 'removes the key file once no key is left, so a later run is a no-op' {
+        New-SharedSsh | Out-Null
+        Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
+        Mock Test-IsElevated { $true }
+        Uninstall-SshOwnerAccess
+        Test-Path -LiteralPath $script:keys | Should -BeFalse
+        Mock Test-IsElevated { $false }
+        { Uninstall-SshOwnerAccess } | Should -Not -Throw
     }
 
     It 'removes the tagged line even when the shared key is gone from Dropbox' {
