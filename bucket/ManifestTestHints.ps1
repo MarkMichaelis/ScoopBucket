@@ -49,14 +49,24 @@
 
     # --- Cluster D: Custom one-liner verification --------------------------
     EnableHybernate            = @{ Verify = 'Custom'; Script = { ((powercfg /AVAILABLESLEEPSTATES) -join "`n") -match 'Hibernate' } }
+    EnableSudo                 = @{ Verify = 'Custom'; Script = { -not (Test-Path "$env:SystemRoot\System32\sudo.exe") -or [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name Enabled -ErrorAction Ignore).Enabled -gt 0 } }
     SetPowerConfiguration      = @{ Verify = 'Custom'; Script = { ((powercfg /GETACTIVESCHEME) -join "`n") -match 'Power Scheme GUID' } }
     OpenSSHServer              = @{ Verify = 'Custom'; Manual = $true; PreserveIfInstalled = $true
                                     Script = {
+                                        # NetSecurity lives in the Windows PowerShell module folder, which a replaced PSModulePath can drop (#611).
+                                        Import-Module (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules\NetSecurity') -ErrorAction SilentlyContinue
                                         $sshd = Get-Service sshd -ErrorAction SilentlyContinue
                                         $rule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
                                         ($sshd.Status -eq 'Running') -and ([string]$sshd.StartType -in @('Automatic', 'AutomaticDelayedStart')) -and ([string]$rule.Enabled -eq 'True')
                                     }
                                     Reason = "Opens inbound TCP 22, so it runs only by hand on a machine meant to accept SSH. Uninstalling stops sshd, which would cut off a test run over SSH, so an installed server is kept." }
+    SshOwnerAccess             = @{ Verify = 'Custom'; Manual = $true; PreserveIfInstalled = $true
+                                    Script = {
+                                        $name = $env:COMPUTERNAME.ToLowerInvariant()
+                                        $null = ssh -o BatchMode=yes -o ConnectTimeout=20 $name 'exit 0' 2>$null
+                                        $LASTEXITCODE -eq 0
+                                    }
+                                    Reason = "Trusts the shared key for an administrator account and needs the owner's Dropbox-shared key, so it runs only by hand on one of the owner's PCs. Uninstalling would cut off the SSH access other sessions rely on, so an installed one is kept." }
     RemapShiftLockToWindowsKey = @{ Verify = 'Custom'; Script = {
                                         $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout'
                                         $value = (Get-ItemProperty -Path $key -Name 'Scancode Map' -ErrorAction Ignore).'Scancode Map'

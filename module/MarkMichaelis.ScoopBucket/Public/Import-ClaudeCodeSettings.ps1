@@ -11,10 +11,23 @@ function Import-ClaudeCodeSettings {
             session record current so a restored tab resumes the right session),
             the "Prompt Spotlight" theme, and the "Outcomes, not code" output
             style under ~/.claude.
-          * Read-merge-writes ~/.claude/settings.json: sets the keys under
-            "settings" in the committed configuration (theme, outputStyle) and
-            adds the hook to SessionStart and SessionEnd once, next to any
-            existing hooks. Every other key is kept.
+          * Read-merge-writes ~/.claude/settings.json: merges the keys under
+            "settings" in the committed configuration (theme, outputStyle,
+            enabledPlugins, extraKnownMarketplaces) and adds the hook to
+            SessionStart and SessionEnd once, next to any existing hooks. Where
+            both values are objects the merge goes down a level, so the PC's own
+            plugins, marketplaces, and other keys are kept (#610). A committed
+            value always wins: a plugin the configuration enables is enabled
+            again on every run, even if it was turned off on this PC.
+          * Through the claude CLI, adds each committed GitHub marketplace that
+            is not registered at its declared branch ("ref"), puts its
+            autoUpdate back (the add drops it), updates it, and installs each
+            enabled plugin that is not installed at user scope. Only when
+            ClaudeHome is the folder the CLI uses (CLAUDE_CONFIG_DIR, else
+            ~/.claude) and claude is on PATH; when it is not, a warning says
+            so. If a CLI step other than the update fails, settings.json is put
+            back as it was and the error is rethrown. A failed update after the
+            add only warns.
 
         The hook runs under Node.js, which Claude Code depends on. The committed
         configuration lives in the bucket, so the ConfigScript in AIAgents.ps1
@@ -27,7 +40,8 @@ function Import-ClaudeCodeSettings {
     .PARAMETER ClaudeHome
         Claude Code's user folder (defaults to ~/.claude).
     .OUTPUTS
-        PSCustomObject -- SettingsPath, Changed (the items written on this run).
+        PSCustomObject -- SettingsPath, Changed (the items written on this run,
+        including 'marketplace <name>' and 'plugin <id>' for CLI changes).
     .EXAMPLE
         Import-ClaudeCodeSettings -WhatIf
         Shows what would change without writing anything.
@@ -60,8 +74,9 @@ function Import-ClaudeCodeSettings {
     }
 
     $settingsPath = Join-Path $ClaudeHome 'settings.json'
+    $original = if (Test-Path -LiteralPath $settingsPath -PathType Leaf) { , [System.IO.File]::ReadAllBytes($settingsPath) }
     $settings = Read-JsonSettingsFile -Path $settingsPath
-    foreach ($key in $config['settings'].Keys) { $settings[$key] = $config['settings'][$key] }
+    Merge-JsonSettings -Target $settings -Source $config['settings']
     if ($settings['hooks'] -isnot [System.Collections.IDictionary]) { $settings['hooks'] = [ordered]@{} }
     $hookCommand = 'node "{0}"' -f $hookPath
     foreach ($hookEvent in 'SessionStart', 'SessionEnd') {
@@ -75,6 +90,28 @@ function Import-ClaudeCodeSettings {
     }
     if (Write-JsonSettingsFile -Path $settingsPath -Settings $settings -Action 'Apply Claude Code settings') {
         $changed.Add('Claude Code settings')
+    }
+
+    try {
+        foreach ($item in Sync-ClaudeCodePlugin -ClaudeHome $ClaudeHome -SettingsPath $settingsPath -Settings $config['settings']) {
+            $changed.Add($item)
+        }
+    } catch {
+        # Put settings.json back as it was before this run, so a failed CLI step never
+        # leaves the marketplace half-switched. A failure to put it back only warns, so
+        # the CLI step's error is the one reported.
+        $failure = $_
+        try {
+            $now = if (Test-Path -LiteralPath $settingsPath -PathType Leaf) { , [System.IO.File]::ReadAllBytes($settingsPath) }
+            if ($null -eq $original) {
+                if ($null -ne $now) { Remove-Item -LiteralPath $settingsPath -Force -WhatIf:$false }
+            } elseif ($null -eq $now -or -not [System.Linq.Enumerable]::SequenceEqual([byte[]]$original, [byte[]]$now)) {
+                [System.IO.File]::WriteAllBytes($settingsPath, $original)
+            }
+        } catch {
+            Write-Warning "Could not put $settingsPath back as it was: $($_.Exception.Message)"
+        }
+        throw $failure
     }
 
     [pscustomobject]@{

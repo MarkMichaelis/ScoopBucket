@@ -211,3 +211,33 @@ treated as user state the scripts provision but never overwrite wholesale.
 - Do not assume a green PR check means the change is verified -- the PR gate runs
   `Light` only, and the `Heavy` workflow runs post-merge over five named files.
 - Do not use bare `git config`; always `git config --global`.
+- Do not expect SSH **key** sign-in for a work (Azure AD / Entra ID) account:
+  Win32-OpenSSH does not support it (PowerShell/Win32-OpenSSH#1787). Observed:
+  the bare name gets `Invalid user`, `azuread\<name>` gets `Connection reset`.
+  Use a local account for SSH automation (see #611).
+- Note: on one PC, `Get-/Add-WindowsCapability` failed under PowerShell 7 with
+  "Class not registered", while other Windows PowerShell modules did not load
+  either; the cause is unconfirmed. Check `$env:PSModulePath` for
+  `...\WindowsPowerShell\v1.0\Modules`, or fall back to the elevated
+  `dism.exe /Online /Add-Capability /CapabilityName:<name> /NoRestart` (3010 =
+  success, restart pending). The `OpenSSHServer` item calls `Add-WindowsCapability`
+  today; see #611.
+- Do write SSH `authorized_keys` files as ASCII: Windows PowerShell 5.1's `>`
+  writes UTF-16, which sshd cannot read. An administrator's keys go in
+  `C:\ProgramData\ssh\administrators_authorized_keys` (Administrators and
+  SYSTEM only).
+- Note: over SSH a Windows PC runs commands through `cmd.exe` (8,191 characters).
+  `pwsh -EncodedCommand` avoids quoting problems but grows the script about
+  2.7x, so keep it under about 3,000 characters; copy a longer script with
+  `scp` and run `pwsh -File`. Observed: run `pwsh -OutputFormat Text`, or
+  warnings and errors come back as CLIXML.
+- Note: since #610, `Import-ClaudeCodeSettings` merges the committed Claude Code
+  settings into a PC's settings one level down, so the PC's own plugins,
+  marketplaces and other keys stay. A committed value always wins. The settings
+  it applies reach Windows only; a Linux machine needs its own copy.
+- Note: observed with Claude Code CLI 2.1.332 (re-check on newer versions):
+  after `ref` is added to a marketplace's settings entry, `claude plugin
+  marketplace update` reports "not found"; `claude plugin marketplace add
+  <owner>/<repo>#<ref>` re-registers it but drops `autoUpdate` from the entry,
+  so set it again. `Import-ClaudeCodeSettings` does both steps when `claude` is
+  on PATH; this matters only for a manual change.

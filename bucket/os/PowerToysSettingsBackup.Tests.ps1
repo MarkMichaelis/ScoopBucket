@@ -47,8 +47,74 @@ Describe 'Resolve-PowerToysBackupRoot' -Tag 'Light' {
     }
 
     It 'falls back to the user profile when OneDrive is not configured' {
-        Resolve-PowerToysBackupRoot -OneDrive '' -UserProfile 'C:\Users\me' |
+        Resolve-PowerToysBackupRoot -OneDrive '' -UserProfile 'C:\Users\me' -WarningAction SilentlyContinue |
             Should -Be 'C:\Users\me\PowerToys-SettingsBackup'
+    }
+
+    It 'defaults to the personal OneDrive, not $env:OneDrive (#601)' {
+        Mock Get-PersonalOneDriveRoot { 'D:\OneDrive\OneDrive - Personal' }
+        $saved = $env:OneDrive
+        $env:OneDrive = 'D:\OneDrive\OneDrive - Work'
+        try {
+            Resolve-PowerToysBackupRoot -UserProfile 'C:\Users\me' | Should -Be 'D:\OneDrive\OneDrive - Personal\Backups\PowerToys'
+        } finally { $env:OneDrive = $saved }
+    }
+
+    It 'falls back to the user profile, not $env:OneDrive, and warns it is unsynced, when the profile is in no OneDrive (#601)' {
+        Mock Get-PersonalOneDriveRoot { $null }
+        $saved = $env:OneDrive
+        $env:OneDrive = 'D:\OneDrive\OneDrive - Work'
+        try {
+            Resolve-PowerToysBackupRoot -UserProfile 'C:\Users\me' -WarningVariable warnings -WarningAction SilentlyContinue |
+                Should -Be 'C:\Users\me\PowerToys-SettingsBackup'
+        } finally { $env:OneDrive = $saved }
+        ($warnings -join "`n") | Should -Match 'not synced'
+    }
+
+    It 'does not warn when an explicit override is given' {
+        Resolve-PowerToysBackupRoot -Override 'D:\backups\pt' -OneDrive '' -WarningVariable warnings -WarningAction SilentlyContinue | Out-Null
+        $warnings | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-PersonalOneDriveRoot (#601)' -Tag 'Light' {
+    BeforeAll {
+        $script:accounts = @('D:\OneDrive\OneDrive - Michaelis', 'D:\OneDrive\OneDrive - IntelliTect')
+    }
+
+    It 'picks the OneDrive account whose folder holds the PowerShell profile' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis\Documents\PowerShell\profile.ps1' -AccountFolder $script:accounts |
+            Should -Be 'D:\OneDrive\OneDrive - Michaelis'
+    }
+
+    It 'matches case-insensitively' {
+        Get-PersonalOneDriveRoot -ProfilePath 'd:\onedrive\onedrive - michaelis\Documents\PowerShell\profile.ps1' -AccountFolder $script:accounts |
+            Should -Be 'D:\OneDrive\OneDrive - Michaelis'
+    }
+
+    It 'does not match a folder that only shares a name prefix' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis2\Documents\profile.ps1' -AccountFolder $script:accounts |
+            Should -BeNullOrEmpty
+    }
+
+    It 'returns nothing when the profile is in no OneDrive' {
+        Get-PersonalOneDriveRoot -ProfilePath 'C:\Users\me\Documents\PowerShell\profile.ps1' -AccountFolder $script:accounts |
+            Should -BeNullOrEmpty
+    }
+
+    It 'returns the folder without a trailing backslash the registry may carry' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis\Documents\profile.ps1' -AccountFolder @('D:\OneDrive\OneDrive - Michaelis\') |
+            Should -Be 'D:\OneDrive\OneDrive - Michaelis'
+    }
+
+    It 'returns nothing when there are no OneDrive accounts' {
+        Get-PersonalOneDriveRoot -ProfilePath 'D:\OneDrive\OneDrive - Michaelis\Documents\profile.ps1' -AccountFolder @() |
+            Should -BeNullOrEmpty
+    }
+
+    It 'ignores OneDrive accounts with no folder' {
+        Get-PersonalOneDriveRoot -ProfilePath 'C:\Users\me\Documents\profile.ps1' -AccountFolder @('', $null) |
+            Should -BeNullOrEmpty
     }
 }
 
@@ -70,6 +136,13 @@ Describe 'Select-PowerToysBackupRelativePath' -Tag 'Light' {
         )
         $kept = Select-PowerToysBackupRelativePath -RelativePath $paths
         $kept | Should -Be @('settings.json', 'FancyZones\settings.json')
+    }
+
+    It 'drops lock files PowerToys holds open while running (#596)' {
+        # Modules whose names contain "Lock" are real settings and stay.
+        $settings = @('settings.json', 'FancyZones\settings.json', 'MouseButtonLock\settings.json', 'CropAndLock\settings.json', 'File Locksmith\file-locksmith-settings.json')
+        $kept = Select-PowerToysBackupRelativePath -RelativePath ($settings + 'settings.json.cli-lock', 'FancyZones\settings.json.lock')
+        $kept | Should -Be $settings
     }
 
     It 'matches exclusion patterns case-insensitively' {
@@ -118,6 +191,45 @@ Describe 'Backup-PowerToysSettings' -Tag 'Light' {
         Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst -WhatIf | Out-Null
         Test-Path (Join-Path $script:dst 'settings.json') | Should -BeFalse
     }
+
+    It 'skips a file another process holds open, warns, reports it, and copies the rest (#596)' {
+        $locked = Join-Path $script:src 'FancyZones\in-use.json'
+        Set-Content -Path $locked -Value '{}'
+        $handle = [System.IO.File]::Open($locked, 'Open', 'Read', 'None')
+        try {
+            $result = Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst -WarningVariable warnings -WarningAction SilentlyContinue
+        } finally {
+            $handle.Dispose()
+        }
+        $result.Skipped | Should -Be @('FancyZones\in-use.json')
+        $result.FileCount | Should -Be 2
+        $result.Files | Should -Not -Contain 'FancyZones\in-use.json'
+        Test-Path (Join-Path $script:dst 'FancyZones\settings.json') | Should -BeTrue
+        ($warnings -join "`n") | Should -Match 'in-use\.json'
+    }
+
+    It 'skips a file in use even when the caller''s ErrorActionPreference is Continue' {
+        $locked = Join-Path $script:src 'FancyZones\in-use.json'
+        Set-Content -Path $locked -Value '{}'
+        $handle = [System.IO.File]::Open($locked, 'Open', 'Read', 'None')
+        try {
+            $result = & {
+                $ErrorActionPreference = 'Continue'
+                Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst -WarningAction SilentlyContinue 2>$null
+            }
+        } finally {
+            $handle.Dispose()
+        }
+        $result.Skipped | Should -Be @('FancyZones\in-use.json')
+        $result.Files | Should -Not -Contain 'FancyZones\in-use.json'
+    }
+
+    It 'does not back up the PowerToys installers in Updates' {
+        New-Item -ItemType Directory -Path (Join-Path $script:src 'Updates') -Force | Out-Null
+        Set-Content -Path (Join-Path $script:src 'Updates\powertoysusersetup-x64.exe') -Value 'big'
+        Backup-PowerToysSettings -SettingsRoot $script:src -BackupRoot $script:dst | Out-Null
+        Test-Path (Join-Path $script:dst 'Updates') | Should -BeFalse
+    }
 }
 
 Describe 'Restore-PowerToysSettings' -Tag 'Light' {
@@ -152,6 +264,17 @@ Describe 'Restore-PowerToysSettings' -Tag 'Light' {
         { Restore-PowerToysSettings -BackupRoot (Join-Path $TestDrive 'nope') -SettingsRoot $script:live } |
             Should -Throw '*No PowerToys backup*'
     }
+
+    It 'points at a backup an earlier version left under $env:OneDrive (#601)' {
+        $legacyOneDrive = Join-Path $TestDrive 'WorkOneDrive'
+        New-Item -ItemType Directory -Path (Join-Path $legacyOneDrive 'Backups\PowerToys') -Force | Out-Null
+        $saved = $env:OneDrive
+        $env:OneDrive = $legacyOneDrive
+        try {
+            { Restore-PowerToysSettings -BackupRoot (Join-Path $TestDrive 'nope') -SettingsRoot $script:live } |
+                Should -Throw "*earlier version*$([WildcardPattern]::Escape((Join-Path $legacyOneDrive 'Backups\PowerToys')))*-BackupRoot*"
+        } finally { $env:OneDrive = $saved }
+    }
 }
 
 Describe 'Stop-PowerToysProcess' -Tag 'Light' {
@@ -164,12 +287,18 @@ Describe 'Stop-PowerToysProcess' -Tag 'Light' {
             [pscustomobject]@{ Id = 102; ProcessName = 'PowerToys.FancyZones' }
             [pscustomobject]@{ Id = 200; ProcessName = 'Notepad' }
         )
-        # Enumeration (by name) sees the whole family; the post-wait survivor
-        # re-query (by id) sees nothing -- the kill succeeded.
-        Mock Get-Process { $script:fakeProcs } -ParameterFilter { $Name }
-        Mock Get-Process { @() } -ParameterFilter { $Id }
+        # The first listing (by name) sees the whole family; later listings
+        # (the wait) see whatever $script:remaining holds -- nothing by
+        # default: the kill succeeded. Any other lookup finds nothing.
+        $script:listings = 0
+        $script:remaining = { @() }
+        Mock Get-Process { @() }
+        Mock Get-Process {
+            $script:listings++
+            if ($script:listings -eq 1) { $script:fakeProcs } else { & $script:remaining }
+        } -ParameterFilter { $Name }
         Mock Stop-Process { }
-        Mock Wait-Process { }
+        Mock Start-Sleep { }
     }
 
     It 'stops the runner and its PowerToys.* helpers by id but leaves unrelated processes alone' {
@@ -181,17 +310,24 @@ Describe 'Stop-PowerToysProcess' -Tag 'Light' {
         Should -Invoke Stop-Process -ParameterFilter { $Id -eq 200 } -Times 0 -Exactly
     }
 
-    It 'waits for the killed PowerToys processes to exit before returning' {
+    It 'returns only once the killed processes are gone, even when they take a moment to exit (#604)' {
+        # Killed helpers are still listed for a moment; a restart in that
+        # window saw them and left PowerToys off.
+        $script:remaining = {
+            if ($script:listings -le 3) { @([pscustomobject]@{ Id = 101; ProcessName = 'PowerToys.Settings' }; [pscustomobject]@{ Id = 300; ProcessName = 'PowerToys.New' }) }
+            else { @([pscustomobject]@{ Id = 300; ProcessName = 'PowerToys.New' }) }
+        }
+        Mock Write-Warning { }
+
         Stop-PowerToysProcess
 
-        Should -Invoke Wait-Process -Times 1 -Exactly -ParameterFilter {
-            $Id -contains 100 -and $Id -contains 101 -and $Id -contains 102 -and $Id -notcontains 200
-        }
+        $script:listings | Should -Be 4
+        Should -Invoke Write-Warning -Times 0 -Exactly
     }
 
     It 'warns when a PowerToys process survives the stop (an elevated kill refusal)' {
-        # The survivor re-query (by id) still finds the runner -- the kill was refused.
-        Mock Get-Process { @([pscustomobject]@{ Id = 100; ProcessName = 'PowerToys' }) } -ParameterFilter { $Id }
+        # Every later listing still finds the runner -- the kill was refused.
+        $script:remaining = { @([pscustomobject]@{ Id = 100; ProcessName = 'PowerToys' }) }
         Mock Write-Warning { }
 
         Stop-PowerToysProcess
@@ -218,10 +354,20 @@ Describe 'Start-PowerToysProcess' -Tag 'Light' {
 
     It 'launches PowerToys once when none is running and the exe exists' {
         Mock Get-Process { @() }
+        Mock Test-PowerToysElevated { $false }
 
         Start-PowerToysProcess
 
-        Should -Invoke Start-Process -Times 1 -Exactly
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -like '*PowerToys.exe' }
+    }
+
+    It 'launches PowerToys as the signed-in user, not elevated, from an elevated session (#604)' {
+        Mock Get-Process { @() }
+        Mock Test-PowerToysElevated { $true }
+
+        Start-PowerToysProcess
+
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'explorer.exe' -and "$ArgumentList" -like '*PowerToys.exe*' }
     }
 
     It 'does not warn when PowerToys.exe is not found (best-effort, non-actionable)' {

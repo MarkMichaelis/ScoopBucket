@@ -323,6 +323,8 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
     [Package]@{ Name = 'AddMarkMichaelisScoopBucket'; Installer = 'scoop'; Id = 'MarkMichaelis/AddMarkMichaelisScoopBucket' }
     # Removes the McAfee trial OEM images ship with (#563).
     [Package]@{ Name = 'McAfeeUninstall'; Installer = 'scoop'; Id = 'MarkMichaelis/McAfeeUninstall' }
+    # Windows ships sudo off; this bucket's notes say 'sudo scoop install' (#590).
+    [Package]@{ Name = 'EnableSudo'; Installer = 'scoop'; Id = 'MarkMichaelis/EnableSudo' }
 )
 
 Invoke-PackageInstall -Packages $Packages -Bundle 'OSBasePackages'

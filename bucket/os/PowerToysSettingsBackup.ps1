@@ -13,9 +13,11 @@
     synced backup location so the configuration survives a fresh install and
     travels between machines.
 
-    The backup destination defaults to a folder under the user's OneDrive
-    ($env:OneDrive\Backups\PowerToys), falling back to the user profile when
-    OneDrive is not configured. The settings are deliberately copied to the
+    The backup destination defaults to a folder under the personal OneDrive
+    -- the one holding the PowerShell profile, not $env:OneDrive, which can
+    be a work account (#601) -- at <OneDrive>\Backups\PowerToys, falling back
+    to the user profile (with a warning that it is not synced) when the
+    profile is in no OneDrive. The settings are deliberately copied to the
     user's private synced storage rather than committed to this PUBLIC bucket
     repo, because PowerToys settings contain secrets (Mouse Without Borders
     stores a security key and machine names; Advanced Paste can hold an AI
@@ -39,7 +41,8 @@
     %LOCALAPPDATA%\Microsoft\PowerToys).
 
 .PARAMETER BackupRoot
-    Override the backup destination (defaults to a OneDrive-synced folder).
+    Override the backup destination (defaults to Backups\PowerToys in the
+    personal OneDrive, else a folder in the user profile).
 
 .PARAMETER NoRestart
     On -Restore, do not relaunch PowerToys after the settings are restored.
@@ -87,19 +90,57 @@ function Get-PowerToysSettingsRoot {
     return (Join-Path $LocalAppData 'Microsoft\PowerToys')
 }
 
+function Get-PersonalOneDriveRoot {
+    <#
+    .SYNOPSIS
+        The personal OneDrive: the signed-in OneDrive account whose folder
+        holds the PowerShell profile, or $null when the profile is in none.
+    .DESCRIPTION
+        Personal settings must not land in a work OneDrive (#601), and
+        $env:OneDrive can be either -- on a machine with a personal and a work
+        account it is whichever Windows made the default. The profile lives in
+        the personal one, so that account is the one to use. Pure when both
+        parameters are given.
+    .PARAMETER ProfilePath
+        The PowerShell profile path (defaults to $PROFILE).
+    .PARAMETER AccountFolder
+        The OneDrive account folders (defaults to every account's UserFolder
+        under HKCU:\Software\Microsoft\OneDrive\Accounts).
+    .OUTPUTS
+        System.String -- the account folder, or $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [string]$ProfilePath = $PROFILE,
+        [string[]]$AccountFolder = @(
+            Get-ChildItem -Path 'HKCU:\Software\Microsoft\OneDrive\Accounts' -ErrorAction SilentlyContinue |
+                ForEach-Object { (Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue).UserFolder }
+        )
+    )
+    if ([string]::IsNullOrWhiteSpace($ProfilePath)) { return $null }
+    foreach ($folder in $AccountFolder) {
+        if ([string]::IsNullOrWhiteSpace($folder)) { continue }
+        $prefix = $folder.TrimEnd('\') + '\'
+        if ($ProfilePath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $folder.TrimEnd('\') }
+    }
+    return $null
+}
+
 function Resolve-PowerToysBackupRoot {
     <#
     .SYNOPSIS
         Resolve the backup destination folder.
     .DESCRIPTION
         Returns the explicit override when supplied; otherwise a folder under
-        the user's OneDrive (so the backup syncs across machines and stays out
-        of the public bucket repo); otherwise a folder under the user profile
-        when OneDrive is not configured. Pure: all inputs are parameters.
+        the personal OneDrive (so the backup syncs across machines and stays
+        out of the public bucket repo); otherwise a folder under the user
+        profile. Never $env:OneDrive, which can be a work account (#601).
+        Pure when all parameters are given.
     .PARAMETER Override
         Explicit destination to use instead of the default.
     .PARAMETER OneDrive
-        The %OneDrive% root (defaulted from the environment).
+        The personal OneDrive root (defaulted by Get-PersonalOneDriveRoot).
     .PARAMETER UserProfile
         The %USERPROFILE% root used for the non-OneDrive fallback.
     .OUTPUTS
@@ -109,14 +150,17 @@ function Resolve-PowerToysBackupRoot {
     [OutputType([string])]
     param(
         [string]$Override,
-        [string]$OneDrive = $env:OneDrive,
+        [string]$OneDrive = (Get-PersonalOneDriveRoot),
         [string]$UserProfile = $env:USERPROFILE
     )
     if (-not [string]::IsNullOrWhiteSpace($Override)) { return $Override }
     if (-not [string]::IsNullOrWhiteSpace($OneDrive)) {
         return (Join-Path $OneDrive 'Backups\PowerToys')
     }
-    return (Join-Path $UserProfile 'PowerToys-SettingsBackup')
+    # Not $env:OneDrive even when it is the only account: it may be a work one.
+    $fallback = Join-Path $UserProfile 'PowerToys-SettingsBackup'
+    Write-Warning "The PowerShell profile is in no OneDrive, so the PowerToys backup folder is $fallback, which is not synced. To use a synced folder, run: & `"$PSCommandPath`" -BackupRoot <folder>"
+    return $fallback
 }
 
 function Get-PowerToysBackupExclude {
@@ -137,9 +181,14 @@ function Get-PowerToysBackupExclude {
     return @(
         'Logs'
         'etw'
+        # Downloaded PowerToys installers (hundreds of MB), not settings.
+        'Updates'
         '*.log'
         'UpdateState.json'
         'last_version_run.json'
+        # Lock files PowerToys holds open while it runs (#596).
+        '*-lock'
+        '*.lock'
     )
 }
 
@@ -180,6 +229,19 @@ function Select-PowerToysBackupRelativePath {
     return [string[]]$kept
 }
 
+function Test-PowerToysElevated {
+    <#
+    .SYNOPSIS
+        Whether this session holds an administrator token. Wrapped so tests
+        can mock it.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Stop-PowerToysProcess {
     <#
     .SYNOPSIS
@@ -209,12 +271,19 @@ function Stop-PowerToysProcess {
         }
     }
     if ($killed.Count -eq 0) { return }
-    # Block until the killed processes exit so they release the Global
-    # single-instance/IPC object before any restart collides with it.
-    Wait-Process -Id $killed.ToArray() -Timeout 10 -ErrorAction SilentlyContinue
-    # Re-query exactly the ids we tried to kill; any that remain were refused
-    # (for example PowerToys running elevated while this session is not).
-    $survivors = @(Get-Process -Id $killed.ToArray() -ErrorAction SilentlyContinue)
+    # Block until the killed processes are gone so they release the Global
+    # single-instance/IPC object, and so Start-PowerToysProcess does not see
+    # one still exiting and skip the restart (#604). Poll by name: both
+    # Wait-Process and Get-Process -Id missed killed PowerToys processes that
+    # were still exiting. Up to 30 seconds: exits took from 0.3 s to 11 s on DAKAR.
+    $survivors = @()
+    for ($i = 0; $i -lt 150; $i++) {
+        $survivors = @(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue | Where-Object { $killed -contains $_.Id })
+        if ($survivors.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    # Any that remain were refused (for example PowerToys running elevated
+    # while this session is not).
     if ($survivors.Count -gt 0) {
         Write-Warning ("PowerToys could not be fully stopped; {0} process(es) still running. Close PowerToys manually or run elevated, then retry." -f $survivors.Count)
     }
@@ -252,7 +321,13 @@ function Start-PowerToysProcess {
         return
     }
     if ($PSCmdlet.ShouldProcess($exe, 'Start PowerToys')) {
-        Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        if (Test-PowerToysElevated) {
+            # From an elevated prompt PowerToys would run as administrator;
+            # Explorer starts it as the user (#604).
+            Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$exe`"" -ErrorAction SilentlyContinue
+        } else {
+            Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -272,7 +347,8 @@ function Backup-PowerToysSettings {
     .PARAMETER Exclude
         Volatile path-segment patterns to skip (see Get-PowerToysBackupExclude).
     .OUTPUTS
-        PSCustomObject -- SettingsRoot, BackupRoot, FileCount, Files.
+        PSCustomObject -- SettingsRoot, BackupRoot, FileCount, Files, Skipped
+        (files in use by another process, warned about and left out).
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([pscustomobject])]
@@ -290,6 +366,7 @@ function Backup-PowerToysSettings {
     }
     $keep = Select-PowerToysBackupRelativePath -RelativePath $relative -Exclude $Exclude
     $copied = [System.Collections.Generic.List[string]]::new()
+    $skipped = [System.Collections.Generic.List[string]]::new()
     foreach ($rel in $keep) {
         $source = Join-Path $SettingsRoot $rel
         $destination = Join-Path $BackupRoot $rel
@@ -298,8 +375,14 @@ function Backup-PowerToysSettings {
             if (-not (Test-Path -LiteralPath $destinationDir)) {
                 New-Item -ItemType Directory -Path $destinationDir -Force | Out-Null
             }
-            Copy-Item -LiteralPath $source -Destination $destination -Force
-            $copied.Add($rel)
+            # A file PowerToys holds open must not fail the whole backup (#596).
+            try {
+                Copy-Item -LiteralPath $source -Destination $destination -Force -ErrorAction Stop
+                $copied.Add($rel)
+            } catch [System.IO.IOException] {
+                Write-Warning "Skipped PowerToys setting ${rel}: $($_.Exception.Message)"
+                $skipped.Add($rel)
+            }
         }
     }
     return [pscustomobject]@{
@@ -307,6 +390,7 @@ function Backup-PowerToysSettings {
         BackupRoot   = $BackupRoot
         FileCount    = $copied.Count
         Files        = $copied.ToArray()
+        Skipped      = $skipped.ToArray()
     }
 }
 
@@ -335,7 +419,15 @@ function Restore-PowerToysSettings {
         [switch]$NoRestart
     )
     if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {
-        throw "No PowerToys backup found at: $BackupRoot"
+        $message = "No PowerToys backup found at: $BackupRoot"
+        # Versions before #601 backed up under $env:OneDrive; point there.
+        if ($env:OneDrive) {
+            $legacy = Join-Path $env:OneDrive 'Backups\PowerToys'
+            if ($legacy -ne $BackupRoot -and (Test-Path -LiteralPath $legacy -PathType Container)) {
+                $message += ". An earlier version's backup exists at $legacy; restore it with -BackupRoot '$legacy'."
+            }
+        }
+        throw $message
     }
     Stop-PowerToysProcess
     $files = Get-ChildItem -LiteralPath $BackupRoot -Recurse -File -ErrorAction SilentlyContinue

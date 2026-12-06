@@ -11,6 +11,76 @@
 # carry between machines (which modules are enabled, every keyboard shortcut /
 # hotkey, FancyZones layouts, Keyboard Manager remaps).
 
+function Get-PowerToysSharedSettingsRoot {
+    <#
+    .SYNOPSIS
+        The folder whose module subfolders are shared by every machine (#604):
+        Profile\PowerToys in the personal Dropbox, or $null without Dropbox.
+    .PARAMETER DropboxInfoPath
+        Dropbox's info.json, which names the personal Dropbox folder.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$DropboxInfoPath = (Join-Path $env:LOCALAPPDATA 'Dropbox\info.json'))
+    if (-not (Test-Path -LiteralPath $DropboxInfoPath -PathType Leaf)) { return $null }
+    # Only a personal Dropbox counts; a business-only info.json has no 'personal'.
+    try {
+        $dropbox = (Get-Content -LiteralPath $DropboxInfoPath -Raw | ConvertFrom-Json).personal.path
+    } catch {
+        Write-Warning "Could not read Dropbox's $DropboxInfoPath ($($_.Exception.Message)); treating Dropbox as absent."
+        return $null
+    }
+    if ([string]::IsNullOrWhiteSpace($dropbox)) { return $null }
+    # Not Join-Path: it throws when the drive is not connected right now.
+    return [System.IO.Path]::Combine($dropbox, 'Profile', 'PowerToys')
+}
+
+function Set-PowerToysSyncIgnored {
+    # Marks a shared module folder's Logs folders (at the module level, or one
+    # per part: Engine, ModuleInterface, WinUI3Editor) and its lock files
+    # ignored by Dropbox, which reads the com.dropbox.ignored NTFS stream
+    # (#608). Dropbox's renamed copies ("Logs (1)", "Logs (X's conflicted
+    # copy ...)") are marked too, so a stray copy never keeps syncing.
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return }
+    $parents = @(Get-Item -LiteralPath $Path -Force) + @(Get-ChildItem -LiteralPath $Path -Directory -Force)
+    $items = @($parents | ForEach-Object {
+            Get-ChildItem -LiteralPath $_.FullName -Directory -Force | Where-Object { $_.Name -eq 'Logs' -or $_.Name -like 'Logs (*)' }
+        }) + @(Get-ChildItem -LiteralPath $Path -File -Filter '*.lock' -Force)
+    foreach ($item in $items | Where-Object { $_ }) {
+        # Get-Content, not Get-Item: Windows PowerShell's Get-Item -Stream misses a folder's streams.
+        if (Get-Content -LiteralPath $item.FullName -Stream 'com.dropbox.ignored' -ErrorAction SilentlyContinue) { continue }
+        try {
+            Set-Content -LiteralPath $item.FullName -Stream 'com.dropbox.ignored' -Value 1 -ErrorAction Stop
+        } catch {
+            Write-Warning "PowerToys settings sync: could not keep $($item.FullName) out of Dropbox: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Test-PowerToysLinkedPath {
+    <#
+    .SYNOPSIS
+        Whether a path under the PowerToys settings folder lies in a folder
+        that is a junction or symlink -- a module linked to shared settings.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$SettingsRoot
+    )
+    $root = $SettingsRoot.TrimEnd('\', '/')
+    $dir = Split-Path -Parent $Path
+    while ($dir -and $dir.Length -gt $root.Length) {
+        if (Test-Path -LiteralPath $dir) {
+            if ((Get-Item -LiteralPath $dir -Force).LinkType) { return $true }
+        }
+        $dir = Split-Path -Parent $dir
+    }
+    return $false
+}
+
 function Get-PowerToysSettingsPath {
     <#
     .SYNOPSIS
@@ -378,12 +448,20 @@ function Stop-PowerToysProcess {
         }
     }
     if ($killed.Count -eq 0) { return }
-    # Block until the killed processes exit so they release the Global
-    # single-instance/IPC object before any restart collides with it.
-    Wait-Process -Id $killed.ToArray() -Timeout 10 -ErrorAction SilentlyContinue
-    # Re-query exactly the ids we tried to kill; any that remain were refused
-    # (for example PowerToys running elevated while this session is not).
-    $survivors = @(Get-Process -Id $killed.ToArray() -ErrorAction SilentlyContinue)
+    # Block until the killed processes are gone so they release the Global
+    # single-instance/IPC object, and so Start-PowerToysProcess does not see
+    # one still exiting and skip the restart (#604). Poll rather than
+    # Wait-Process: given ids that already exited, it does not reliably wait
+    # for the rest. Look them up by name: Get-Process -Id returned nothing
+    # while killed PowerToys processes were still exiting. Up to 30 seconds: exits took from 0.3 s to 11 s on DAKAR.
+    $survivors = @()
+    for ($i = 0; $i -lt 150; $i++) {
+        $survivors = @(Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue | Where-Object { $killed -contains $_.Id })
+        if ($survivors.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    # Any that remain were refused (for example PowerToys running elevated
+    # while this session is not).
     if ($survivors.Count -gt 0) {
         Write-Warning ("PowerToys could not be fully stopped; {0} process(es) still running. Close PowerToys manually or run elevated, then retry." -f $survivors.Count)
     }
@@ -420,6 +498,25 @@ function Start-PowerToysProcess {
         return
     }
     if ($PSCmdlet.ShouldProcess($exe, 'Start PowerToys')) {
-        Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        if (Test-PowerToysElevated) {
+            # From an elevated session (Client Base runs elevated) PowerToys
+            # would run as administrator; Explorer starts it as the user (#604).
+            Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$exe`"" -ErrorAction SilentlyContinue
+        } else {
+            Start-Process -FilePath $exe -ErrorAction SilentlyContinue
+        }
     }
+}
+
+function Test-PowerToysElevated {
+    <#
+    .SYNOPSIS
+        Whether this session holds an administrator token. Wrapped so tests
+        can mock it.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }

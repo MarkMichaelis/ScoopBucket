@@ -125,6 +125,24 @@ Describe 'Bundle ConfigScript snapshot hooks under the scoop app-dir layout' -Ta
 
     Context 'ClientBasePackages: PowerToys' {
 
+        BeforeEach {
+            # The ConfigScript also links shared settings (#604); never touch
+            # the real PowerToys folders from a test.
+            $script:order = [System.Collections.Generic.List[string]]::new()
+            function Connect-PowerToysSharedSettings { $script:order.Add('Connect') }
+        }
+
+        It 'links the shared settings after applying the snapshot, so the snapshot never overwrites them (#604)' {
+            $staged = New-StagedBundleScript -BundleName 'ClientBasePackages'
+            . $staged
+            $package = $Packages | Where-Object Name -eq 'PowerToys'
+            function Import-PowerToysSettings { [CmdletBinding()] param([string]$SnapshotPath, [switch]$NoRestart) $script:order.Add('Import') }
+
+            & $package.ConfigScript $package
+
+            $script:order | Should -Be @('Import', 'Connect')
+        }
+
         It 'falls back to the module default when the app dir has no sibling os\*.jsonc' {
             $staged = New-StagedBundleScript -BundleName 'ClientBasePackages'
             . $staged
@@ -138,7 +156,7 @@ Describe 'Bundle ConfigScript snapshot hooks under the scoop app-dir layout' -Ta
 
             { & $package.ConfigScript $package } | Should -Not -Throw
             $script:call | Should -Not -BeNullOrEmpty -Because 'the snapshot must still be restored'
-            $script:call.NoRestart | Should -BeTrue -Because '-NoRestart must survive the fallback'
+            $script:call.NoRestart | Should -BeTrue -Because 'Connect-PowerToysSharedSettings, run right after, starts PowerToys once (#604)'
             $script:call.Bound | Should -BeFalse `
                 -Because 'with no snapshot beside the bundle the hook must let Import-PowerToysSettings resolve its module-relative default (the bucket checkout)'
         }

@@ -43,6 +43,69 @@ choco install Pester -y
 # Install Scott Hanselman's Windows Terminal Copilot CLI skill
 # (sets tab title/color from inside Copilot CLI via !tab commands).
 # Repo: https://github.com/shanselman/windows-terminal-copilot-skill
+function Set-WindowsTerminalSkillProfileImport {
+    <#
+    .SYNOPSIS
+        Make the profile load the skill only inside Windows Terminal and only
+        when this account has it (#595). The profile is shared through
+        OneDrive, but the skill is cloned per account. Idempotent.
+    .DESCRIPTION
+        Replaces the unguarded import line(s) earlier runs wrote with one
+        guarded line where the first one was; other lines, comments included,
+        are left alone. Keeps the file's BOM and line endings, and decodes it
+        as UTF-8 on Windows PowerShell 5.1 too, which also runs this script
+        (PowerShellWindows) and cannot load the bucket module's helpers.
+
+        WT_SESSION is set by Windows Terminal and inherited by what it
+        launches; a console Windows Terminal merely adopts (as the default
+        terminal app) does not get it, so the skill does not load there.
+
+        Targets $PROFILE (this host), where earlier runs wrote the line.
+    #>
+    param([Parameter(Mandatory)][string]$ProfilePath)
+    $psd1 = '$env:USERPROFILE\.copilot\skills\windows-terminal\WindowsTerminalSkill.psd1'
+    $guarded = "if (`$env:WT_SESSION -and (Test-Path `"$psd1`")) { Import-Module `"$psd1`" }"
+    $legacy = '^\s*Import-Module\s+"' + [regex]::Escape($psd1) + '"\s*$'
+
+    # Read and write back in the file's own encoding: a BOM (UTF-8 or
+    # UTF-16) decides it; without one, UTF-8 if it decodes cleanly, else
+    # ANSI, which Windows PowerShell 5.1's Set-Content writes.
+    $encoding = [System.Text.UTF8Encoding]::new($false)
+    $text = ''
+    if (Test-Path -LiteralPath $ProfilePath -PathType Leaf) {
+        $reader = [System.IO.StreamReader]::new($ProfilePath, [System.Text.UTF8Encoding]::new($false, $true), $true)
+        try {
+            $text = $reader.ReadToEnd()
+            $encoding = $reader.CurrentEncoding
+        } catch {
+            $encoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage)
+            $text = [System.IO.File]::ReadAllText($ProfilePath, $encoding)
+        } finally {
+            $reader.Dispose()
+        }
+    }
+    $newline = if ($text.Contains("`r`n") -or -not $text) { "`r`n" } else { "`n" }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($text) { $lines.AddRange([string[]]($text -split "`r?`n")) }
+
+    $hasGuarded = @($lines | Where-Object { $_.Trim() -eq $guarded }).Count -gt 0
+    $hasLegacy = @($lines | Where-Object { $_ -match $legacy }).Count -gt 0
+    if ($hasGuarded -and -not $hasLegacy) { return }
+
+    $kept = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in $lines) {
+        if ($line -notmatch $legacy) { $kept.Add($line); continue }
+        if (-not $hasGuarded) { $kept.Add($guarded); $hasGuarded = $true }
+    }
+    if (-not $hasGuarded) {
+        # Append before the final empty element a trailing newline leaves.
+        if ($kept.Count -gt 0 -and $kept[$kept.Count - 1] -eq '') { $kept.Insert($kept.Count - 1, $guarded) }
+        else { $kept.Add($guarded); $kept.Add('') }
+    }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $ProfilePath) -Force | Out-Null
+    [System.IO.File]::WriteAllText($ProfilePath, ($kept -join $newline), $encoding)
+}
+
 if (Get-Command git -ErrorAction Ignore) {
     $skillPath = Join-Path $env:USERPROFILE '.copilot\skills\windows-terminal'
     if (Test-Path (Join-Path $skillPath '.git')) {
@@ -51,13 +114,7 @@ if (Get-Command git -ErrorAction Ignore) {
         New-Item -ItemType Directory -Path (Split-Path $skillPath -Parent) -Force | Out-Null
         git clone --quiet https://github.com/shanselman/windows-terminal-copilot-skill.git $skillPath
     }
-    $importLine = 'Import-Module "$env:USERPROFILE\.copilot\skills\windows-terminal\WindowsTerminalSkill.psd1"'
-    if (-not (Test-Path $PROFILE)) {
-        New-Item -ItemType File -Path $PROFILE -Force | Out-Null
-    }
-    if (-not (Select-String -Path $PROFILE -Pattern 'WindowsTerminalSkill\.psd1' -SimpleMatch -Quiet)) {
-        Add-Content -Path $PROFILE -Value $importLine
-    }
+    Set-WindowsTerminalSkillProfileImport -ProfilePath $PROFILE
 } else {
     Write-Warning 'git not found; skipping windows-terminal-copilot-skill install.'
 }

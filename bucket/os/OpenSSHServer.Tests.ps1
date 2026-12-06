@@ -20,6 +20,8 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'OpenSSHServer.ps1')
+    # The firewall cmdlets must resolve for Mock to stand in for them.
+    Add-WindowsPowerShellModulePath
 
     $script:Pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe'
 
@@ -30,7 +32,8 @@ BeforeAll {
             [string]$Status = 'Running',
             [bool]$FirewallRule = $true,
             [bool]$FirewallRuleEnabled = $true,
-            [string]$DefaultShell = $script:Pwsh
+            [string]$DefaultShell = $script:Pwsh,
+            [string[]]$RemoteAddress = @('Any')
         )
         [pscustomobject]@{
             ServiceInstalled    = $ServiceInstalled
@@ -39,7 +42,45 @@ BeforeAll {
             FirewallRule        = $FirewallRule
             FirewallRuleEnabled = $FirewallRule -and $FirewallRuleEnabled
             DefaultShell        = $DefaultShell
+            RemoteAddress       = if ($FirewallRule) { $RemoteAddress } else { @() }
         }
+    }
+}
+
+Describe 'Add-WindowsPowerShellModulePath' -Tag 'Light' {
+    # On a PC whose PSModulePath was replaced, PowerShell 7 cannot find the
+    # Windows modules (NetSecurity's Get-NetFirewallRule, Dism's
+    # Add-WindowsCapability): "not recognized" / "Class not registered" (#611).
+    BeforeEach { $script:saved = $env:PSModulePath }
+    AfterEach { $env:PSModulePath = $script:saved }
+
+    It 'adds the Windows PowerShell module folder when it is missing' {
+        $env:PSModulePath = 'C:\Program Files\PowerShell\Modules'
+        Add-WindowsPowerShellModulePath
+        $env:PSModulePath -split ';' | Should -Contain (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules')
+    }
+
+    It 'adds it only once, however often it runs' {
+        $env:PSModulePath = 'C:\Program Files\PowerShell\Modules'
+        Add-WindowsPowerShellModulePath
+        Add-WindowsPowerShellModulePath
+        @($env:PSModulePath -split ';' | Where-Object { $_ -ieq (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules') }).Count | Should -Be 1
+    }
+}
+
+Describe 'ConvertTo-FirewallAddress' -Tag 'Light' {
+    # Windows stores an IPv4 prefix as address/mask: the rule reads back
+    # 100.64.0.0/255.192.0.0 after being given 100.64.0.0/10.
+    It 'writes an IPv4 prefix the way the firewall reads it back' {
+        ConvertTo-FirewallAddress '100.64.0.0/10' | Should -Be '100.64.0.0/255.192.0.0'
+        ConvertTo-FirewallAddress '192.168.1.0/24' | Should -Be '192.168.1.0/255.255.255.0'
+    }
+
+    It 'leaves a single address, a keyword and an IPv6 prefix as they are' {
+        ConvertTo-FirewallAddress '10.1.2.3' | Should -Be '10.1.2.3'
+        ConvertTo-FirewallAddress '10.1.2.3/32' | Should -Be '10.1.2.3'
+        ConvertTo-FirewallAddress 'LocalSubnet' | Should -Be 'LocalSubnet'
+        ConvertTo-FirewallAddress 'fd7a:115c:a1e0::/48' | Should -Be 'fd7a:115c:a1e0::/48'
     }
 }
 
@@ -54,6 +95,7 @@ Describe 'Get-OpenSSHServerState' -Tag 'Light' {
     It 'reads a running, automatic sshd, an enabled rule and the default shell' {
         Mock Get-Service { [pscustomobject]@{ StartType = [System.ServiceProcess.ServiceStartMode]::Automatic; Status = 'Running' } }
         Mock Get-NetFirewallRule { [pscustomobject]@{ Enabled = $script:EnabledType::True } }
+        Mock Get-FirewallRuleRemoteAddress { '100.64.0.0/255.192.0.0' }
         Mock Get-ItemProperty { [pscustomobject]@{ DefaultShell = $script:Pwsh } }
 
         $state = Get-OpenSSHServerState
@@ -63,11 +105,13 @@ Describe 'Get-OpenSSHServerState' -Tag 'Light' {
         $state.FirewallRule | Should -BeTrue
         $state.FirewallRuleEnabled | Should -BeTrue
         $state.DefaultShell | Should -Be $script:Pwsh
+        $state.RemoteAddress | Should -Be @('100.64.0.0/255.192.0.0')
     }
 
     It 'reads a disabled firewall rule as disabled' {
         Mock Get-Service { $null }
         Mock Get-NetFirewallRule { [pscustomobject]@{ Enabled = $script:EnabledType::False } }
+        Mock Get-FirewallRuleRemoteAddress { 'Any' }
         Mock Get-ItemProperty { $null }
 
         $state = Get-OpenSSHServerState
@@ -170,6 +214,26 @@ Describe 'Get-OpenSSHServerInstallChange' -Tag 'Light' {
         Get-OpenSSHServerInstallChange -State $state -ShellPath $null | Should -BeNullOrEmpty
     }
 
+    It 'limits the rule to the requested range when it accepts every address' {
+        Get-OpenSSHServerInstallChange -State (New-TestState) -ShellPath $script:Pwsh -RemoteAddress '100.64.0.0/10' |
+            Should -Be @('FirewallScope')
+    }
+
+    It 'asks for nothing when the rule already has the requested range, however it was written' {
+        $state = New-TestState -RemoteAddress '100.64.0.0/255.192.0.0'
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh -RemoteAddress '100.64.0.0/10' | Should -BeNullOrEmpty
+    }
+
+    It 'keeps whatever range the rule has when no range is requested' {
+        $state = New-TestState -RemoteAddress '100.64.0.0/255.192.0.0'
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh | Should -BeNullOrEmpty
+    }
+
+    It 'adds a missing rule with the requested range, with no separate range change' {
+        $state = New-TestState -FirewallRule $false
+        Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh -RemoteAddress '100.64.0.0/10' | Should -Be @('FirewallRule')
+    }
+
     It 'compares the shell path case-insensitively' {
         $state = New-TestState -DefaultShell $script:Pwsh.ToUpperInvariant()
         Get-OpenSSHServerInstallChange -State $state -ShellPath $script:Pwsh | Should -BeNullOrEmpty
@@ -179,8 +243,10 @@ Describe 'Get-OpenSSHServerInstallChange' -Tag 'Light' {
 Describe 'Install-OpenSSHServer' -Tag 'Light' {
     BeforeEach {
         Mock Get-SshServerShellPath { $script:Pwsh }
-        Mock Add-WindowsCapability { [pscustomobject]@{ RestartNeeded = $false } }
+        Mock Invoke-DismAddCapability { 0 }
+        Mock Add-WindowsPowerShellModulePath { }
         Mock Set-Service { }
+        Mock Set-NetFirewallRule { }
         Mock Start-Service { }
         Mock New-NetFirewallRule { }
         Mock Enable-NetFirewallRule { }
@@ -192,7 +258,7 @@ Describe 'Install-OpenSSHServer' -Tag 'Light' {
         Mock Get-OpenSSHServerState { New-TestState }
         Mock Test-IsElevated { $false }
         { Install-OpenSSHServer } | Should -Not -Throw
-        Should -Invoke Add-WindowsCapability -Times 0 -Exactly
+        Should -Invoke Invoke-DismAddCapability -Times 0 -Exactly
         Should -Invoke Set-Service -Times 0 -Exactly
         Should -Invoke Start-Service -Times 0 -Exactly
         Should -Invoke New-NetFirewallRule -Times 0 -Exactly
@@ -219,7 +285,7 @@ Describe 'Install-OpenSSHServer' -Tag 'Light' {
 
         Install-OpenSSHServer
 
-        Should -Invoke Add-WindowsCapability -Times 1 -Exactly -ParameterFilter { $Online -and $Name -eq 'OpenSSH.Server~~~~0.0.1.0' }
+        Should -Invoke Invoke-DismAddCapability -Times 1 -Exactly -ParameterFilter { $Name -eq 'OpenSSH.Server~~~~0.0.1.0' }
         Should -Invoke Set-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'sshd' -and $StartupType -eq 'Automatic' }
         Should -Invoke Start-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'sshd' }
         # The feature's own rule exists after the re-read: no second rule.
@@ -230,9 +296,57 @@ Describe 'Install-OpenSSHServer' -Tag 'Light' {
     It 'fails, so scoop does not record it as installed, when the feature leaves no sshd service' {
         Mock Get-OpenSSHServerState { New-TestState -ServiceInstalled $false -FirewallRule $false }
         Mock Test-IsElevated { $true }
-        Mock Add-WindowsCapability { [pscustomobject]@{ RestartNeeded = $true } }
+        Mock Invoke-DismAddCapability { 3010 }
         { Install-OpenSSHServer } | Should -Throw -ExpectedMessage '*restart*install*again*'
         Should -Invoke Start-Service -Times 0 -Exactly
+    }
+
+    It 'treats dism exit code 3010 (added, restart pending) as success' {
+        $script:probe = 0
+        Mock Get-OpenSSHServerState {
+            $script:probe++
+            if ($script:probe -eq 1) { New-TestState -ServiceInstalled $false -FirewallRule $false }
+            else { New-TestState }
+        }
+        Mock Test-IsElevated { $true }
+        Mock Invoke-DismAddCapability { 3010 }
+        { Install-OpenSSHServer } | Should -Not -Throw
+    }
+
+    It 'fails, naming the dism exit code, when the feature cannot be added' {
+        Mock Get-OpenSSHServerState { New-TestState -ServiceInstalled $false -FirewallRule $false }
+        Mock Test-IsElevated { $true }
+        Mock Invoke-DismAddCapability { 87 }
+        { Install-OpenSSHServer } | Should -Throw -ExpectedMessage '*dism*87*'
+        Should -Invoke Start-Service -Times 0 -Exactly
+    }
+
+    It 'loads the Windows PowerShell modules before reading the firewall' {
+        Mock Get-OpenSSHServerState { New-TestState }
+        Mock Test-IsElevated { $false }
+        Install-OpenSSHServer
+        Should -Invoke Add-WindowsPowerShellModulePath -Times 1 -Exactly
+    }
+
+    It 'limits an existing rule to the requested range' {
+        Mock Get-OpenSSHServerState { New-TestState }
+        Mock Test-IsElevated { $true }
+
+        Install-OpenSSHServer -RemoteAddress '100.64.0.0/10'
+
+        Should -Invoke Set-NetFirewallRule -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'OpenSSH-Server-In-TCP' -and (@($RemoteAddress) -join ',') -eq '100.64.0.0/10'
+        }
+    }
+
+    It 'adds a missing rule already limited to the requested range' {
+        Mock Get-OpenSSHServerState { New-TestState -FirewallRule $false }
+        Mock Test-IsElevated { $true }
+
+        Install-OpenSSHServer -RemoteAddress '100.64.0.0/10'
+
+        Should -Invoke New-NetFirewallRule -Times 1 -Exactly -ParameterFilter { (@($RemoteAddress) -join ',') -eq '100.64.0.0/10' }
+        Should -Invoke Set-NetFirewallRule -Times 0 -Exactly
     }
 
     It 'opens inbound TCP 22 when the firewall rule is missing' {
@@ -300,6 +414,7 @@ Describe 'Uninstall-OpenSSHServer' -Tag 'Light' {
         Mock Set-Service { }
         Mock Disable-NetFirewallRule { }
         Mock Remove-SshServerDefaultShell { }
+        Mock Add-WindowsPowerShellModulePath { }
         Mock Write-Host { }
     }
 
@@ -354,6 +469,11 @@ Describe 'OpenSSHServer manifest' -Tag 'Light' {
     It 'ships the script it runs' {
         @($script:manifest.url) | Should -Contain 'https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/OpenSSHServer.ps1'
         ($script:manifest.installer.script -join "`n") | Should -Match ([regex]::Escape('OpenSSHServer.ps1'))
+    }
+
+    It 'tells a work (Entra) account that key sign-in will not work for it (#611)' {
+        ($script:manifest.notes -join "`n") | Should -Match 'Win32-OpenSSH#1787|Win32-OpenSSH/issues/1787'
+        $script:manifest.description | Should -Match 'work'
     }
 
     It 'uninstalls by closing the server, but not while scoop is updating it (#401)' {

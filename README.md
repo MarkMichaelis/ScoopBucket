@@ -181,6 +181,19 @@ Import-Module MarkMichaelis.ScoopBucket -Force
 Get-Command -Module MarkMichaelis.ScoopBucket
 ```
 
+#### Turn on sudo
+
+Windows 11 (24H2 and later) ships `sudo` turned off, so the `sudo scoop
+install ...` lines below fail with "Sudo is disabled on this machine" until it
+is on. OS Base installs `EnableSudo`, which turns it on in inline mode (the
+elevated command runs in the same window) and leaves a mode you chose
+yourself alone. The first time, sudo is not on yet: run it from a Run as
+administrator window:
+
+```powershell
+scoop install MarkMichaelis/EnableSudo
+```
+
 #### Make the module available on any machine (opt-in)
 
 The bare `Install-Package <name>` wrapper only wins the name clash with
@@ -241,6 +254,47 @@ ssh $env:USERNAME@localhost       # check it from this machine
 A run with nothing to change needs no elevation. Reverse it with
 `sudo scoop uninstall OpenSSHServer`, which stops and disables `sshd` and the
 firewall rule but leaves the Windows feature and host keys.
+
+A work (Entra ID / Azure AD) account cannot sign in with a key: Windows
+OpenSSH does not support it
+([Win32-OpenSSH#1787](https://github.com/PowerShell/Win32-OpenSSH/issues/1787)).
+Sign in as a local account, or one linked to a personal Microsoft account,
+instead; `SshOwnerAccess` below sets that up. To accept connections only from
+a VPN range, such as Tailscale's, run the script directly from an elevated
+shell; later runs keep the range:
+
+```powershell
+& "$(scoop prefix OpenSSHServer)\OpenSSHServer.ps1" -RemoteAddress 100.64.0.0/10
+```
+
+#### Reach each of your PCs over SSH (opt-in)
+
+`SshOwnerAccess` makes this PC reachable from your other PCs with
+`ssh <pc>`, using the key and config shared through Dropbox
+(`$env:Data\Profile\.ssh`, what `GitLinkSshToData` links `~\.ssh` to). It
+installs `OpenSSHServer`, then:
+
+- adds a `Host <pc> <PC>` entry for this PC to the shared config, unless one
+  already names it;
+- signs sessions in as that entry's `User` or, without one, the only enabled
+  local administrator account (it never creates accounts; with several, it
+  names them and you add the entry by hand);
+- trusts the shared `id_ed25519` key in
+  `C:\ProgramData\ssh\administrators_authorized_keys`, which it keeps readable
+  by SYSTEM and Administrators only;
+- adds the git folders that exist (`D:\Git`, `C:\Git`) to that account's
+  `safe.directory`, over SSH as the account.
+
+Only trusting the key needs an elevated shell; a run on a PC already set up
+changes nothing from any shell:
+
+```powershell
+sudo scoop install MarkMichaelis/SshOwnerAccess
+ssh -o BatchMode=yes $env:COMPUTERNAME whoami   # prints <pc>\<account>
+```
+
+`sudo scoop uninstall SshOwnerAccess` stops trusting the shared key and keeps
+the config entry and `safe.directory`.
 
 Top-level helpers for cross-bundle queries:
 
@@ -331,7 +385,7 @@ default set in one command, from any starting state:
   row naming the command that installs it. An optional package that a default
   one needs (`DependsOn` / `Companions`) is installed anyway.
 - Config-only manifests (`SetPowerConfiguration`,
-  `EnableRemoteDesktop`, `OpenSSHServer`, `McAfeeUninstall`, `PowerToysSettingsBackup`, ...) are
+  `EnableRemoteDesktop`, `OpenSSHServer`, `SshOwnerAccess`, `McAfeeUninstall`, `PowerToysSettingsBackup`, ...) are
   never included; run them by name.
 - A package or bundle named explicitly alongside `*` installs regardless of
   its default.
@@ -845,9 +899,20 @@ settings files without duplicating entries:
   `<OneDrive>\Documents\WindowsTerminalTabs\tab-roots.json`, so a repository
   has the same color on every machine.
 - `Import-ClaudeCodeSettings` -- the tab-session hook that keeps each tab's
-  Claude session record current, the `Prompt Spotlight` theme, and the
-  `Outcomes, not code` output style
-  (`bucket/ai/MarkMichaelisClaudeCodeSettings.jsonc`).
+  Claude session record current, the `Prompt Spotlight` theme, the
+  `Outcomes, not code` output style, and the IntelliSDLC.ai plugin
+  (`bucket/ai/MarkMichaelisClaudeCodeSettings.jsonc`). The plugin's
+  `intellisdlc-ai` marketplace follows the IntelliSDLC.ai `deployed` branch
+  with auto-update on, so each deploy reaches every PC by itself. Settings
+  are merged, not replaced: the PC's own plugins, marketplaces, and other
+  keys are kept. Then, through the `claude` CLI: when the CLI does not yet
+  have the marketplace at `deployed`, the import adds it there with
+  `claude plugin marketplace add`, puts `autoUpdate` back (the add drops
+  it), and updates it; and it installs the plugin when it is not installed
+  at user scope. The CLI steps run only when `claude` is on PATH (else a
+  warning) and the settings folder is the one the CLI uses
+  (`CLAUDE_CONFIG_DIR`, else `~\.claude`). If a CLI step other than the
+  update fails, `settings.json` is put back as it was (#610).
 
 Refresh either with `Update-Package 'Windows Terminal'` or
 `Update-Package 'Claude Code CLI'`.
