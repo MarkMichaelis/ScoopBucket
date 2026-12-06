@@ -16,14 +16,18 @@ function Import-ClaudeCodeSettings {
             enabledPlugins, extraKnownMarketplaces) and adds the hook to
             SessionStart and SessionEnd once, next to any existing hooks. Where
             both values are objects the merge goes down a level, so the PC's own
-            plugins, marketplaces, and other keys are kept (#610).
+            plugins, marketplaces, and other keys are kept (#610). A committed
+            value always wins: a plugin the configuration enables is enabled
+            again on every run, even if it was turned off on this PC.
           * Through the claude CLI, adds each committed GitHub marketplace that
             is not registered at its declared branch ("ref"), puts its
             autoUpdate back (the add drops it), updates it, and installs each
             enabled plugin that is not installed at user scope. Only when
-            ClaudeHome is the folder the CLI uses and claude is on PATH. If a
-            CLI step fails, settings.json is put back as it was and the error
-            is rethrown.
+            ClaudeHome is the folder the CLI uses (CLAUDE_CONFIG_DIR, else
+            ~/.claude) and claude is on PATH; when it is not, a warning says
+            so. If the add or an install fails, settings.json is put back as it
+            was and the error is rethrown. A failed update after the add only
+            warns.
 
         The hook runs under Node.js, which Claude Code depends on. The committed
         configuration lives in the bucket, so the ConfigScript in AIAgents.ps1
@@ -94,14 +98,20 @@ function Import-ClaudeCodeSettings {
         }
     } catch {
         # Put settings.json back as it was before this run, so a failed CLI step never
-        # leaves the marketplace half-switched.
-        $now = if (Test-Path -LiteralPath $settingsPath -PathType Leaf) { , [System.IO.File]::ReadAllBytes($settingsPath) }
-        if ($null -eq $original) {
-            if ($null -ne $now) { Remove-Item -LiteralPath $settingsPath -Force -WhatIf:$false }
-        } elseif ($null -eq $now -or -not [System.Linq.Enumerable]::SequenceEqual([byte[]]$original, [byte[]]$now)) {
-            [System.IO.File]::WriteAllBytes($settingsPath, $original)
+        # leaves the marketplace half-switched. A failure to put it back only warns, so
+        # the CLI step's error is the one reported.
+        $failure = $_
+        try {
+            $now = if (Test-Path -LiteralPath $settingsPath -PathType Leaf) { , [System.IO.File]::ReadAllBytes($settingsPath) }
+            if ($null -eq $original) {
+                if ($null -ne $now) { Remove-Item -LiteralPath $settingsPath -Force -WhatIf:$false }
+            } elseif ($null -eq $now -or -not [System.Linq.Enumerable]::SequenceEqual([byte[]]$original, [byte[]]$now)) {
+                [System.IO.File]::WriteAllBytes($settingsPath, $original)
+            }
+        } catch {
+            Write-Warning "Could not put $settingsPath back as it was: $($_.Exception.Message)"
         }
-        throw
+        throw $failure
     }
 
     [pscustomobject]@{
