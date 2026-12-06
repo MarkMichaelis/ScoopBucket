@@ -249,10 +249,20 @@ Describe 'Import-ClaudeCodeSettings' -Tag 'Light', 'Module' {
                 $global:ClaudeStub.Calls.Add($line)
                 $global:LASTEXITCODE = 0
                 switch -Regex ($line) {
-                    '^plugin marketplace list --json$' { return ConvertTo-Json -InputObject @($global:ClaudeStub.Marketplaces) -Depth 5 }
+                    '^plugin marketplace list --json$' {
+                        if ($global:ClaudeStub.NotJson) { return 'A new version of claude is available.' }
+                        return ConvertTo-Json -InputObject @($global:ClaudeStub.Marketplaces) -Depth 5
+                    }
                     '^plugin list --json$' { return ConvertTo-Json -InputObject @($global:ClaudeStub.Plugins) -Depth 5 }
+                    '^plugin marketplace update ' {
+                        if ($global:ClaudeStub.FailUpdate) { $global:LASTEXITCODE = 1; Write-Error 'network unreachable' -ErrorAction Continue }
+                    }
+                    '^plugin install ' {
+                        # The CLI writes its errors to stderr, not to its output.
+                        if ($global:ClaudeStub.FailInstall) { $global:LASTEXITCODE = 1; Write-Error 'plugin not found' -ErrorAction Continue; return }
+                    }
                     '^plugin marketplace add (\S+)#(\S+)$' {
-                        if ($global:ClaudeStub.FailAdd) { $global:LASTEXITCODE = 1; return 'clone failed' }
+                        if ($global:ClaudeStub.FailAdd) { $global:LASTEXITCODE = 1; Write-Error 'clone failed' -ErrorAction Continue; return }
                         $repo = $Matches[1]; $ref = $Matches[2]
                         # Claude Code CLI 2.1.332 rewrites the settings entry without autoUpdate.
                         $path = Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'
@@ -270,13 +280,16 @@ Describe 'Import-ClaudeCodeSettings' -Tag 'Light', 'Module' {
             function Get-ChangingCall { @($global:ClaudeStub.Calls | Where-Object { $_ -match '^plugin (marketplace (add|update)|install) ' }) }
         }
         AfterAll {
-            Remove-Item -LiteralPath function:global:claude -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\claude -ErrorAction SilentlyContinue
             Remove-Variable -Name ClaudeStub -Scope Global -ErrorAction SilentlyContinue
         }
         BeforeEach {
             $script:savedConfigDir = $env:CLAUDE_CONFIG_DIR
             $env:CLAUDE_CONFIG_DIR = Join-Path $script:root '.claude'
-            $global:ClaudeStub = @{ Calls = [System.Collections.Generic.List[string]]::new(); Marketplaces = @(); Plugins = @(); FailAdd = $false }
+            $global:ClaudeStub = @{
+                Calls = [System.Collections.Generic.List[string]]::new(); Marketplaces = @(); Plugins = @()
+                FailAdd = $false; FailUpdate = $false; FailInstall = $false; NotJson = $false
+            }
         }
         AfterEach { $env:CLAUDE_CONFIG_DIR = $script:savedConfigDir }
 
@@ -336,9 +349,36 @@ Describe 'Import-ClaudeCodeSettings' -Tag 'Light', 'Module' {
             Set-TestFile $script:settings $original
             $global:ClaudeStub.FailAdd = $true
 
-            { Invoke-ClaudeImport -Root $script:root } | Should -Throw '*marketplace add*'
+            { Invoke-ClaudeImport -Root $script:root } | Should -Throw '*marketplace add*clone failed*' -Because 'the error names the command and quotes what claude wrote to stderr'
 
             (Get-Content -LiteralPath $script:settings -Raw).Trim() | Should -Be $original
+        }
+
+        It 'removes a settings file it created when the plugin install fails' {
+            $global:ClaudeStub.Marketplaces = $script:followingDeployed
+            $global:ClaudeStub.FailInstall = $true
+
+            { Invoke-ClaudeImport -Root $script:root } | Should -Throw '*plugin install*plugin not found*'
+
+            $script:settings | Should -Not -Exist
+        }
+
+        It 'names the command when claude returns output that is not JSON' {
+            $global:ClaudeStub.NotJson = $true
+
+            { Invoke-ClaudeImport -Root $script:root } | Should -Throw '*marketplace list*not JSON*'
+        }
+
+        It 'keeps the new settings and only warns when the update after the add fails' {
+            $global:ClaudeStub.FailUpdate = $true
+
+            $warnings = @(Invoke-ClaudeImport -Root $script:root 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+
+            $warnings.Message | Should -BeLike '*intellisdlc-ai*update*network unreachable*'
+            $marketplace = (Read-TestJson $script:settings)['extraKnownMarketplaces']['intellisdlc-ai']
+            $marketplace['source']['ref'] | Should -Be 'deployed'
+            $marketplace['autoUpdate'] | Should -BeTrue
+            Get-ChangingCall | Should -Contain 'plugin install intellisdlc@intellisdlc-ai'
         }
 
         It 'leaves the CLI alone when the settings folder is not the one the CLI uses' {
@@ -351,24 +391,32 @@ Describe 'Import-ClaudeCodeSettings' -Tag 'Light', 'Module' {
         }
 
         It 'leaves the CLI alone when claude is not on PATH' {
-            $stub = (Get-Item -LiteralPath function:global:claude).ScriptBlock
+            # Reading PATH again from the registry would find the real claude.
+            Mock Update-PathFromRegistry -ModuleName MarkMichaelis.ScoopBucket { }
+            $stub = ${function:global:claude}
             $savedPath = $env:PATH
             try {
-                Remove-Item -LiteralPath function:global:claude
+                # Remove-Item function:global:<name> silently removes nothing; Function:\<name>
+                # removes the function wherever it is defined.
+                Remove-Item -Path Function:\claude
                 $env:PATH = Join-Path $env:SystemRoot 'System32'
+                Get-Command -Name claude -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'this test needs no claude at all'
 
                 { Invoke-ClaudeImport -Root $script:root } | Should -Not -Throw
             } finally {
                 $env:PATH = $savedPath
-                Set-Item -LiteralPath function:global:claude -Value $stub
+                ${function:global:claude} = $stub
             }
+            $global:ClaudeStub.Calls | Should -BeNullOrEmpty
             (Read-TestJson $script:settings)['extraKnownMarketplaces']['intellisdlc-ai']['source']['ref'] | Should -Be 'deployed'
+            Should -Invoke Update-PathFromRegistry -ModuleName MarkMichaelis.ScoopBucket -Times 1 -Exactly -Because 'a fresh install puts claude on PATH only in the registry'
         }
 
         It 'changes nothing through the CLI under -WhatIf' {
-            Invoke-ClaudeImport -Root $script:root -WhatIf | Out-Null
+            $result = Invoke-ClaudeImport -Root $script:root -WhatIf
 
             Get-ChangingCall | Should -BeNullOrEmpty
+            $result.Changed | Should -BeNullOrEmpty
         }
     }
 }
@@ -387,6 +435,9 @@ Describe 'Merge-JsonSettings' -Tag 'Light', 'Module' {
         $target['list'] | Should -Be @(3)
         $target['s'] | Should -Be 'new'
         $target['added']['z'] | Should -Be 1
+
+        $target['added']['z'] = 9
+        $source['added']['z'] | Should -Be 1 -Because 'an object copied into the target is not shared with the source'
     }
 }
 

@@ -864,10 +864,14 @@ settings files without duplicating entries:
   `intellisdlc-ai` marketplace follows the IntelliSDLC.ai `deployed` branch
   with auto-update on, so each deploy reaches every PC by itself. Settings
   are merged, not replaced: the PC's own plugins, marketplaces, and other
-  keys are kept. When the CLI does not yet have the marketplace at
-  `deployed`, the import adds it there with `claude plugin marketplace add`,
-  puts `autoUpdate` back (the add drops it), and installs the plugin. If a
-  CLI step fails, `settings.json` is put back as it was (#610).
+  keys are kept. Then, through the `claude` CLI: when the CLI does not yet
+  have the marketplace at `deployed`, the import adds it there with
+  `claude plugin marketplace add`, puts `autoUpdate` back (the add drops
+  it), and updates it; and it installs the plugin when it is not installed
+  at user scope. The CLI steps run only when `claude` is on PATH (else a
+  warning) and the settings folder is the one the CLI uses
+  (`CLAUDE_CONFIG_DIR`, else `~\.claude`). If the add or the install fails,
+  `settings.json` is put back as it was (#610).
 
 Refresh either with `Update-Package 'Windows Terminal'` or
 `Update-Package 'Claude Code CLI'`.

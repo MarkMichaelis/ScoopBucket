@@ -19,7 +19,8 @@ function Read-JsonSettingsFile {
 function Merge-JsonSettings {
     # Sets each key of $Source in $Target (#610). Where both values are objects, it
     # merges them the same way, so keys only $Target has are kept at every depth.
-    # Scalars and arrays are replaced.
+    # Scalars and arrays are replaced. An object $Target lacks is copied, not shared,
+    # so a later change to $Target never reaches $Source.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Target,
@@ -27,7 +28,8 @@ function Merge-JsonSettings {
     )
 
     foreach ($key in @($Source.Keys)) {
-        if ($Source[$key] -is [System.Collections.IDictionary] -and $Target[$key] -is [System.Collections.IDictionary]) {
+        if ($Source[$key] -is [System.Collections.IDictionary]) {
+            if ($Target[$key] -isnot [System.Collections.IDictionary]) { $Target[$key] = [ordered]@{} }
             Merge-JsonSettings -Target $Target[$key] -Source $Source[$key]
         } else {
             $Target[$key] = $Source[$key]
