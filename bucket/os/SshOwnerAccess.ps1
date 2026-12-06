@@ -769,7 +769,10 @@ function Install-SshBin {
         } catch {
             # The shared key's forced command names this file: put the
             # working one back rather than leave it missing.
-            if ($aside) { Rename-Item -LiteralPath (Join-Path $bin $aside) -NewName "$script:LauncherName.exe" -ErrorAction SilentlyContinue }
+            if ($aside) {
+                Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+                Rename-Item -LiteralPath (Join-Path $bin $aside) -NewName "$script:LauncherName.exe" -ErrorAction SilentlyContinue
+            }
             throw
         }
         Copy-Item -LiteralPath $source.Sudo -Destination (Join-Path $bin 'SshSudo.ps1') -Force
@@ -1029,7 +1032,9 @@ function Uninstall-SshOwnerAccess {
     $profilePath = Get-SudoProfilePath
     $profileText = if (Test-Path -LiteralPath $profilePath -PathType Leaf) { [IO.File]::ReadAllText($profilePath) } else { '' }
     $hasProfile = try {
-        (Update-TextBlock -Text $profileText -Block @() -Begin $script:ProfileBegin -End $script:ProfileEnd) -ne $profileText
+        # Update-TextBlock throws on a damaged block; a whole block is there to remove.
+        $null = Update-TextBlock -Text $profileText -Block @() -Begin $script:ProfileBegin -End $script:ProfileEnd
+        @($profileText -split "\r?\n") -contains $script:ProfileBegin
     } catch {
         # A damaged block must not stop the keys from being revoked.
         Write-Warning "$($_.Exception.Message) The sudo profile block in $profilePath was left alone."
