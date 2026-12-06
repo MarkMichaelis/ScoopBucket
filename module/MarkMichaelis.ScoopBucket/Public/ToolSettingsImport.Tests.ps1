@@ -239,12 +239,171 @@ Describe 'Import-ClaudeCodeSettings' -Tag 'Light', 'Module' {
 
         @(Get-ChildItem -LiteralPath $script:root -Recurse -File).Count | Should -Be 0
     }
+
+    Context 'Plugins and marketplaces (#610)' {
+        BeforeAll {
+            # Stands in for the claude CLI. A function outranks claude.exe, so no test
+            # reaches the real CLI or the real ~/.claude.
+            function global:claude {
+                $line = $args -join ' '
+                $global:ClaudeStub.Calls.Add($line)
+                $global:LASTEXITCODE = 0
+                switch -Regex ($line) {
+                    '^plugin marketplace list --json$' { return ConvertTo-Json -InputObject @($global:ClaudeStub.Marketplaces) -Depth 5 }
+                    '^plugin list --json$' { return ConvertTo-Json -InputObject @($global:ClaudeStub.Plugins) -Depth 5 }
+                    '^plugin marketplace add (\S+)#(\S+)$' {
+                        if ($global:ClaudeStub.FailAdd) { $global:LASTEXITCODE = 1; return 'clone failed' }
+                        $repo = $Matches[1]; $ref = $Matches[2]
+                        # Claude Code CLI 2.1.332 rewrites the settings entry without autoUpdate.
+                        $path = Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'
+                        $s = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+                        $s['extraKnownMarketplaces']['intellisdlc-ai'] = @{ source = @{ source = 'github'; repo = $repo; ref = $ref } }
+                        Set-Content -LiteralPath $path -Value ($s | ConvertTo-Json -Depth 10)
+                        $global:ClaudeStub.Marketplaces = @(@{ name = 'intellisdlc-ai'; source = 'github'; repo = $repo; ref = $ref })
+                    }
+                    '^plugin install (\S+)$' { $global:ClaudeStub.Plugins += @{ id = $Matches[1]; scope = 'user'; enabled = $true } }
+                }
+            }
+            $script:repo = 'IntelliTect-Samples/IntelliSDLC.ai'
+            $script:followingDeployed = @(@{ name = 'intellisdlc-ai'; source = 'github'; repo = $script:repo; ref = 'deployed' })
+            $script:pluginInstalled = @(@{ id = 'intellisdlc@intellisdlc-ai'; scope = 'user'; enabled = $true })
+            function Get-ChangingCall { @($global:ClaudeStub.Calls | Where-Object { $_ -match '^plugin (marketplace (add|update)|install) ' }) }
+        }
+        AfterAll {
+            Remove-Item -LiteralPath function:global:claude -ErrorAction SilentlyContinue
+            Remove-Variable -Name ClaudeStub -Scope Global -ErrorAction SilentlyContinue
+        }
+        BeforeEach {
+            $script:savedConfigDir = $env:CLAUDE_CONFIG_DIR
+            $env:CLAUDE_CONFIG_DIR = Join-Path $script:root '.claude'
+            $global:ClaudeStub = @{ Calls = [System.Collections.Generic.List[string]]::new(); Marketplaces = @(); Plugins = @(); FailAdd = $false }
+        }
+        AfterEach { $env:CLAUDE_CONFIG_DIR = $script:savedConfigDir }
+
+        It 'keeps a PC''s own plugins and marketplaces, adds the committed ones, and changes nothing on a second run' {
+            Set-TestFile $script:settings '{ "enabledPlugins": { "other@elsewhere": true }, "extraKnownMarketplaces": { "elsewhere": { "source": { "source": "github", "repo": "someone/elsewhere" } }, "intellisdlc-ai": { "source": { "source": "github", "repo": "IntelliTect-Samples/IntelliSDLC.ai" }, "installLocation": "kept" } } }'
+            $global:ClaudeStub.Marketplaces = $script:followingDeployed
+            $global:ClaudeStub.Plugins = $script:pluginInstalled
+
+            Invoke-ClaudeImport -Root $script:root | Out-Null
+            $second = Invoke-ClaudeImport -Root $script:root
+
+            $second.Changed | Should -BeNullOrEmpty
+            $s = Read-TestJson $script:settings
+            $s['enabledPlugins']['other@elsewhere'] | Should -BeTrue
+            $s['enabledPlugins']['intellisdlc@intellisdlc-ai'] | Should -BeTrue
+            $s['extraKnownMarketplaces']['elsewhere']['source']['repo'] | Should -Be 'someone/elsewhere'
+            $marketplace = $s['extraKnownMarketplaces']['intellisdlc-ai']
+            $marketplace['source']['ref'] | Should -Be 'deployed'
+            $marketplace['autoUpdate'] | Should -BeTrue
+            $marketplace['installLocation'] | Should -Be 'kept' -Because 'a nested key the configuration does not set is kept'
+        }
+
+        It 'registers the marketplace at the deployed branch, puts autoUpdate back after the add drops it, then updates it and installs the plugin' {
+            $global:ClaudeStub.Marketplaces = @(@{ name = 'intellisdlc-ai'; source = 'github'; repo = $script:repo })
+
+            $first = Invoke-ClaudeImport -Root $script:root
+
+            $calls = Get-ChangingCall
+            $calls | Should -Be @(
+                "plugin marketplace add $($script:repo)#deployed",
+                'plugin marketplace update intellisdlc-ai',
+                'plugin install intellisdlc@intellisdlc-ai')
+            $marketplace = (Read-TestJson $script:settings)['extraKnownMarketplaces']['intellisdlc-ai']
+            $marketplace['source']['ref'] | Should -Be 'deployed'
+            $marketplace['autoUpdate'] | Should -BeTrue -Because 'the add drops autoUpdate, so it must be set again'
+            $first.Changed | Should -Contain 'marketplace intellisdlc-ai'
+            $first.Changed | Should -Contain 'plugin intellisdlc@intellisdlc-ai'
+
+            $global:ClaudeStub.Calls.Clear()
+            $second = Invoke-ClaudeImport -Root $script:root
+
+            Get-ChangingCall | Should -BeNullOrEmpty
+            $second.Changed | Should -BeNullOrEmpty
+        }
+
+        It 'makes no marketplace add on a PC that already follows the deployed branch' {
+            $global:ClaudeStub.Marketplaces = $script:followingDeployed
+            $global:ClaudeStub.Plugins = $script:pluginInstalled
+
+            Invoke-ClaudeImport -Root $script:root | Out-Null
+
+            Get-ChangingCall | Should -BeNullOrEmpty
+        }
+
+        It 'puts the original settings back and fails when a CLI step fails' {
+            $original = '{ "model": "opus" }'
+            Set-TestFile $script:settings $original
+            $global:ClaudeStub.FailAdd = $true
+
+            { Invoke-ClaudeImport -Root $script:root } | Should -Throw '*marketplace add*'
+
+            (Get-Content -LiteralPath $script:settings -Raw).Trim() | Should -Be $original
+        }
+
+        It 'leaves the CLI alone when the settings folder is not the one the CLI uses' {
+            $env:CLAUDE_CONFIG_DIR = Join-Path $TestDrive 'elsewhere'
+
+            Invoke-ClaudeImport -Root $script:root | Out-Null
+
+            $global:ClaudeStub.Calls | Should -BeNullOrEmpty
+            (Read-TestJson $script:settings)['enabledPlugins']['intellisdlc@intellisdlc-ai'] | Should -BeTrue
+        }
+
+        It 'leaves the CLI alone when claude is not on PATH' {
+            $stub = (Get-Item -LiteralPath function:global:claude).ScriptBlock
+            $savedPath = $env:PATH
+            try {
+                Remove-Item -LiteralPath function:global:claude
+                $env:PATH = Join-Path $env:SystemRoot 'System32'
+
+                { Invoke-ClaudeImport -Root $script:root } | Should -Not -Throw
+            } finally {
+                $env:PATH = $savedPath
+                Set-Item -LiteralPath function:global:claude -Value $stub
+            }
+            (Read-TestJson $script:settings)['extraKnownMarketplaces']['intellisdlc-ai']['source']['ref'] | Should -Be 'deployed'
+        }
+
+        It 'changes nothing through the CLI under -WhatIf' {
+            Invoke-ClaudeImport -Root $script:root -WhatIf | Out-Null
+
+            Get-ChangingCall | Should -BeNullOrEmpty
+        }
+    }
+}
+
+Describe 'Merge-JsonSettings' -Tag 'Light', 'Module' {
+    It 'merges nested objects, keeps keys it does not set, and replaces scalars and arrays' {
+        $target = [ordered]@{ a = [ordered]@{ keep = 1; over = 1; deep = [ordered]@{ x = 1 } }; list = @(1, 2); s = 'old' }
+        $source = [ordered]@{ a = [ordered]@{ over = 2; deep = [ordered]@{ y = 2 } }; list = @(3); s = 'new'; added = [ordered]@{ z = 1 } }
+
+        & (Get-Module MarkMichaelis.ScoopBucket) { param($t, $s) Merge-JsonSettings -Target $t -Source $s } $target $source
+
+        $target['a']['keep'] | Should -Be 1
+        $target['a']['over'] | Should -Be 2
+        $target['a']['deep']['x'] | Should -Be 1
+        $target['a']['deep']['y'] | Should -Be 2
+        $target['list'] | Should -Be @(3)
+        $target['s'] | Should -Be 'new'
+        $target['added']['z'] | Should -Be 1
+    }
 }
 
 Describe 'Committed MarkMichaelis terminal configuration assets' -Tag 'Light', 'Module' {
     It 'parses both configurations' {
         (Read-TestJson $script:wtConfig)['settings']['theme'] | Should -Be 'Claude Tabs'
         (Read-TestJson $script:claudeConfig)['settings']['outputStyle'] | Should -Be 'Outcomes, not code'
+    }
+
+    It 'declares the IntelliSDLC.ai marketplace at the deployed branch with auto-update, and enables its plugin (#610)' {
+        $settings = (Read-TestJson $script:claudeConfig)['settings']
+        $marketplace = $settings['extraKnownMarketplaces']['intellisdlc-ai']
+        $marketplace['source']['source'] | Should -Be 'github'
+        $marketplace['source']['repo'] | Should -Be 'IntelliTect-Samples/IntelliSDLC.ai'
+        $marketplace['source']['ref'] | Should -Be 'deployed'
+        $marketplace['autoUpdate'] | Should -BeTrue
+        $settings['enabledPlugins']['intellisdlc@intellisdlc-ai'] | Should -BeTrue
     }
 
     It 'ships a tab module that parses cleanly' {

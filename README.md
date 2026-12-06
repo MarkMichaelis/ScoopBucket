@@ -858,9 +858,16 @@ settings files without duplicating entries:
   `<OneDrive>\Documents\WindowsTerminalTabs\tab-roots.json`, so a repository
   has the same color on every machine.
 - `Import-ClaudeCodeSettings` -- the tab-session hook that keeps each tab's
-  Claude session record current, the `Prompt Spotlight` theme, and the
-  `Outcomes, not code` output style
-  (`bucket/ai/MarkMichaelisClaudeCodeSettings.jsonc`).
+  Claude session record current, the `Prompt Spotlight` theme, the
+  `Outcomes, not code` output style, and the IntelliSDLC.ai plugin
+  (`bucket/ai/MarkMichaelisClaudeCodeSettings.jsonc`). The plugin's
+  `intellisdlc-ai` marketplace follows the IntelliSDLC.ai `deployed` branch
+  with auto-update on, so each deploy reaches every PC by itself. Settings
+  are merged, not replaced: the PC's own plugins, marketplaces, and other
+  keys are kept. When the CLI does not yet have the marketplace at
+  `deployed`, the import adds it there with `claude plugin marketplace add`,
+  puts `autoUpdate` back (the add drops it), and installs the plugin. If a
+  CLI step fails, `settings.json` is put back as it was (#610).
 
 Refresh either with `Update-Package 'Windows Terminal'` or
 `Update-Package 'Claude Code CLI'`.

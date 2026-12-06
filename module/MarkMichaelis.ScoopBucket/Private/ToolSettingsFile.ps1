@@ -16,6 +16,25 @@ function Read-JsonSettingsFile {
     , ($text | ConvertFrom-Json -AsHashtable -Depth 100)
 }
 
+function Merge-JsonSettings {
+    # Sets each key of $Source in $Target (#610). Where both values are objects, it
+    # merges them the same way, so keys only $Target has are kept at every depth.
+    # Scalars and arrays are replaced.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Target,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Source
+    )
+
+    foreach ($key in @($Source.Keys)) {
+        if ($Source[$key] -is [System.Collections.IDictionary] -and $Target[$key] -is [System.Collections.IDictionary]) {
+            Merge-JsonSettings -Target $Target[$key] -Source $Source[$key]
+        } else {
+            $Target[$key] = $Source[$key]
+        }
+    }
+}
+
 function Write-JsonSettingsFile {
     # Writes $Settings as JSON unless the file already holds the same content
     # (compared semantically, so formatting-only differences never trigger a write).

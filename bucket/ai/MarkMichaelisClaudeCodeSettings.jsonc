@@ -1,13 +1,33 @@
 {
   // Applied by Import-ClaudeCodeSettings, the Claude Code CLI ConfigScript (#412).
-  // Re-applied on every install and update: keys under "settings" are set in
-  // ~/.claude/settings.json; every other key there is kept. The tab-session hook
-  // (SessionStart/SessionEnd) is added once, next to any existing hooks.
+  // Re-applied on every install and update: keys under "settings" are merged into
+  // ~/.claude/settings.json. Where both sides are objects the merge goes down a level,
+  // so a PC's own plugins, marketplaces, and other keys are kept. The tab-session hook
+  // (SessionStart/SessionEnd) is added once, next to any existing hooks. Then, through
+  // the claude CLI, each marketplace below is added at its branch and each enabled
+  // plugin is installed, when they are not already (#610).
   "settings": {
     // Colored band behind your own prompts (MarkMichaelisClaudePromptSpotlightTheme.jsonc).
     "theme": "custom:prompt-spotlight",
     // Plain-language replies: You asked / Result / Assumptions / Needs you
     // (MarkMichaelisClaudeOutcomesNotCode.md).
-    "outputStyle": "Outcomes, not code"
+    "outputStyle": "Outcomes, not code",
+    // The IntelliSDLC.ai plugin: the global working rules (SessionStart) and the
+    // intellisdlc:* skills.
+    "enabledPlugins": {
+      "intellisdlc@intellisdlc-ai": true
+    },
+    "extraKnownMarketplaces": {
+      "intellisdlc-ai": {
+        // A deploy of IntelliSDLC.ai moves the "deployed" branch
+        // (IntelliTect-Samples/IntelliSDLC.ai#621); autoUpdate brings it to this PC.
+        "source": {
+          "source": "github",
+          "repo": "IntelliTect-Samples/IntelliSDLC.ai",
+          "ref": "deployed"
+        },
+        "autoUpdate": true
+      }
+    }
   }
 }
