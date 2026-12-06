@@ -538,7 +538,7 @@ function Install-SshOwnerAccess {
     # Elevated, the file was read rather than a sign-in tried: prove the key
     # actually signs in (sshd running, access list accepted, host key known).
     if ((Test-IsElevated) -and -not (Test-SshSignIn -Account $account -Computer $computer -KeyPath $paths.Key)) {
-        throw "SSH owner access: the shared key is trusted in administrators_authorized_keys, but signing in as $account still fails. Check that sshd is running and see why with: ssh -v -o BatchMode=yes -i `"$($paths.Key)`" -l $account localhost exit"
+        throw "SSH owner access: the shared key is trusted in administrators_authorized_keys, but signing in as $account still fails. Check that sshd is running and see why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.Key)`" -l $account localhost exit"
     }
 
     $missing = @()
@@ -600,6 +600,12 @@ function Uninstall-SshOwnerAccess {
         $body = Get-SshKeyBody $_
         -not (($keyBody -and $body -ceq $keyBody) -or ($body -and ($_.Trim() -split '\s+')[-1] -ceq $script:KeyTag))
     })
+    if ($lines.Count -eq 0) {
+        # An empty file left by an interrupted install: nothing to keep.
+        Remove-Item -LiteralPath $keysPath -Force
+        Write-Host "SSH owner access: removed an empty administrators_authorized_keys; nothing else to undo. $keep"
+        return
+    }
     if ($kept.Count -eq $lines.Count) {
         Write-Host "SSH owner access: the shared key is not trusted here; nothing to undo. $keep"
         return
