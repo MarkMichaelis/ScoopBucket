@@ -201,6 +201,8 @@ public static class SshNormalSession
     // PowerShell's -c turns a failing native command's exit code into 1, so
     // a PowerShell command ends with this on a line of its own (a trailing
     // comment can't swallow it): the native code, or 1 for a failed cmdlet.
+    // A failed cmdlet after a failed native command reports the native
+    // command's code; an appended line can't tell which one came last.
     public const string PowerShellExit =
         "exit $(if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })";
 
