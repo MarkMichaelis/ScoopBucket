@@ -25,9 +25,9 @@ function Import-ClaudeCodeSettings {
             enabled plugin that is not installed at user scope. Only when
             ClaudeHome is the folder the CLI uses (CLAUDE_CONFIG_DIR, else
             ~/.claude) and claude is on PATH; when it is not, a warning says
-            so. If the add or an install fails, settings.json is put back as it
-            was and the error is rethrown. A failed update after the add only
-            warns.
+            so. If a CLI step other than the update fails, settings.json is put
+            back as it was and the error is rethrown. A failed update after the
+            add only warns.
 
         The hook runs under Node.js, which Claude Code depends on. The committed
         configuration lives in the bucket, so the ConfigScript in AIAgents.ps1

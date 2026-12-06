@@ -870,8 +870,8 @@ settings files without duplicating entries:
   it), and updates it; and it installs the plugin when it is not installed
   at user scope. The CLI steps run only when `claude` is on PATH (else a
   warning) and the settings folder is the one the CLI uses
-  (`CLAUDE_CONFIG_DIR`, else `~\.claude`). If the add or the install fails,
-  `settings.json` is put back as it was (#610).
+  (`CLAUDE_CONFIG_DIR`, else `~\.claude`). If a CLI step other than the
+  update fails, `settings.json` is put back as it was (#610).
 
 Refresh either with `Update-Package 'Windows Terminal'` or
 `Update-Package 'Claude Code CLI'`.

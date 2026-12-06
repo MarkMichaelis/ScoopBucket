@@ -392,7 +392,7 @@ Describe 'Import-ClaudeCodeSettings' -Tag 'Light', 'Module' {
 
         It 'leaves the CLI alone when claude is not on PATH' {
             # Reading PATH again from the registry would find the real claude.
-            Mock Update-PathFromRegistry -ModuleName MarkMichaelis.ScoopBucket { }
+            Mock Add-MissingRegistryPath -ModuleName MarkMichaelis.ScoopBucket { }
             $stub = ${function:global:claude}
             $savedPath = $env:PATH
             try {
@@ -409,7 +409,7 @@ Describe 'Import-ClaudeCodeSettings' -Tag 'Light', 'Module' {
             }
             $global:ClaudeStub.Calls | Should -BeNullOrEmpty
             (Read-TestJson $script:settings)['extraKnownMarketplaces']['intellisdlc-ai']['source']['ref'] | Should -Be 'deployed'
-            Should -Invoke Update-PathFromRegistry -ModuleName MarkMichaelis.ScoopBucket -Times 1 -Exactly -Because 'a fresh install puts claude on PATH only in the registry'
+            Should -Invoke Add-MissingRegistryPath -ModuleName MarkMichaelis.ScoopBucket -Times 1 -Exactly -Because 'a fresh install puts claude on PATH only in the registry'
         }
 
         It 'changes nothing through the CLI under -WhatIf' {
@@ -438,6 +438,26 @@ Describe 'Merge-JsonSettings' -Tag 'Light', 'Module' {
 
         $target['added']['z'] = 9
         $source['added']['z'] | Should -Be 1 -Because 'an object copied into the target is not shared with the source'
+    }
+}
+
+Describe 'Add-MissingRegistryPath' -Tag 'Light', 'Module' {
+    It 'adds the registry PATH entries this process lacks, keeps its own, and adds nothing twice' {
+        $savedPath = $env:PATH
+        try {
+            $env:PATH = 'C:\only-in-this-process'
+            $machineEntry = @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ })[0]
+
+            & (Get-Module MarkMichaelis.ScoopBucket) { Add-MissingRegistryPath }
+            $once = $env:PATH
+            & (Get-Module MarkMichaelis.ScoopBucket) { Add-MissingRegistryPath }
+
+            ($once -split ';')[0] | Should -Be 'C:\only-in-this-process'
+            $once -split ';' | Should -Contain $machineEntry
+            $env:PATH | Should -Be $once -Because 'a second run finds nothing missing'
+        } finally {
+            $env:PATH = $savedPath
+        }
     }
 }
 
