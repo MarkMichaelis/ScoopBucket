@@ -262,8 +262,8 @@ Describe 'Get-NormalKeyLine / Get-SudoKeyLine' -Tag 'Light' {
         @{ Shell = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' }
     ) {
         Mock Get-SshBinPath { 'C:\ProgramData\ssh\bin' }
-        $want = $Shell
-        Mock Get-SshDefaultShell -MockWith ({ $want }.GetNewClosure())
+        $script:wantShell = $Shell
+        Mock Get-SshDefaultShell { $script:wantShell }
         Get-NormalKeyLine $script:KeyBody |
             Should -Be "command=`"& 'C:\ProgramData\ssh\bin\SshNormalSession.exe'; exit `$(if (`$null -eq `$LASTEXITCODE) { 255 } else { `$LASTEXITCODE })`" $script:KeyBody MarkMichaelis-Dropbox-shared"
     }
@@ -513,6 +513,17 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
 
         { Install-SshOwnerAccess } | Should -Not -Throw
         Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*exit code does not come back*'exit 7'*" }
+    }
+
+    It 'does not blame exit codes when ssh itself fails' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @($script:sudoLine, $script:normalLine)
+        Mock Test-IsElevated { $true }
+        Mock Test-SshExitCode { $null }
+        Mock Write-Warning { }
+
+        { Install-SshOwnerAccess } | Should -Not -Throw
+        Should -Invoke Write-Warning -Times 0 -Exactly -ParameterFilter { $Message -like '*exit code does not come back*' }
     }
 
     It 'warns when sudo does not run elevated from a non-elevated session' {

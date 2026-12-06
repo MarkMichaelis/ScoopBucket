@@ -606,16 +606,19 @@ function Test-SshExitCode {
     <#
     .SYNOPSIS
         Whether a command's exit code comes back through an SSH session as
-        the account with this key.
+        the account with this key; $null when ssh itself fails (255), which
+        other checks report.
     #>
     [CmdletBinding()]
-    [OutputType([bool])]
+    [OutputType([System.Nullable[bool]])]
     param(
         [Parameter(Mandatory)][string]$Account,
         [Parameter(Mandatory)][string]$Computer,
         [Parameter(Mandatory)][string]$KeyPath
     )
-    return (Invoke-SshAsAccount -Account $Account -Computer $Computer -KeyPath $KeyPath -Script 'exit 7').ExitCode -eq 7
+    $code = (Invoke-SshAsAccount -Account $Account -Computer $Computer -KeyPath $KeyPath -Script 'exit 7').ExitCode
+    if ($code -eq 255) { return $null }
+    return $code -eq 7
 }
 
 function Get-SudoKeyLine {
@@ -1062,8 +1065,7 @@ function Install-SshOwnerAccess {
         # Unelevated, the key file cannot be read: sign in with each key and
         # see what kind of session it opens.
         if (-not $hasSudoKey -or (Get-SshSessionElevation @ssh -KeyPath $paths.SudoKey) -ne $true) { $changes.Add('TrustSudoKey') }
-        # A non-elevated shared key that loses exit codes has an old line.
-        if ((Get-SshSessionElevation @ssh -KeyPath $paths.Key) -ne $false -or -not (Test-SshExitCode @ssh -KeyPath $paths.Key)) { $changes.Add('NormalKey') }
+        if ((Get-SshSessionElevation @ssh -KeyPath $paths.Key) -ne $false) { $changes.Add('NormalKey') }
     }
     $needsElevation = @($changes | Where-Object { $_ -notin @('ConfigEntry', 'SudoKeyPair') })
     if ($needsElevation) { Assert-ElevatedForChange -Change $needsElevation -Command 'sudo scoop install MarkMichaelis/SshOwnerAccess' }
@@ -1116,11 +1118,12 @@ function Install-SshOwnerAccess {
     }
 
     $warned = $false
+    # Every run, so a PC with an older shared-key line hears about it.
+    if ((Test-SshExitCode @ssh -KeyPath $paths.Key) -eq $false) {
+        $warned = $true
+        Write-Warning "SSH owner access: in an SSH session as $account, a command's exit code does not come back (ssh $($computer.ToLowerInvariant()) 'exit 7' should end with 7). Install this again elevated (sudo scoop install MarkMichaelis/SshOwnerAccess); if that does not fix it, check the shared key's command= line in administrators_authorized_keys against sshd's DefaultShell."
+    }
     if ($changes.Count -or $elevated) {
-        if (-not (Test-SshExitCode @ssh -KeyPath $paths.Key)) {
-            $warned = $true
-            Write-Warning "SSH owner access: in an SSH session as $account, a command's exit code does not come back (ssh $($computer.ToLowerInvariant()) 'exit 7' should end with 7). Check the shared key's command= line in administrators_authorized_keys against sshd's DefaultShell, then install this again."
-        }
         if (-not (Test-SudoFromNormalSession @ssh -KeyPath $paths.Key)) {
             $warned = $true
             Write-Warning "SSH owner access: in a non-elevated SSH session as $account, sudo did not run elevated. Check that $account can read $(Get-SudoKeyCopyPath $account) and that only SYSTEM, Administrators and $account have access to it, then install this again."
