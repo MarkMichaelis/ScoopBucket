@@ -231,12 +231,13 @@ treated as user state the scripts provision but never overwrite wholesale.
   2.7x, so keep it under about 3,000 characters; copy a longer script with
   `scp` and run `pwsh -File`. Observed: run `pwsh -OutputFormat Text`, or
   warnings and errors come back as CLIXML.
-- Do not put `enabledPlugins`, `extraKnownMarketplaces` or `permissions` in the
-  Claude Code settings config until #610 lands: `Import-ClaudeCodeSettings`
-  replaces each top-level key whole, so a PC's own entries would be erased. Its
-  settings reach Windows only.
+- Note: since #610, `Import-ClaudeCodeSettings` merges the committed Claude Code
+  settings into a PC's settings one level down, so the PC's own plugins,
+  marketplaces and other keys stay. A committed value always wins. Its settings
+  reach Windows only; a Linux machine needs its own copy.
 - Note: observed with Claude Code CLI 2.1.332 (re-check on newer versions):
   after `ref` is added to a marketplace's settings entry, `claude plugin
   marketplace update` reports "not found"; `claude plugin marketplace add
   <owner>/<repo>#<ref>` re-registers it but drops `autoUpdate` from the entry,
-  so set it again.
+  so set it again. `Import-ClaudeCodeSettings` does both steps; this matters
+  only for a manual change.
