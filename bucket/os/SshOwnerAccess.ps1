@@ -650,14 +650,21 @@ function New-SudoKeyPair {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$Account
     )
-    & ssh-keygen.exe -q -t ed25519 -N '' -C $script:SudoKeyTag -f $Path
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$Path.pub" -PathType Leaf)) {
-        throw "SSH owner access: ssh-keygen could not create the sudo key $Path (exit code $LASTEXITCODE)."
+    # Through ArgumentList, so the empty passphrase reaches ssh-keygen as an
+    # argument on every PowerShell 7 (7.0-7.2 drop an empty native one).
+    $start = [Diagnostics.ProcessStartInfo]::new('ssh-keygen.exe')
+    foreach ($arg in @('-q', '-t', 'ed25519', '-N', '', '-C', $script:SudoKeyTag, '-f', $Path)) { $start.ArgumentList.Add($arg) }
+    $start.UseShellExecute = $false
+    $process = [Diagnostics.Process]::Start($start)
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$Path.pub" -PathType Leaf)) {
+        throw "SSH owner access: ssh-keygen could not create the sudo key $Path (exit code $($process.ExitCode))."
     }
     # Made by an elevated session, the key can end up readable only through
     # Administrators, which a non-elevated session cannot use: sudo runs
     # from one, so the account reads the key in its own right.
-    $null = & icacls.exe $Path /grant "$($env:COMPUTERNAME)\$($Account):(R)"
+    $principal = if ($Account -match '[\\@]') { $Account } else { "$($env:COMPUTERNAME)\$Account" }
+    $null = & icacls.exe $Path /grant "$($principal):(R)"
     if ($LASTEXITCODE -ne 0) { Write-Warning "SSH owner access: could not let $Account read $Path (icacls exit code $LASTEXITCODE); sudo may not work until it can." }
 }
 
@@ -751,11 +758,20 @@ function Install-SshBin {
         $exe = Join-Path $bin "$script:LauncherName.exe"
         Get-ChildItem -LiteralPath $bin -Filter "$script:LauncherName.exe.old-*" -ErrorAction SilentlyContinue |
             Remove-Item -Force -ErrorAction SilentlyContinue
+        $aside = $null
         if (Test-Path -LiteralPath $exe) {
-            Rename-Item -LiteralPath $exe -NewName "$script:LauncherName.exe.old-$([DateTime]::UtcNow.Ticks)"
+            $aside = "$script:LauncherName.exe.old-$([DateTime]::UtcNow.Ticks)"
+            Rename-Item -LiteralPath $exe -NewName $aside
         }
-        # Copy, not move: a copy takes the bin folder's access list.
-        Copy-Item -LiteralPath $built -Destination $exe
+        try {
+            # Copy, not move: a copy takes the bin folder's access list.
+            Copy-Item -LiteralPath $built -Destination $exe -ErrorAction Stop
+        } catch {
+            # The shared key's forced command names this file: put the
+            # working one back rather than leave it missing.
+            if ($aside) { Rename-Item -LiteralPath (Join-Path $bin $aside) -NewName "$script:LauncherName.exe" -ErrorAction SilentlyContinue }
+            throw
+        }
         Copy-Item -LiteralPath $source.Sudo -Destination (Join-Path $bin 'SshSudo.ps1') -Force
         Set-Content -LiteralPath (Join-Path $bin "$script:LauncherName.sha256") -Value (Get-FileHashText $source.Launcher) -NoNewline
     } finally {
@@ -1012,7 +1028,13 @@ function Uninstall-SshOwnerAccess {
     $hasBin = Test-Path -LiteralPath $bin
     $profilePath = Get-SudoProfilePath
     $profileText = if (Test-Path -LiteralPath $profilePath -PathType Leaf) { [IO.File]::ReadAllText($profilePath) } else { '' }
-    $hasProfile = (Update-TextBlock -Text $profileText -Block @() -Begin $script:ProfileBegin -End $script:ProfileEnd) -ne $profileText
+    $hasProfile = try {
+        (Update-TextBlock -Text $profileText -Block @() -Begin $script:ProfileBegin -End $script:ProfileEnd) -ne $profileText
+    } catch {
+        # A damaged block must not stop the keys from being revoked.
+        Write-Warning "$($_.Exception.Message) The sudo profile block in $profilePath was left alone."
+        $false
+    }
     if (-not ($hasKeys -or $hasBin -or $hasProfile)) {
         Write-Host "SSH owner access: nothing to undo. $keep"
         return

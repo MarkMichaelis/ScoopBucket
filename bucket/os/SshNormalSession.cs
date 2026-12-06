@@ -119,12 +119,26 @@ public static class SshNormalSession
         return Path.GetFileName(shell).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase) ? "/c" : "-c";
     }
 
+    // The program of a command line: up to the closing quote when it starts
+    // with one, else up to the first space.
+    static string FirstToken(string commandLine)
+    {
+        string text = commandLine.Trim();
+        if (text.StartsWith("\""))
+        {
+            int end = text.IndexOf('"', 1);
+            return end > 0 ? text.Substring(1, end - 1) : text.Trim('"');
+        }
+        int space = text.IndexOfAny(new char[] { ' ', '\t' });
+        return space > 0 ? text.Substring(0, space) : text;
+    }
+
     // Whether sshd is starting the sftp subsystem: sshd_config's
     // 'Subsystem sftp sftp-server.exe' (or internal-sftp) arrives as the
     // original command.
     public static bool IsSftp(string original)
     {
-        string text = original.Trim().Trim('"');
+        string text = FirstToken(original);
         if (text.Equals("internal-sftp", StringComparison.OrdinalIgnoreCase)) return true;
         string name;
         try { name = Path.GetFileName(text); } catch (ArgumentException) { return false; }
@@ -136,7 +150,7 @@ public static class SshNormalSession
     // to the running sshd service, the Windows feature's or the MSI's copy.
     static string SftpServer(string original)
     {
-        string text = original.Trim().Trim('"');
+        string text = FirstToken(original);
         if (Path.IsPathRooted(text) && File.Exists(text)) return text;
         string[] folders = new string[] {
             SshdFolder(),
