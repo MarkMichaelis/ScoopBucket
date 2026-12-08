@@ -195,6 +195,24 @@ administrator window:
 scoop install MarkMichaelis/EnableSudo
 ```
 
+#### Installing from a normal (non-admin) window
+
+`Install-Package` elevates only what needs it (#630). From an elevated window
+it installs everything in place, as always. From a normal window it first
+lists the packages that need admin -- machine-wide scoop and winget installs,
+Chocolatey, and bare bucket manifests -- and asks once:
+
+- **Y** (default): installs those first in one elevated run (inline `sudo`
+  in the same window when it is on; otherwise it offers to turn sudo on, or
+  opens one admin window), then installs the rest in this window, and shows one
+  summary.
+- **S**: skips them and installs the rest.
+- **N**: installs nothing.
+
+A non-interactive session, or an SSH session that is not elevated, never asks:
+it stops before installing anything and says how to run it elevated. `-DryRun`
+lists the admin packages without asking.
+
 #### Make the module available on any machine (opt-in)
 
 The bare `Install-Package <name>` wrapper only wins the name clash with

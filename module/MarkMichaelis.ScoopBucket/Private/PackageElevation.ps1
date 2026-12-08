@@ -1,0 +1,345 @@
+# Elevate only the admin steps of an Install-Package run (#630).
+#
+# From an elevated window nothing here runs: the install proceeds as before.
+# From a normal window, Install-Package splits its plan into:
+#   - admin items: machine-wide engine installs (scoop -g, winget --scope
+#     machine, choco) and bare bucket manifests. They run first, in ONE
+#     elevated child process (inline Windows sudo, else an admin window), so
+#     there is one Windows prompt for the whole batch.
+#   - user items: everything else, which then runs in the current window.
+# A non-interactive or SSH session never prompts: it stops before installing
+# anything and says how to run the admin part.
+
+function Test-PackageNeedsAdmin {
+    <#
+    .SYNOPSIS
+        Whether installing this package needs an elevated (admin) process.
+    .DESCRIPTION
+        scoop and winget at 'global'/'machine' scope (the default) install
+        machine-wide; Chocolatey always does. The Microsoft Store, per-user
+        scope, npm global, dotnet tools and custom installers do not.
+    #>
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][object]$Package)
+
+    $scope = if ($Package.Scope) { [string]$Package.Scope } else { 'global' }
+    switch ([string]$Package.Installer) {
+        'choco'  { return $true }
+        'scoop'  { return $scope -ne 'user' }
+        'winget' { return ([string]$Package.Source -ne 'msstore') -and $scope -ne 'user' }
+        default  { return $false }
+    }
+}
+
+function Get-ElevationContext {
+    <#
+    .SYNOPSIS
+        Facts about this session that decide how (and whether) to elevate.
+        Wrapped so tests can mock it.
+    #>
+    [OutputType([pscustomobject])]
+    param()
+
+    $sudoPath = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\sudo.exe' } else { $null }
+    $hasSudo = [bool]($sudoPath -and (Test-Path -LiteralPath $sudoPath))
+    $sudoMode = $null
+    if ($hasSudo) {
+        $sudoMode = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name Enabled -ErrorAction Ignore).Enabled
+    }
+    [pscustomobject]@{
+        Elevated    = [bool](Test-IsElevated)
+        Interactive = [bool](Test-PickerInteractive)
+        Ssh         = [bool]($env:SSH_CONNECTION -or $env:SSH_CLIENT)
+        SudoPath    = if ($hasSudo) { $sudoPath } else { $null }
+        # sudo.exe's mode: 0 off, 1 new window, 2 input disabled, 3 inline.
+        SudoMode    = if ($null -ne $sudoMode) { [int]$sudoMode } else { $null }
+        PwshPath    = (Get-Process -Id $PID).Path
+    }
+}
+
+function Split-InstallPlanByElevation {
+    <#
+    .SYNOPSIS
+        Split an Install-Package plan into an admin batch and a user batch.
+    .DESCRIPTION
+        Each bundle entry's dependency closure (Resolve-PackageOrder) is
+        classified with Test-PackageNeedsAdmin. A user package that an admin
+        package depends on joins the admin batch, so the elevated child never
+        waits on the second batch. Bare manifests always go to the admin
+        batch: they are scripts that commonly change machine state, and the
+        bucket's own notes say to install them elevated.
+
+        Returns:
+          Admin   - Entries (BundlePath, Bundle, Names, Skip), First and
+                    Manifests for the elevated child; Labels for the prompt.
+          User    - Entries and Manifests to run in this window.
+          Total   - the number of packages and manifests in the plan.
+    #>
+    [OutputType([pscustomobject])]
+    param(
+        [object[]]$Entry = @(),
+        [string[]]$Manifest = @(),
+        [string[]]$First = @()
+    )
+
+    $adminEntries = [System.Collections.Generic.List[object]]::new()
+    $userEntries  = [System.Collections.Generic.List[object]]::new()
+    $labels       = [System.Collections.Generic.List[string]]::new()
+    $total = 0
+
+    foreach ($e in @($Entry | Where-Object { $_ })) {
+        $pkgs = @($e.Packages)
+        $names = @($e.Names | Where-Object { $_ })
+        $skip = @($e.Skip | Where-Object { $_ })
+        $orderArgs = @{ Packages = $pkgs }
+        if ($names.Count) { $orderArgs['Name'] = $names }
+        if ($skip.Count) { $orderArgs['Skip'] = $skip }
+        $ordered = @(Resolve-PackageOrder @orderArgs)
+        $total += $ordered.Count
+
+        $byName = @{}
+        foreach ($p in $ordered) { $byName[$p.Name] = $p }
+        $admin = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $queue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($p in $ordered) { if (Test-PackageNeedsAdmin -Package $p) { $queue.Enqueue($p.Name) } }
+        while ($queue.Count -gt 0) {
+            $cur = $queue.Dequeue()
+            if (-not $admin.Add($cur)) { continue }
+            foreach ($dep in @($byName[$cur].DependsOn) + @($byName[$cur].Companions)) {
+                if ($dep -and $byName.ContainsKey($dep)) { $queue.Enqueue($dep) }
+            }
+        }
+
+        $adminNames = @($ordered | Where-Object { $admin.Contains($_.Name) } | ForEach-Object Name)
+        $userNames  = @($ordered | Where-Object { -not $admin.Contains($_.Name) } | ForEach-Object Name)
+        if ($adminNames.Count) {
+            # Name exactly the admin packages; skip the rest of the closure.
+            $adminEntries.Add([pscustomobject]@{
+                BundlePath = $e.BundlePath; Bundle = $e.Bundle
+                Names = $adminNames; Skip = @($skip) + $userNames
+            })
+            foreach ($n in $adminNames) { $labels.Add($n) }
+        }
+        if ($userNames.Count) {
+            $userEntries.Add([pscustomobject]@{
+                BundlePath = $e.BundlePath; Bundle = $e.Bundle
+                Names = $userNames; Skip = @($skip) + $adminNames
+            })
+        }
+    }
+
+    $manifests = @($Manifest | Where-Object { $_ })
+    $total += $manifests.Count
+    foreach ($m in $manifests) { $labels.Add($m) }
+
+    [pscustomobject]@{
+        Admin = [pscustomobject]@{
+            Entries   = $adminEntries.ToArray()
+            First     = @($manifests | Where-Object { $First -contains $_ })
+            Manifests = @($manifests | Where-Object { $First -notcontains $_ })
+            Labels    = $labels.ToArray()
+        }
+        User = [pscustomobject]@{
+            Entries   = $userEntries.ToArray()
+            Manifests = @()
+        }
+        Total = $total
+    }
+}
+
+function Read-ElevationChoice {
+    <#
+    .SYNOPSIS
+        Ask once how to handle the packages that need admin: Elevate, Skip
+        or Cancel. Never prompts in a session that cannot answer.
+    #>
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [Parameter(Mandatory)][string[]]$Label,
+        [Parameter(Mandatory)][int]$Total
+    )
+
+    $list = $Label -join ', '
+    if ($Context.Ssh) {
+        throw "Install-Package: $($Label.Count) of $Total packages need admin ($list), and this SSH session is not elevated. Windows cannot show its admin prompt over SSH. Run 'sudo' for an elevated shell (or reconnect with the sudo key) and run the same Install-Package command there. Nothing was installed."
+    }
+    if (-not $Context.Interactive) {
+        throw "Install-Package: $($Label.Count) of $Total packages need admin ($list), and this session is neither elevated nor interactive, so it cannot ask. Run it from an elevated shell, for example: sudo pwsh -NoProfile -Command `"Install-Package -Name ...`". Nothing was installed."
+    }
+
+    Write-Host ''
+    Write-Host "$($Label.Count) of $Total packages need admin: $list."
+    while ($true) {
+        $answer = Read-Host '[Y] Elevate for these (one Windows prompt)  [S] Skip them  [N] Cancel  (default Y)'
+        switch -Regex ([string]$answer) {
+            '^\s*$|^\s*[Yy]' { return 'Elevate' }
+            '^\s*[Ss]'       { return 'Skip' }
+            '^\s*[Nn]'       { return 'Cancel' }
+        }
+    }
+}
+
+function Enable-InlineSudo {
+    <#
+    .SYNOPSIS
+        Offer to turn Windows sudo on in inline mode; return whether it is on.
+        One Windows prompt. A declined or cancelled offer returns $false.
+    #>
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][pscustomobject]$Context)
+
+    $answer = Read-Host "Windows sudo is off, so the admin part would open in a separate window. Turn sudo on (inline mode) so it runs in this window? [Y/n]"
+    if ($answer -and $answer -notmatch '^\s*[Yy]') { return $false }
+    try {
+        $p = Start-Process -FilePath $Context.SudoPath -ArgumentList 'config --enable normal' -Verb RunAs -Wait -PassThru -ErrorAction Stop
+        if ($p.ExitCode -ne 0) { return $false }
+    } catch {
+        Write-Warning "Install-Package: sudo was not turned on ($($_.Exception.Message))."
+        return $false
+    }
+    $mode = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name Enabled -ErrorAction Ignore).Enabled
+    return ([int]$mode -eq 3)
+}
+
+function Invoke-ElevatedProcess {
+    <#
+    .SYNOPSIS
+        Run a pwsh -EncodedCommand elevated: through inline sudo in this
+        window when -UseSudo, otherwise in a separate admin window. Returns
+        the exit code. Wrapped so tests can mock it.
+    #>
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [Parameter(Mandatory)][string]$EncodedCommand,
+        [switch]$UseSudo
+    )
+
+    if ($UseSudo) {
+        & $Context.SudoPath $Context.PwshPath -NoProfile -EncodedCommand $EncodedCommand
+        return [int]$LASTEXITCODE
+    }
+    try {
+        $p = Start-Process -FilePath $Context.PwshPath -ArgumentList @('-NoProfile', '-EncodedCommand', $EncodedCommand) -Verb RunAs -Wait -PassThru -ErrorAction Stop
+        return [int]$p.ExitCode
+    } catch {
+        # A cancelled Windows prompt throws here.
+        Write-Warning "Install-Package: the admin window did not start ($($_.Exception.Message))."
+        return 1223
+    }
+}
+
+function Invoke-ElevatedInstallBatch {
+    <#
+    .SYNOPSIS
+        Run the admin batch in one elevated child and return its results as
+        [PackageResult] rows. A child that did not finish (cancelled prompt,
+        crash) yields a Failed row per admin item.
+    #>
+    [OutputType([PackageResult])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [Parameter(Mandatory)][pscustomobject]$Admin,
+        [string]$BucketPath,
+        [switch]$NoUpgrade,
+        [switch]$SkipCompletion
+    )
+
+    $work = Join-Path ([System.IO.Path]::GetTempPath()) ("ScoopBucket-elevate-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $specPath = Join-Path $work 'spec.xml'
+    $resultPath = Join-Path $work 'result.xml'
+    $logPath = Join-Path $work 'transcript.txt'
+    [pscustomobject]@{
+        Entries        = $Admin.Entries
+        First          = $Admin.First
+        Manifests      = $Admin.Manifests
+        BucketPath     = $BucketPath
+        NoUpgrade      = [bool]$NoUpgrade
+        SkipCompletion = [bool]$SkipCompletion
+    } | Export-Clixml -LiteralPath $specPath
+
+    $useSudo = $Context.SudoPath -and $Context.SudoMode -eq 3
+    if (-not $useSudo -and $Context.SudoPath) {
+        $useSudo = Enable-InlineSudo -Context $Context
+    }
+
+    $modulePath = $ExecutionContext.SessionState.Module.Path
+    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+    $transcript = if ($useSudo) { '' } else { "Start-Transcript -LiteralPath $(& $q $logPath) | Out-Null; " }
+    $command = "`$ErrorActionPreference = 'Stop'; $transcript" +
+        "Import-Module $(& $q $modulePath) -Force; " +
+        "& (Get-Module MarkMichaelis.ScoopBucket) { param(`$s, `$r) Invoke-InstallSpec -SpecPath `$s -ResultPath `$r } $(& $q $specPath) $(& $q $resultPath); " +
+        "exit 0"
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+
+    Write-Host ''
+    Write-Host "Install-Package: installing the admin packages elevated ($(if ($useSudo) { 'sudo, this window' } else { 'separate admin window' }))..."
+    $exit = Invoke-ElevatedProcess -Context $Context -EncodedCommand $encoded -UseSudo:$useSudo
+    if (-not $useSudo -and (Test-Path -LiteralPath $logPath)) {
+        Get-Content -LiteralPath $logPath | Write-Host
+    }
+
+    $rows = @()
+    if (Test-Path -LiteralPath $resultPath) {
+        $rows = @(Import-Clixml -LiteralPath $resultPath | ForEach-Object {
+            [PackageResult]@{
+                Operation = $_.Operation; Status = $_.Status; Name = $_.Name
+                Installer = $_.Installer; Scope = $_.Scope; Id = $_.Id; Bundle = $_.Bundle
+                VersionFrom = $_.VersionFrom; VersionTo = $_.VersionTo; Reason = $_.Reason
+            }
+        })
+    } else {
+        $why = if ($exit -eq 1223) { 'the Windows admin prompt was cancelled' } else { "the elevated run did not finish (exit code $exit)" }
+        foreach ($label in $Admin.Labels) {
+            $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not installed: $why."
+        }
+    }
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
+    return $rows
+}
+
+function Invoke-InstallSpec {
+    <#
+    .SYNOPSIS
+        The elevated child's side: install the admin batch and save every
+        result row for the parent window.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$SpecPath,
+        [Parameter(Mandatory)][string]$ResultPath
+    )
+
+    $spec = Import-Clixml -LiteralPath $SpecPath
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $common = @{ NoUpgrade = [bool]$spec.NoUpgrade; SkipCompletion = [bool]$spec.SkipCompletion; IncludeUnchanged = $true; ErrorAction = 'Continue' }
+    if ($spec.BucketPath) { $common['BucketPath'] = $spec.BucketPath }
+
+    $runManifests = {
+        param([string[]]$Names)
+        if (@($Names | Where-Object { $_ }).Count -eq 0) { return }
+        try {
+            foreach ($r in @(Install-Package -Name $Names @common)) { $rows.Add($r) }
+        } catch {
+            foreach ($n in $Names) { $rows.Add((New-BundleDispatchFailure -Bundle '(manifest)' -Name $n -Message $_.Exception.Message)) }
+        }
+    }
+
+    . $runManifests @($spec.First)
+    foreach ($e in @($spec.Entries)) {
+        try {
+            $pkgs = @(Get-BundlePackageObjects -BundlePath $e.BundlePath)
+            foreach ($r in @(Invoke-PackageInstall -Packages $pkgs -Bundle $e.Bundle -Name @($e.Names) -Skip @($e.Skip) `
+                        -NoUpgrade:$common.NoUpgrade -SkipCompletion:$common.SkipCompletion -ErrorAction Continue)) {
+                $rows.Add($r)
+            }
+        } catch {
+            $rows.Add((New-BundleDispatchFailure -Bundle $e.Bundle -Message $_.Exception.Message))
+        }
+    }
+    . $runManifests @($spec.Manifests)
+
+    $rows | Select-Object Operation, Status, Name, Installer, Scope, Id, Bundle, VersionFrom, VersionTo, Reason |
+        Export-Clixml -LiteralPath $ResultPath
+}

@@ -276,6 +276,76 @@ function Install-Package {
         }
     }
 
+    # --- Elevate only the admin steps (#630) --------------------------------
+    # An elevated window installs everything in place, as before. A normal
+    # window splits the plan: admin packages first, in one elevated child (one
+    # Windows prompt), then the rest here. Completion still imports for every
+    # package that was installed, in either batch.
+    $completionByBundle = @($byBundle.Values)
+    $completionFullBundles = @($fullBundles)
+    $elevation = Get-ElevationContext
+    if (-not $elevation.Elevated) {
+        $split = $null
+        try {
+            $planEntries = @(foreach ($entry in $byBundle.Values) {
+                $pkgObjects = @(Get-BundlePackageObjects -BundlePath $entry.BundlePath)
+                $entrySkip = if ($entry.PSObject.Properties['Skip'] -or ($entry -is [hashtable] -and $entry.ContainsKey('Skip'))) {
+                    @($entry.Skip | Where-Object { $_ })
+                } else {
+                    @(Get-OptionalCompanionSkip -Packages $pkgObjects -Name @($entry.Names))
+                }
+                [pscustomobject]@{ BundlePath = $entry.BundlePath; Bundle = $entry.Bundle; Names = @($entry.Names); Skip = $entrySkip; Packages = $pkgObjects }
+            }) + @(foreach ($b in $fullBundles) {
+                $pkgObjects = @(Get-BundlePackageObjects -BundlePath $b.BundlePath)
+                [pscustomobject]@{ BundlePath = $b.BundlePath; Bundle = $b.Bundle; Names = @($pkgObjects | ForEach-Object Name); Skip = @(); Packages = $pkgObjects }
+            })
+            $split = Split-InstallPlanByElevation -Entry $planEntries -Manifest @($manifestNames) -First $firstManifests
+        } catch [System.Management.Automation.PipelineStoppedException] {
+            throw
+        } catch {
+            Write-Warning "Install-Package: could not work out which packages need admin ($($_.Exception.Message)); installing without elevation, so admin installs may fail."
+        }
+
+        if ($split -and @($split.Admin.Labels).Count -gt 0) {
+            if ($isWhatIf) {
+                Write-Host "Install-Package: these need admin, so a real run from this window elevates them first (one Windows prompt): $(@($split.Admin.Labels) -join ', ')"
+            } else {
+                $choice = Read-ElevationChoice -Context $elevation -Label @($split.Admin.Labels) -Total $split.Total
+                if ($choice -eq 'Cancel') {
+                    Write-Host 'Install-Package: cancelled; nothing was installed.'
+                    return
+                }
+                if ($choice -eq 'Elevate') {
+                    foreach ($row in @(Invoke-ElevatedInstallBatch -Context $elevation -Admin $split.Admin `
+                                -BucketPath $BucketPath -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion)) {
+                        $results.Add($row)
+                        if ($row.Status -eq 'Failed') {
+                            $errRec = if ($row.Error) { $row.Error } else {
+                                [System.Management.Automation.ErrorRecord]::new(
+                                    [System.Exception]::new("$($row.Name): $($row.Reason)"), 'PackageInstallFailed',
+                                    [System.Management.Automation.ErrorCategory]::NotInstalled, $row.Name)
+                            }
+                            $pkgErrors.Add($errRec)
+                            $PSCmdlet.WriteError($errRec)
+                        }
+                    }
+                } else {
+                    foreach ($label in @($split.Admin.Labels)) {
+                        $results.Add([PackageResult]@{ Operation = 'Install'; Status = 'Skipped'; Name = $label; Reason = 'needs admin; skipped at the prompt' })
+                    }
+                    $completionByBundle = @($split.User.Entries)
+                    $completionFullBundles = @()
+                }
+                # The rest of this run installs the user packages only.
+                $byBundle = @{}
+                foreach ($u in @($split.User.Entries)) { $byBundle[$u.BundlePath] = $u }
+                $fullBundles = New-Object System.Collections.Generic.List[object]
+                $manifestNames = New-Object System.Collections.Generic.List[string]
+                $firstManifests = @()
+            }
+        }
+    }
+
     # Bare manifests (dispatch (c) below) run in two passes: the ones the
     # picker's plan needs before anything else (Chocolatey, which the choco
     # packages install with, #559), then the rest after the bundles.
@@ -561,7 +631,7 @@ function Install-Package {
         # Import-PackageCompletion only reads property names off the
         # objects, so PSCustomObject works fine downstream.
         $packagesToImport = New-Object System.Collections.Generic.List[object]
-        foreach ($entry in $byBundle.Values) {
+        foreach ($entry in $completionByBundle) {
             foreach ($b in $bundles) {
                 if ($b.BundlePath -ne $entry.BundlePath) { continue }
                 foreach ($p in $b.Packages) {
@@ -571,7 +641,7 @@ function Install-Package {
                 }
             }
         }
-        foreach ($b in $fullBundles) {
+        foreach ($b in $completionFullBundles) {
             foreach ($p in $b.Packages) {
                 if ($p.Completion -ne 'none') { [void]$packagesToImport.Add($p) }
             }
