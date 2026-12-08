@@ -1,5 +1,6 @@
 {
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+    "##": "picker: personal (set up for the bucket's owner; see #628)",
     "homepage": "https://github.com/MarkMichaelis/ScoopBucket",
     "description": "Opt-in: make this PC reachable over SSH from your other PCs, signing in as a local administrator account with the keys and config shared through Dropbox ($env:Data\\Profile\\.ssh). Sessions start non-elevated; sudo in a session elevates. Work (Entra) accounts cannot sign in with a key. Idempotent; uninstalling stops trusting the keys.",
     "notes": [

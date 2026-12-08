@@ -162,8 +162,18 @@ function New-PickerState {
         }
     }
 
+    # Items set up for the bucket's owner (#628): drawn in their own color,
+    # toggled together with m, and off by default where $env:Data -- the
+    # owner's synced folder they read from -- is not set.
+    $personal = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
+    foreach ($leaf in $leaves.Values) {
+        if ($leaf.PSObject.Properties['Personal'] -and $leaf.Personal) { [void]$personal.Add($leaf.Identity) }
+    }
+
     $state = [pscustomobject]@{
         Catalog     = $Catalog
+        Personal    = $personal
+        HasData     = [bool]$env:Data
         Always      = $always
         Companions  = $companions
         CompanionOf = $companionOf
@@ -178,12 +188,13 @@ function New-PickerState {
         Cursor      = 0
         Top         = 0
         ReviewTop   = 0
+        ReviewOpened = [DateTime]::MinValue
         Cycle       = $null
         TopGroups   = $topGroups
         RootNames   = $rootNames
         Filter      = ''
         Mode        = 'Tree'
-        ShowDetails = $false
+        ShowDetails = $true
     }
     # The list opens one level deep (#625): each top-level group shows its
     # items, and anything below them stays folded until opened.
@@ -321,12 +332,26 @@ function Set-PickerSelection {
             # companion is a default only with a package it accompanies
             # (#563: Visual Studio's Git settings wait for Visual Studio).
             'Defaults' {
-                ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id) -and
-                    -not (Test-PickerInstalledElsewhere -State $State -Identity $id)) -or
-                    ($State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id))
+                ($State.HasData -or -not $State.Personal.Contains($id)) -and (
+                    ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id) -and
+                        -not (Test-PickerInstalledElsewhere -State $State -Identity $id)) -or
+                    ($State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id)))
             }
         }
         if ($on) { [void]$State.Selected.Add($id) }
+    }
+    Update-PickerRequired -State $State
+}
+
+function Switch-PickerPersonal {
+    # m (#628): check every personal item, or clear them all when they are
+    # all checked already. Installed ones stay installed either way.
+    param([Parameter(Mandatory)][object]$State)
+    $all = @($State.Personal)
+    if ($all.Count -eq 0) { return }
+    $allOn = @($all | Where-Object { -not $State.Selected.Contains($_) }).Count -eq 0
+    foreach ($id in $all) {
+        if ($allOn) { [void]$State.Selected.Remove($id) } else { [void]$State.Selected.Add($id) }
     }
     Update-PickerRequired -State $State
 }
@@ -338,6 +363,9 @@ function Get-PickerGroupIds {
     $leaves = if ($State.Filter) { @(Get-PickerShownLeaves -Node $Node -Filter $State.Filter) } else { @(Get-PickerLeaves -Node $Node) }
     @($leaves | ForEach-Object { $_.Identity })
 }
+
+# The color of an item set up for the bucket's owner (#628).
+$script:PickerPersonalColor = 'Magenta'
 
 $script:PickerGroupStepNames = @{
     1 = 'add everything not installed'
@@ -550,26 +578,79 @@ function Get-PickerPlan {
         $byBundle[$o.BundlePath].Names.Add($o.Name)
     }
     $label = { param($id) if ($State.Leaves.ContainsKey($id)) { $State.Leaves[$id].Name } else { ($id -split '\|', 2)[-1] } }
-    $new = [System.Collections.Generic.List[string]]::new()
-    $upgrade = [System.Collections.Generic.List[string]]::new()
-    $kept = [System.Collections.Generic.List[string]]::new()
+    $newIds = [System.Collections.Generic.List[string]]::new()
+    $upgradeIds = [System.Collections.Generic.List[string]]::new()
+    $keptIds = [System.Collections.Generic.List[string]]::new()
     foreach ($id in @($State.Leaves.Keys | Sort-Object)) {
         $installed = Test-PickerInstalled -State $State -Identity $id
         if ($State.Selected.Contains($id)) {
-            if ($installed) { $upgrade.Add((& $label $id)) } else { $new.Add((& $label $id)) }
+            if ($installed) { $upgradeIds.Add($id) } else { $newIds.Add($id) }
         } elseif (($installed -or (Test-PickerInstalledElsewhere -State $State -Identity $id)) -and -not $State.Required.Contains($id)) {
-            $kept.Add((& $label $id))
+            $keptIds.Add($id)
         }
     }
+    $names = { param($ids) @($ids | ForEach-Object { & $label $_ } | Sort-Object) }
     [pscustomobject]@{
-        ByBundle  = $byBundle
-        First     = $first.ToArray()
-        Manifests = $manifests.ToArray()
-        New       = @($new | Sort-Object)
-        Upgrade   = @($upgrade | Sort-Object)
-        Required  = @($State.Required | ForEach-Object { & $label $_ } | Sort-Object)
-        Kept      = @($kept | Sort-Object)
+        ByBundle    = $byBundle
+        First       = $first.ToArray()
+        Manifests   = $manifests.ToArray()
+        New         = & $names $newIds
+        Upgrade     = & $names $upgradeIds
+        Required    = & $names $State.Required
+        Kept        = & $names $keptIds
+        # The same lists by identity, for the review's tree (#628).
+        NewIds      = $newIds.ToArray()
+        UpgradeIds  = $upgradeIds.ToArray()
+        RequiredIds = @($State.Required)
+        KeptIds     = $keptIds.ToArray()
     }
+}
+
+# How long after the review opens, or after an ignored Enter, an Enter is
+# still taken as the opening one held down or pressed twice.
+$script:PickerReviewEnterDelay = [TimeSpan]::FromMilliseconds(700)
+
+function Get-PickerReviewCount {
+    # The items the review installs or updates: new, upgrades, and needed.
+    param([Parameter(Mandatory)][object]$Plan)
+    @($Plan.NewIds).Count + @($Plan.UpgradeIds).Count + @($Plan.RequiredIds).Count
+}
+
+function Get-PickerReviewTree {
+    <#
+    .SYNOPSIS
+        The review's lines for one list of items, laid out as the picker's
+        tree: each item under the groups (and the package) it sits in, shown
+        once, at its first place. Returns @{ Text; Depth; IsItem } records.
+    #>
+    param([Parameter(Mandatory)][object]$State, [string[]]$Identity = @())
+    $want = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Identity), [System.StringComparer]::OrdinalIgnoreCase)
+    $shown = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $walk = {
+        param($nodes, [int]$depth, $onPath)
+        $out = [System.Collections.Generic.List[object]]::new()
+        foreach ($n in $nodes) {
+            if ($onPath -contains $n.Key) { continue }
+            $isItem = $n.Kind -ne 'Group' -and $want.Contains($n.Identity) -and $shown.Add($n.Identity)
+            $under = & $walk @(Get-PickerRowChildren -Node $n) ($depth + 1) (@($onPath) + $n.Key)
+            # A group, or a package not in this list, shows only to hold the
+            # items under it.
+            if ($isItem -or $under.Count -gt 0) {
+                $out.Add([pscustomobject]@{ Text = $n.Name; Depth = $depth; IsItem = $isItem })
+                $out.AddRange([object[]]$under.ToArray())
+            }
+        }
+        , $out
+    }
+    $lines = & $walk $State.Catalog.Roots 0 @()
+    # Anything the tree does not reach still shows, at the top level.
+    foreach ($id in @($want | Sort-Object)) {
+        if ($shown.Add($id)) {
+            $name = if ($State.Leaves.ContainsKey($id)) { $State.Leaves[$id].Name } else { ($id -split '\|', 2)[-1] }
+            $lines.Add([pscustomobject]@{ Text = $name; Depth = 0; IsItem = $true })
+        }
+    }
+    , $lines.ToArray()
 }
 
 function Format-PickerScreen {
@@ -598,33 +679,50 @@ function Format-PickerScreen {
         $plan = Get-PickerPlan -State $State
         $body = [System.Collections.Generic.List[object]]::new()
         $sections = @(
-            @{ Title = 'New installs'; Items = $plan.New; Color = 'Green' }
-            @{ Title = 'Upgrades (installed, checked)'; Items = $plan.Upgrade; Color = 'Cyan' }
-            @{ Title = 'Needed by what you checked'; Items = $plan.Required; Color = 'Yellow' }
-            @{ Title = 'Left as they are (installed, unchecked)'; Items = $plan.Kept; Color = 'DarkGray' }
+            @{ Title = 'New installs'; Items = $plan.NewIds; Color = 'Green' }
+            @{ Title = 'Upgrades (installed, checked)'; Items = $plan.UpgradeIds; Color = 'Cyan' }
+            @{ Title = 'Needed by what you checked'; Items = $plan.RequiredIds; Color = 'Yellow' }
+            @{ Title = 'Left as they are (installed, unchecked)'; Items = $plan.KeptIds; Color = 'DarkGray' }
         )
-        if (@($plan.New).Count + @($plan.Upgrade).Count + @($plan.Required).Count -eq 0) {
+        $count = Get-PickerReviewCount -Plan $plan
+        if ($count -eq 0) {
             $body.Add(@('  Nothing is checked, so nothing will be installed.', 'Yellow'))
         }
         foreach ($s in $sections) {
             if (@($s.Items).Count -eq 0) { continue }
             $body.Add(@("  $($s.Title) ($(@($s.Items).Count)):", $s.Color))
-            foreach ($i in $s.Items) { $body.Add(@("      $i", $s.Color)) }
+            # Laid out as the picker's tree (#628): the groups an item sits in
+            # are drawn above it, dimmed.
+            foreach ($t in (Get-PickerReviewTree -State $State -Identity $s.Items)) {
+                $body.Add(@(('    ' + '  ' * $t.Depth + $t.Text), $(if ($t.IsItem) { $s.Color } else { 'DarkGray' })))
+            }
         }
         $room = [Math]::Max(1, $Height - 3)
         $State.ReviewTop = [Math]::Min([Math]::Max(0, $State.ReviewTop), [Math]::Max(0, $body.Count - $room))
-        & $add 'Review -- y installs this, Esc goes back, Up/Down scroll' 'White'
+        # The confirm key is the first thing on the screen and the last line
+        # of it, highlighted: a quiet 'y installs this' was missed (#628).
+        $prompt = if ($count -eq 0) { 'Nothing to install -- press Esc to go back' }
+                  else { "Press Enter to install or update $count item$(if ($count -ne 1) { 's' }) -- Esc goes back" }
+        & $add " $prompt" 'White' $true
         for ($i = $State.ReviewTop; $i -lt [Math]::Min($body.Count, $State.ReviewTop + $room); $i++) { & $add $body[$i][0] $body[$i][1] }
         while ($lines.Count -lt $room + 1) { & $add '' }
         $below = $body.Count - ($State.ReviewTop + $room)
         $footer = @()
-        if ($State.ReviewTop -gt 0) { $footer += "$($State.ReviewTop) more above" }
-        if ($below -gt 0) { $footer += "$below more below" }
-        & $add ($(if ($footer) { '  (' + ($footer -join ', ') + ' -- Up/Down/PageUp/PageDown)' } else { '' })) 'DarkGray'
+        if ($State.ReviewTop -gt 0) { $footer += "$($State.ReviewTop) above" }
+        if ($below -gt 0) { $footer += "$below below" }
+        # Short enough for 80 columns with both counts (#628).
+        $scroll = if ($footer) { '  (' + ($footer -join ', ') + ' -- wheel or Up/Down)' } else { '' }
+        & $add " $(if ($count -gt 0) { 'Enter installs  ' })Esc goes back$scroll" 'White'
     } else {
-        # Both lines fit an 80-column console; '? details' and 'Esc cancel'
-        # sit on the bottom line.
-        & $add 'Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review' 'White'
+        # Both lines fit an 80-column console. The bottom line describes the
+        # row under the cursor; ? hides it, showing '? details  Esc cancel'.
+        # m and the word mine, in the personal color, are its legend (#628).
+        $keys = "Space check  $([char]0x2190)/$([char]0x2192) fold  / filter  d/a/n/m defaults/all/none/"
+        $keysTail = '  Enter review'
+        & $add "${keys}mine$keysTail" 'White' $false @(
+            [pscustomobject]@{ Text = $keys; Color = 'White' }
+            [pscustomobject]@{ Text = 'mine'; Color = $script:PickerPersonalColor }
+            [pscustomobject]@{ Text = $keysTail; Color = 'White' })
         # The legend: every box, drawn in the color its rows use.
         $check = [char]0x2713
         $legend = @(foreach ($entry in @(
@@ -636,7 +734,8 @@ function Format-PickerScreen {
         $lines.Add([pscustomobject]@{ Text = $legendText.PadRight($Width).Substring(0, $Width); Color = 'Gray'; Highlight = $false; Segments = @($legend) })
         $rows = Get-PickerRows -State $State
         if ($rows.Count -eq 0) { $State.Cursor = 0 } else { $State.Cursor = [Math]::Min([Math]::Max(0, $State.Cursor), $rows.Count - 1) }
-        $treeHeight = [Math]::Max(3, $Height - 5)
+        # Two lines at the bottom describe the row under the cursor (#628).
+        $treeHeight = [Math]::Max(3, $Height - 6)
         # A collapse or a filter can shrink the rows below the scroll position.
         $State.Top = [Math]::Min($State.Top, [Math]::Max(0, $rows.Count - $treeHeight))
         if ($State.Cursor -lt $State.Top) { $State.Top = $State.Cursor }
@@ -677,8 +776,19 @@ function Format-PickerScreen {
             # The "also in" note is a side remark: dimmed, unless the cursor
             # row's highlight already draws the whole line in one color.
             $segments = $null
-            if ($note -and $i -ne $State.Cursor) {
-                $segments = @([pscustomobject]@{ Text = $text; Color = $color }, [pscustomobject]@{ Text = $note; Color = 'DarkGray' })
+            if ($i -ne $State.Cursor) {
+                $parts = [System.Collections.Generic.List[object]]::new()
+                if ($row.Node.Kind -ne 'Group' -and $State.Personal.Contains($row.Node.Identity)) {
+                    # A personal item's name is in its own color; the box keeps
+                    # the color that says what will happen to it (#628).
+                    $nameAt = $text.Length - $suffix.Length - $row.Node.Name.Length
+                    $parts.Add([pscustomobject]@{ Text = $text.Substring(0, $nameAt); Color = $color })
+                    $parts.Add([pscustomobject]@{ Text = $text.Substring($nameAt); Color = $script:PickerPersonalColor })
+                } elseif ($note) {
+                    $parts.Add([pscustomobject]@{ Text = $text; Color = $color })
+                }
+                if ($parts.Count -and $note) { $parts.Add([pscustomobject]@{ Text = $note; Color = 'DarkGray' }) }
+                if ($parts.Count) { $segments = $parts.ToArray() }
             }
             & $add ($text + $note) $color ($i -eq $State.Cursor) $segments
         }
@@ -699,12 +809,23 @@ function Format-PickerScreen {
         if ($State.ShowDetails -and $rows.Count -gt 0) {
             $n = $rows[$State.Cursor].Node
             $detail = switch ($n.Kind) {
-                'Package'  { "$($n.Package.Installer) $($n.Package.Id) -- $($n.Package.Notes)" }
-                'Manifest' { "Bare manifest '$($n.Name)' in $($n.Folder); installs with scoop install $($n.Name)." }
+                # The description first, then where it comes from (#628).
+                'Package'  { if ($n.PSObject.Properties['Description'] -and $n.Description) { "$($n.Description)  [$($n.Package.Installer) $($n.Package.Id)]" } else { "$($n.Package.Installer) $($n.Package.Id)" } }
+                'Manifest' { if ($n.PSObject.Properties['Description'] -and $n.Description) { "$($n.Description)  [scoop install $($n.Name)]" } else { "Bare manifest '$($n.Name)' in $($n.Folder); installs with scoop install $($n.Name)." } }
                 default    { "$($n.Name): $(@(Get-PickerLeaves -Node $n).Count) items." }
             }
         }
-        & $add $detail 'DarkGray'
+        # Wrapped at word breaks onto two lines; a longer one ends in '~'.
+        $first = $detail
+        $second = ''
+        if ($detail.Length -gt $Width) {
+            $cut = $detail.LastIndexOf(' ', [Math]::Min($Width, $detail.Length - 1))
+            if ($cut -le 0) { $cut = $Width }
+            $first = $detail.Substring(0, $cut)
+            $second = $detail.Substring($cut).TrimStart()
+        }
+        & $add $first 'DarkGray'
+        & $add $second 'DarkGray'
     }
     while ($lines.Count -lt $Height - 1) { & $add '' }
     # Never more than the window holds, or the console scrolls under the cursor.
@@ -721,7 +842,20 @@ function Invoke-PickerKey {
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][System.ConsoleKeyInfo]$Key)
 
     if ($State.Mode -eq 'Review') {
-        if ($Key.KeyChar -in 'y', 'Y') { return 'Confirm' }
+        # Enter, the key that opened the review, confirms it (#628); y still
+        # does. An Enter in the first moments is the opening Enter held or
+        # pressed twice, not a decision, so it is ignored. With nothing to
+        # install there is nothing to confirm.
+        # A held Enter repeats about every 30 ms after a delay of up to about
+        # 500 ms, so each ignored Enter restarts the wait: Enter confirms only
+        # once it has been let go.
+        $isEnter = $Key.Key -eq [ConsoleKey]::Enter
+        if ($isEnter -and ([DateTime]::UtcNow - $State.ReviewOpened) -lt $script:PickerReviewEnterDelay) {
+            $State.ReviewOpened = [DateTime]::UtcNow
+            return 'Continue'
+        }
+        if (($isEnter -or $Key.KeyChar -in 'y', 'Y') -and
+            (Get-PickerReviewCount -Plan (Get-PickerPlan -State $State)) -gt 0) { return 'Confirm' }
         switch ($Key.Key) {
             ([ConsoleKey]::UpArrow)   { $State.ReviewTop -= 1 }
             ([ConsoleKey]::DownArrow) { $State.ReviewTop += 1 }
@@ -768,7 +902,7 @@ function Invoke-PickerKey {
             return 'Continue'
         }
         ([ConsoleKey]::Spacebar)   { if ($row) { Switch-PickerNode -State $State -Node $row.Node }; return 'Continue' }
-        ([ConsoleKey]::Enter)      { $State.Mode = 'Review'; $State.ReviewTop = 0; return 'Continue' }
+        ([ConsoleKey]::Enter)      { $State.Mode = 'Review'; $State.ReviewTop = 0; $State.ReviewOpened = [DateTime]::UtcNow; return 'Continue' }
         ([ConsoleKey]::Escape) {
             # Esc clears a kept filter first; with no filter it cancels.
             if ($State.Filter) { $State.Filter = ''; $State.Cursor = 0; $State.Top = 0; return 'Continue' }
@@ -781,6 +915,7 @@ function Invoke-PickerKey {
         'n' { Set-PickerSelection -State $State -Mode None }
         '/' { $State.Mode = 'Filter'; $State.Filter = '' }
         '?' { $State.ShowDetails = -not $State.ShowDetails }
+        'm' { Switch-PickerPersonal -State $State }
     }
     'Continue'
 }
@@ -853,7 +988,11 @@ function Show-PackagePicker {
                     Write-Host $line.Text -ForegroundColor $line.Color
                 }
             }
-            switch (Invoke-PickerKey -State $state -Key ([Console]::ReadKey($true))) {
+            $wasReview = $state.Mode -eq 'Review'
+            $result = Invoke-PickerKey -State $state -Key ([Console]::ReadKey($true))
+            # Keys typed ahead before the review was drawn are dropped (#628).
+            if (-not $wasReview -and $state.Mode -eq 'Review') { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } }
+            switch ($result) {
                 'Cancel'  { return $null }
                 'Confirm' { return Get-PickerPlan -State $state }
             }

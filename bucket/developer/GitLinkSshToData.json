@@ -1,5 +1,7 @@
 {
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+    "description": "Links ~\\.ssh to $env:Data\\Profile\\.ssh, so this PC uses the SSH keys kept in the owner's synced folder. Does nothing until $env:Data is set.",
+    "##": "picker: personal (set up for the bucket's owner; see #628)",
     "version": "1.15.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/GitLinkSshToData.ps1"

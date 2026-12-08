@@ -324,10 +324,10 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
         }
         Notes       = 'Stays on scoop: winget Microsoft.Sysinternals.Suite carries the same build (2026-09-10 == 20260910) and resolves at --scope machine, but Microsoft re-uploads SysinternalsSuite.zip in place, so winget''s pinned SHA256 goes stale between manifest updates and an elevated install hard-fails with "Installer hash does not match; this cannot be overridden when running as admin" (#44). winget also ships only per-tool portable aliases, not the whole suite. Re-confirmed in #465. extras/sysinternals declares every tool in its manifest "bin" list, so scoop creates a shim per tool (procexp, autoruns, accesschk, ...) automatically. No PATH update required. CliCommands enumerates the curated subset that gets tab-completion via a shared per-CLI flag completer (universal Sysinternals flags: /?, /accepteula, /nobanner). See #44.'
     }
-    # Make Install-Package in every new shell this bucket's command, and keep
-    # the MarkMichaelis bucket registered (#559, owner's N9).
+    # Make Install-Package in every new shell this bucket's command (#559,
+    # owner's N9). install.ps1 adds the MarkMichaelis bucket itself, so
+    # AddMarkMichaelisScoopBucket is not offered here (#628).
     [Package]@{ Name = 'RegisterBucketModule';        Installer = 'scoop'; Id = 'MarkMichaelis/RegisterBucketModule' }
-    [Package]@{ Name = 'AddMarkMichaelisScoopBucket'; Installer = 'scoop'; Id = 'MarkMichaelis/AddMarkMichaelisScoopBucket' }
     # Removes the McAfee trial OEM images ship with (#563).
     [Package]@{ Name = 'McAfeeUninstall'; Installer = 'scoop'; Id = 'MarkMichaelis/McAfeeUninstall' }
     # Windows ships sudo off; this bucket's notes say 'sudo scoop install' (#590).

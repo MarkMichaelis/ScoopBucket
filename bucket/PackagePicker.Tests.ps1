@@ -441,6 +441,74 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
         @($plan.Manifests).Count | Should -Be 0
     }
 
+    It 'confirms the review with Enter, the key that opened it (#628)' {
+        $null = & $script:press (Key -Key Enter)
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-1)
+        & $script:press (Key -Key Enter) | Should -Be 'Confirm'
+    }
+
+    It 'ignores an Enter right after the review opens, a held or doubled key (#628)' {
+        $null = & $script:press (Key -Key Enter)
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+        $script:state.Mode | Should -Be 'Review'
+    }
+
+    It 'keeps ignoring a held Enter: each repeat restarts the wait (#628)' {
+        $null = & $script:press (Key -Key Enter)
+        # The first repeat arrives after the keyboard's repeat delay.
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddMilliseconds(-500)
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+        (([DateTime]::UtcNow - $script:state.ReviewOpened).TotalMilliseconds -lt 100) | Should -BeTrue
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+    }
+
+    It 'has nothing to confirm when nothing is checked (#628)' {
+        $null = & $script:press (Key -Key N -Char 'n')
+        $script:state.Required.Clear()
+        $null = & $script:press (Key -Key Enter)
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-1)
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+        & $script:press (Key -Key Y -Char 'y') | Should -Be 'Continue'
+        $screen = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $script:state).Text
+        $screen[-1] | Should -Not -Match 'Enter installs'
+    }
+
+    It 'fits the scroll hint in 80 columns (#628)' {
+        $null = & $script:press (Key -Key A -Char 'a')
+        $null = & $script:press (Key -Key Enter)
+        $null = & $script:press (Key -Key DownArrow)
+        $last = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text[-1]
+        $last | Should -Match 'above'
+        $last | Should -Match 'Up/Down\)'
+    }
+
+    It 'leads the review with a highlighted Enter prompt and repeats it at the bottom (#628)' {
+        $null = & $script:press (Key -Key N -Char 'n')
+        & $script:goto 'Root B'
+        $null = & $script:press (Key -Key Spacebar)
+        $null = & $script:press (Key -Key Enter)
+        $screen = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $script:state
+        $screen[0].Highlight | Should -BeTrue
+        $screen[0].Text | Should -Match 'Press Enter to install or update \d+ items'
+        $screen[-1].Text | Should -Match 'Enter installs'
+    }
+
+    It 'lays the review out as the tree, each item under its group, once (#628)' {
+        $null = & $script:press (Key -Key N -Char 'n')
+        & $script:goto 'Root B'
+        $null = & $script:press (Key -Key Spacebar)
+        $null = & $script:press (Key -Key Enter)
+        $text = @((& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 40 } $script:state).Text | ForEach-Object { $_.TrimEnd() })
+        $group = [array]::FindIndex([string[]]$text, [Predicate[string]] { param($t) $t -match '^\s+Root B$' })
+        $item = [array]::FindIndex([string[]]$text, [Predicate[string]] { param($t) $t -match '^\s+b1$' })
+        $indent = { param($i) $text[$i].Length - $text[$i].TrimStart().Length }
+        ($group -gt 0) | Should -BeTrue
+        ($item -gt $group) | Should -BeTrue
+        ((& $indent $item) -gt (& $indent $group)) | Should -BeTrue
+        # One package, one line: the twin Root A and Root B both declare.
+        @($text | Where-Object { $_ -match '^\s+shared$' }).Count | Should -Be 1
+    }
+
     It 'installs a checked standalone manifest by its manifest name' {
         $null = & $script:press (Key -Key N -Char 'n')
         $tweak = Find-Node -Nodes $script:catalog.Roots -Name 'Tweak'
@@ -467,6 +535,104 @@ Describe 'The picker''s alternate screen (#625)' -Tag 'Light', 'Module' {
     }
 }
 
+Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        $script:ownerBucket = Join-Path ([System.IO.Path]::GetTempPath()) ("ScoopBucket-picker-owner-$([guid]::NewGuid().ToString('N'))")
+        New-FixtureBundle -Dir $script:ownerBucket -Bundle 'OwnRoot' -PackagesText "    [Package]@{ Name = 'plain'; Installer = 'winget'; Id = 'Test.Plain' }`n    [Package]@{ Name = 'mine'; Installer = 'scoop'; Id = 'MarkMichaelis/Mine' }"
+        $cat = Join-Path $script:ownerBucket 'cat'
+        New-Item -ItemType Directory -Path $cat | Out-Null
+        Set-Content -LiteralPath (Join-Path $cat 'Mine.json') -Encoding UTF8 -Value (@{
+                version = '1.00.000'; description = 'Sets up the owner''s things.'; '##' = 'picker: personal (#628)'
+                url = @('https://example.invalid/placeholder'); installer = @{ script = @("Write-Host 'mine'") }
+            } | ConvertTo-Json -Depth 4)
+        Set-Content -LiteralPath (Join-Path $cat 'Hush.json') -Encoding UTF8 -Value (@{
+                version = '1.00.000'; '##' = @('A note.', 'picker: hidden (#628)')
+                url = @('https://example.invalid/placeholder'); installer = @{ script = @("Write-Host 'hush'") }
+            } | ConvertTo-Json -Depth 4)
+        $script:ownerCatalog = & $script:M { param($b) Get-PackageCatalog -BucketPath $b } $script:ownerBucket
+        $script:newOwnerState = {
+            param([string]$Data)
+            $saved = $env:Data
+            try {
+                $env:Data = $Data
+                & $script:M { param($c) New-PickerState -Catalog $c } $script:ownerCatalog
+            } finally { $env:Data = $saved }
+        }
+        $script:ownerBox = { param($s, $name) & $script:M { param($st, $n) Get-PickerBox -State $st -Node $n } $s (Find-Node -Nodes $script:ownerCatalog.Roots -Name $name) }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:ownerBucket -Recurse -Force -ErrorAction Ignore }
+
+    It 'starts a personal item unchecked where $env:Data is not set, and checked where it is' {
+        $state = & $script:newOwnerState ''
+        & $script:ownerBox $state 'mine' | Should -Be '[ ]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]'
+        $state = & $script:newOwnerState 'D:\Data'
+        & $script:ownerBox $state 'mine' | Should -Be '[x]'
+    }
+
+    It 'checks every personal item with m, and clears them with m again' {
+        $state = & $script:newOwnerState ''
+        $m = [System.ConsoleKeyInfo]::new('m', [System.ConsoleKey]::M, $false, $false, $false)
+        $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $m
+        & $script:ownerBox $state 'mine' | Should -Be '[x]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]' -Because 'm touches only personal items'
+        $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $m
+        & $script:ownerBox $state 'mine' | Should -Be '[ ]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]'
+    }
+
+    It 'draws a personal item''s name in its own color and names the key in that color' {
+        $state = & $script:newOwnerState ''
+        $lines = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $state
+        $row = @($lines | Where-Object { $_.Text -match '\] mine\b' })[0]
+        $row.Segments | Where-Object { $_.Text -match '^mine' } | ForEach-Object Color | Should -Be 'Magenta'
+        $row.Segments[0].Color | Should -Be 'Gray' -Because 'the box keeps the color of what will happen'
+        $plain = @($lines | Where-Object { $_.Text -match '\] plain\b' })[0]
+        $plain.PSObject.Properties['Segments'] | Should -BeNullOrEmpty
+        ($lines[0].Segments | Where-Object Text -eq 'mine').Color | Should -Be 'Magenta'
+        $lines[0].Text | Should -Not -Match '~\s*$' -Because 'the keys line fits 80 columns'
+    }
+
+    It 'shows the description of the row under the cursor without pressing ?' {
+        $state = & $script:newOwnerState ''
+        $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+        for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Node.Name -eq 'mine') { $state.Cursor = $i } }
+        $text = (& $script:M { param($s) Format-PickerScreen -State $s -Width 120 -Height 20 } $state).Text
+        ($text[-2..-1] -join ' ') | Should -Match 'Sets up the owner''s things\.'
+    }
+
+    It 'wraps a long description onto the two bottom lines' {
+        $state = & $script:newOwnerState ''
+        $mine = Find-Node -Nodes $script:ownerCatalog.Roots -Name 'mine'
+        $mine.Description = ('word ' * 30).Trim()
+        try {
+            $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+            for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Node.Name -eq 'mine') { $state.Cursor = $i } }
+            $text = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $state).Text
+            $text[-2].TrimEnd() | Should -Match '^(word ?)+$'
+            $text[-1].TrimEnd() | Should -Match '^(word ?)+'
+        } finally { $mine.Description = 'Sets up the owner''s things.' }
+    }
+
+    It 'keeps a manifest marked hidden out of the list' {
+        Find-Node -Nodes $script:ownerCatalog.Roots -Name 'Hush' | Should -BeNullOrEmpty
+    }
+
+    It 'leaves an installed personal item alone where $env:Data is not set' {
+        $saved = $env:Data
+        try {
+            $env:Data = ''
+            $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'scoop|MarkMichaelis/Mine' = $true } } $script:ownerCatalog
+        } finally { $env:Data = $saved }
+        & $script:ownerBox $state 'mine' | Should -Be '[=]'
+    }
+
+    It 'does not show a package''s maintainer notes as its description' {
+        $plain = Find-Node -Nodes $script:ownerCatalog.Roots -Name 'plain'
+        $plain.Description | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Picker edge cases from review (#543)' -Tag 'Light', 'Module' {
     BeforeEach {
         $script:state = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog $script:installed
@@ -480,11 +646,11 @@ Describe 'Picker edge cases from review (#543)' -Tag 'Light', 'Module' {
         $null = & $script:press (Key -Key Enter)
         $first = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text
         $first.Count | Should -Be 7
-        $first[0] | Should -Match 'Review'
-        ($first -join "`n") | Should -Match 'more'
+        $first[0] | Should -Match 'Press Enter'
+        ($first -join "`n") | Should -Match 'below'
         $null = & $script:press (Key -Key PageDown)
         $next = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text
-        $next[0] | Should -Match 'Review'
+        $next[0] | Should -Match 'Press Enter'
         ($next -join "`n") | Should -Not -Be ($first -join "`n")
     }
 
