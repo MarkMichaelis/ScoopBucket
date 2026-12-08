@@ -110,6 +110,14 @@ function Split-InstallPlanByElevation {
         $pkgs = @($e.Packages)
         $names = @($e.Names | Where-Object { $_ })
         $skip = @($e.Skip | Where-Object { $_ })
+        if ($pkgs.Count -eq 0) {
+            # Nothing to classify (the bundle file is missing): leave it to the
+            # in-place dispatch, which reports why.
+            $userEntries.Add([pscustomobject]@{
+                BundlePath = $e.BundlePath; Bundle = $e.Bundle; Names = $names; Skip = $skip; Packages = @()
+            })
+            continue
+        }
         $orderArgs = @{ Packages = $pkgs }
         if ($names.Count) { $orderArgs['Name'] = $names }
         if ($skip.Count) { $orderArgs['Skip'] = $skip }

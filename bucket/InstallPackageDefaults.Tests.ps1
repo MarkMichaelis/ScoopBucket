@@ -104,6 +104,8 @@ Describe 'Get-Package reports each package''s default (#454)' -Tag 'Light', 'Mod
 
 Describe 'Install-Package -Name ''*'' (#454)' -Tag 'Light', 'Module' {
     BeforeEach {
+        # The in-place install path is what an elevated window takes (#630).
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
         # Nothing is installed unless a test says otherwise.
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence {
             @{ Present = $false; Reason = 'not installed (test)' }

@@ -100,6 +100,8 @@ AfterAll {
 Describe 'Install-Package bare-manifest completion (#291)' -Tag 'Light', 'Module' {
 
     BeforeEach {
+        # The in-place install path is what an elevated window takes (#630).
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
         # Never actually shell out to scoop; the dispatch path runs
         # `Invoke-ScoopCommand install <name>` from module scope, which spawns a
         # child process so a manifest's installer.script cannot unload this
