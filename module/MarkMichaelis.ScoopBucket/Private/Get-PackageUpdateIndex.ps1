@@ -30,7 +30,7 @@ function Format-VersionCell {
 
 function ConvertFrom-WingetVersionTable {
     # Parse the fixed-width table emitted by `winget list` (and `winget
-    # upgrade`). Returns @{ '<id>' = @{ Id; Installed; Available } } keyed by
+    # upgrade`). Returns @{ '<id>' = @{ Id; Name; Installed; Available } } keyed by
     # the Id column (lower-cased); Id keeps winget's own casing. The Available
     # column is empty when the package is already current. winget right-pads columns to header width, so we
     # slice by the header's column start offsets rather than splitting on

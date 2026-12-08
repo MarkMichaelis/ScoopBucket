@@ -16,7 +16,8 @@
 function Get-InstalledPackageMap {
     <#
     .SYNOPSIS
-        Map each picker item's identity to $true / $false / $null (unknown).
+        Map each picker item's identity to $true / $false / $null (unknown),
+        or 'Elsewhere' when it is installed another way (#625).
     .PARAMETER Catalog
         Get-PackageCatalog output.
     #>

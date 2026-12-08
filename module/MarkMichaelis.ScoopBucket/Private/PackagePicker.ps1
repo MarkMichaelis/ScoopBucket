@@ -356,8 +356,11 @@ function Get-PickerGroupTarget {
     )
     foreach ($id in $Ids) {
         $installed = Test-PickerInstalled -State $State -Identity $id
+        # An app installed another way (#625) keeps its box like an installed
+        # one, but is not one this bucket can upgrade.
+        $elsewhere = Test-PickerInstalledElsewhere -State $State -Identity $id
         $on = switch ($Step) {
-            1 { if ($installed) { $State.Selected.Contains($id) } else { $true } }   # installed items keep their box
+            1 { if ($installed -or $elsewhere) { $State.Selected.Contains($id) } else { $true } }   # installed items keep their box
             2 { $true }
             3 { $installed -and $State.Leaves[$id].Kind -ne 'Manifest' }              # a config manifest is not re-run
             4 { $Before -contains $id }
@@ -805,7 +808,9 @@ function Get-PickerScreenSequence {
     [OutputType([string])]
     param([Parameter(Mandatory)][ValidateSet('Enter', 'Exit')][string]$Mode)
     $esc = [char]27
-    if ($Mode -eq 'Enter') { "$esc[?1049h$esc[?1007h" } else { "$esc[?1007l$esc[?1049l" }
+    # Leaving keeps alternate scroll mode: Windows Terminal has it on by
+    # default, and turning it off would stop the wheel in less or vim.
+    if ($Mode -eq 'Enter') { "$esc[?1049h$esc[?1007h" } else { "$esc[?1049l" }
 }
 
 function Show-PackagePicker {

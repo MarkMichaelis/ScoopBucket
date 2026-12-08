@@ -220,6 +220,16 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
         $line | Should -Match 'installed another way'
     }
 
+    It 'leaves an app installed another way alone when Space adds everything not installed in its group (#625)' {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.B1' = 'Elsewhere' } } $script:catalog
+        $rootB = $script:catalog.Roots | Where-Object Name -eq 'Root B'
+        $b1 = Find-Node -Nodes $rootB.Children -Name 'b1'
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $state
+        & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $rootB     # 1: add everything not installed
+        & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state $b1 | Should -Be '[=]'
+        & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state (Find-Node -Nodes $rootB.Children -Name 'shared twin') | Should -Be '[x]'
+    }
+
     It 'locks on what a checked package needs' {
         & $script:box 'b2' | Should -Be '[!]'
     }
@@ -317,7 +327,7 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
 
     It 'opens one level deep: each top-level group shows its items, with the cursor on the first group (#625)' {
         $lines = & $script:screen
-        ($lines | Where-Object { $_ -match 'Root A' }) | Should -Match '^>'
+        ($lines | Where-Object { $_ -match '\] Root A\b' }) | Should -Match '^>'
         $lines | Where-Object { $_ -match '\[x\] a1\b' } | Should -Not -BeNullOrEmpty
         $lines | Where-Object { $_ -match '\] b1\b' } | Should -Not -BeNullOrEmpty -Because 'every top-level group starts open'
         $lines | Where-Object { $_ -match '\] c1\b' } | Should -BeNullOrEmpty -Because 'a group inside a group stays folded'
@@ -446,12 +456,14 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
 }
 
 Describe 'The picker''s alternate screen (#625)' -Tag 'Light', 'Module' {
-    It 'enters the alternate screen with the mouse wheel sending Up/Down, and leaves both in reverse order' {
+    # Leaving does not turn alternate scroll mode off: Windows Terminal has it
+    # on by default, and turning it off would stop the wheel in less or vim.
+    It 'enters the alternate screen with the mouse wheel sending Up/Down, and leaves the alternate screen' {
         $esc = [char]27
         $enter = & $script:M { Get-PickerScreenSequence -Mode Enter }
         $exit = & $script:M { Get-PickerScreenSequence -Mode Exit }
         $enter | Should -Be "$esc[?1049h$esc[?1007h"
-        $exit | Should -Be "$esc[?1007l$esc[?1049l"
+        $exit | Should -Be "$esc[?1049l"
     }
 }
 
@@ -582,6 +594,7 @@ Describe 'Get-InstalledPackageMap (#543)' -Tag 'Light', 'Module' {
         Mock -ModuleName MarkMichaelis.ScoopBucket scoop { '' }
         $map = & $script:M { param($c) Get-InstalledPackageMap -Catalog $c } $script:catalog
         $map['winget|Test.A1'] | Should -Be $true -Because 'its own engine has it'
+        $map['winget|Test.B1'] | Should -BeOfType [string]
         $map['winget|Test.B1'] | Should -BeExactly 'Elsewhere' -Because 'winget lists B1 under another Id; names compare without case'
         $map['winget|Test.B2'] | Should -Be $false -Because 'only an exact name counts'
     }
