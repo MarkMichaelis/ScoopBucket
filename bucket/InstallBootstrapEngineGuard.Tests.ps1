@@ -430,10 +430,13 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
         Mock Update-PathFromRegistry { }
         $script:wingetCalls = [System.Collections.Generic.List[string]]::new()
         $script:wingetVersions = @('Found PowerShell [Microsoft.PowerShell]', 'Version', '-------', '7.7.0.0', '7.6.10.0', '7.6.9.0', '7.5.4.0')
+        $script:wingetExit = @{}
         function script:Invoke-FakeWinget {
-            $script:wingetCalls.Add($args -join ' ')
+            $call = $args -join ' '
+            $script:wingetCalls.Add($call)
             if ($args[0] -eq 'show') { $script:wingetVersions }
-            $global:LASTEXITCODE = 0
+            $verb = if ($args[0] -eq 'pin') { 'pin' } else { [string]$args[0] }
+            $global:LASTEXITCODE = if ($script:wingetExit.ContainsKey($verb)) { $script:wingetExit[$verb] } else { 0 }
         }
         Mock Resolve-EnginePath { 'Invoke-FakeWinget' }
     }
@@ -506,7 +509,30 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
         Mock Resolve-PowerShellPath { $script:probes++; if ($script:probes -gt 1) { 'D:\p7\pwsh.exe' } }
         Install-BootstrapPowerShell | Out-Null
         $pin = $script:wingetCalls | Where-Object { $_ -like 'pin add *' }
-        $pin | Should -Match '--id Microsoft\.PowerShell --exact --source winget --version 7\.6\.\*'
+        $pin | Should -Match '--id Microsoft\.PowerShell --exact --source winget --version 7\.6\.\* --force\b' -Because '--force replaces a pin left by an earlier run'
+    }
+
+    It 'warns but still returns PowerShell 7 when the pin fails (#622)' {
+        $script:probes = 0
+        Mock Resolve-PowerShellPath { $script:probes++; if ($script:probes -gt 1) { 'D:\p7\pwsh.exe' } }
+        $script:wingetExit['pin'] = 1
+        $result = Install-BootstrapPowerShell -WarningVariable warned -WarningAction SilentlyContinue
+        $result | Should -Be 'D:\p7\pwsh.exe'
+        ($warned -join ' ') | Should -Match 'pin PowerShell to 7\.6\.\*'
+    }
+
+    It 'stops with the exit code when winget cannot list the versions (#622)' {
+        Mock Resolve-PowerShellPath { $null }
+        $script:wingetExit['show'] = -1978335212
+        { Install-BootstrapPowerShell } | Should -Throw '*winget show*-1978335212*'
+        $script:wingetCalls | Where-Object { $_ -like 'install *' } | Should -BeNullOrEmpty
+    }
+
+    It 'does not pin, and names the exit code, when the install leaves no PowerShell 7 (#622)' {
+        Mock Resolve-PowerShellPath { $null }
+        $script:wingetExit['install'] = 5
+        { Install-BootstrapPowerShell } | Should -Throw '*still not available*exit code 5*'
+        $script:wingetCalls | Where-Object { $_ -like 'pin *' } | Should -BeNullOrEmpty
     }
 
     It 'stops before installing when winget lists no 7.6 release (#622)' {
@@ -524,7 +550,7 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
 
     It 'stops with a clear error when PowerShell 7 still does not resolve' {
         Mock Resolve-PowerShellPath { $null }
-        { Install-BootstrapPowerShell } | Should -Throw '*PowerShell 7*'
+        { Install-BootstrapPowerShell } | Should -Throw '*still not available*'
     }
 
     It 'opens the package picker instead of installing a fixed bundle (#543)' {
