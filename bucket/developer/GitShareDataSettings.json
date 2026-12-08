@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
     "description": "Includes the git settings kept in $env:Data\\Profile\\.gitconfig (the owner's synced folder). Does nothing until $env:Data is set.",
     "##": "picker: personal (set up for the bucket's owner; see #628)",
-    "version": "1.17.000",
+    "version": "1.18.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/GitShareDataSettings.ps1"
     ],

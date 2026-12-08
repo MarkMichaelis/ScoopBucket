@@ -33,6 +33,10 @@ function Install-ChocoPackage {
     }
 
     Write-Host "  choco $($installArgs -join ' ')"
+    # choco prints nothing while a package's own installer runs, and the
+    # Microsoft 365 Apps one downloads several GB silently (#636).
+    $slow = if ($id -match '^Office365') { ' Microsoft 365 Apps downloads several GB and can take up to an hour.' } else { '' }
+    Write-Host "  This step can run for a long time with no output.$slow Leave it running."
     & choco @installArgs
     $exit = $LASTEXITCODE
     # 0 = success; 1641 / 3010 = reboot pending; 1605 = not installed

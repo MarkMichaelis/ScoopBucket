@@ -1,15 +1,13 @@
 {
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
-    "version": "1.61.000",
-    "url": ["https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/PowerShellSetup.ps1"],
+    "version": "1.62.000",
+    "url": [
+        "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/PowerShellSetup.ps1"
+    ],
     "installer": {
         "script": [
-            "choco install -y VisualStudio2026enterprise --package-parameters \"--includeRecommended --add Microsoft.VisualStudio.Workload.Azure --add Microsoft.VisualStudio.Workload.Data --add Microsoft.VisualStudio.Workload.DataScience --add Microsoft.VisualStudio.Component.CodeClone --add Microsoft.VisualStudio.Workload.ManagedDesktop --add Microsoft.VisualStudio.Workload.NativeCrossPlat --add Microsoft.VisualStudio.Workload.NativeDesktop --add Microsoft.VisualStudio.Workload.NetCrossPlat --add Microsoft.VisualStudio.Workload.NetWeb --add Microsoft.VisualStudio.Workload.Node --add Microsoft.VisualStudio.Workload.Office --add Microsoft.VisualStudio.Workload.Python --add Microsoft.VisualStudio.Workload.VisualStudioExtension --add Microsoft.VisualStudio.Workload.Universal --add Microsoft.VisualStudio.Component.VisualStudioData\"",
-            "$vswhere = @(\"$env:ProgramData\\chocolatey\\bin\\vswhere.exe\",\"${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe\") | Where-Object { Test-Path $_ } | Select-Object -First 1; if ($vswhere) { $vsExe = & $vswhere -latest -prerelease -property productPath 2>$null | Select-Object -First 1; if ($vsExe -and (Test-Path $vsExe)) { scoop shim add devenv $vsExe } else { Write-Warning \"vswhere returned no productPath: '$vsExe'\" } } else { Write-Warning 'vswhere.exe not found' }"
+            "$vswhere = \"${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe\"; $existing = if (Test-Path $vswhere) { & $vswhere -products Microsoft.VisualStudio.Product.Enterprise -version '[18.0,19.0)' -property installationPath 2>$null | Select-Object -First 1 }; if ($existing) { Write-Host \"Visual Studio 2026 Enterprise is already installed at $existing; upgrading it if winget has a newer release. Its workloads are left as they are.\"; winget upgrade --id Microsoft.VisualStudio.Enterprise -e --source winget --silent --accept-package-agreements --accept-source-agreements } else { Write-Host 'Installing Visual Studio 2026 Enterprise with winget. It downloads many GB and can take an hour or more.'; winget install --id Microsoft.VisualStudio.Enterprise -e --source winget --silent --accept-package-agreements --accept-source-agreements --override \"--wait --quiet --norestart --includeRecommended --add Microsoft.VisualStudio.Workload.Azure --add Microsoft.VisualStudio.Workload.Data --add Microsoft.VisualStudio.Workload.DataScience --add Microsoft.VisualStudio.Component.CodeClone --add Microsoft.VisualStudio.Workload.ManagedDesktop --add Microsoft.VisualStudio.Workload.NativeCrossPlat --add Microsoft.VisualStudio.Workload.NativeDesktop --add Microsoft.VisualStudio.Workload.NetCrossPlat --add Microsoft.VisualStudio.Workload.NetWeb --add Microsoft.VisualStudio.Workload.Node --add Microsoft.VisualStudio.Workload.Office --add Microsoft.VisualStudio.Workload.Python --add Microsoft.VisualStudio.Workload.VisualStudioExtension --add Microsoft.VisualStudio.Workload.Universal --add Microsoft.VisualStudio.Component.VisualStudioData\"; if ($LASTEXITCODE -notin 0, 3010, -1978334967, -1978335189) { throw \"winget install Microsoft.VisualStudio.Enterprise failed (exit code $LASTEXITCODE).\" } }",
+            "$vswhere = \"${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe\"; if (Test-Path $vswhere) { $vsExe = & $vswhere -latest -prerelease -property productPath 2>$null | Select-Object -First 1; if ($vsExe -and (Test-Path $vsExe)) { scoop shim add devenv $vsExe } else { Write-Warning \"vswhere returned no productPath: '$vsExe'\" } } else { Write-Warning \"vswhere.exe not found at $vswhere\" }"
         ]
-    },
-    "depends": [
-        "Chocolatey"
-    ]
+    }
 }
-

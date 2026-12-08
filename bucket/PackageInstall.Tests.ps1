@@ -214,6 +214,19 @@ Describe 'Engine dispatchers' -Tag 'Light','Module' {
             $r.State | Should -Be 'Installed'
         }
 
+        It 'warns before choco runs that the step can be silent for a long time (#636)' {
+            # Microsoft 365 Apps downloads several GB with no output; without
+            # this line the install looked hung on a new PC.
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco {
+                if ($args[0] -eq 'list') { return '' }
+                $global:LASTEXITCODE = 0
+            }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Write-Host { }
+            $pkg = [Package]@{ Name='Microsoft 365 Apps for Enterprise'; Installer='choco'; Id='Office365ProPlus' }
+            & $script:Engine -Package $pkg | Out-Null
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Write-Host -ParameterFilter { "$Object" -match 'long time with no output' }
+        }
+
         It 'returns AlreadyInstalled when choco list shows the package' {
             Mock -ModuleName MarkMichaelis.ScoopBucket choco {
                 if ($args[0] -eq 'list') { return 'nodejs 18.0.0' }

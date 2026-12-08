@@ -42,9 +42,9 @@
     AdobeLightroomClassic      = @{ Verify = 'GetProgram'; Pattern = '*Lightroom*' }
     GeoSetter                  = @{ Verify = 'GetProgram'; Pattern = '*GeoSetter*' }
 
-    # --- Cluster C: Chocolatey-package verification ------------------------
-    PowerShellCorePreview      = @{ Verify = 'Choco'; ChocoPackage = 'PowerShell-Preview'
-                                    Reason = "Manifest runs `choco install PowerShell-Preview`. The shipped binary may simply be `pwsh` (a different version), so verify chocolatey package presence rather than a uniquely-named CLI." }
+    # --- Cluster C: per-user MSIX verification ------------------------------
+    PowerShellCorePreview      = @{ Verify = 'Custom'; Script = { [bool](Get-AppxPackage -Name 'Microsoft.PowerShellPreview*' -ErrorAction Ignore) }
+                                    Reason = "Manifest installs winget Microsoft.PowerShell.Preview, which is MSIX-only and installs per user (#636). Its pwsh is not uniquely named, so check the Appx package." }
 
     # --- Cluster D: Custom one-liner verification --------------------------
     EnableHybernate            = @{ Verify = 'Custom'; Script = { ((powercfg /AVAILABLESLEEPSTATES) -join "`n") -match 'Hibernate' } }
@@ -86,9 +86,10 @@
                                     Reason = "Manifest is a no-op: it only emits a Write-Warning noting that the consumer Copilot desktop app is built into Windows 11. No external app to verify; post-install assertion is limited to scoop bookkeeping." }
     VisualStudio2026Enterprise = @{ Verify = 'Custom'; Manual = $true; PreserveIfInstalled = $true
                                     Script = {
-                                        $vswhere = Get-Command vswhere -ErrorAction Ignore
-                                        if ($vswhere) {
-                                            $installations = & vswhere.exe -prerelease -products '*' -property installationPath 2>$null
+                                        # Full path: vswhere is no longer on PATH once choco is gone (#636).
+                                        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+                                        if (Test-Path -LiteralPath $vswhere) {
+                                            $installations = & $vswhere -prerelease -products '*' -property installationPath 2>$null
                                             [bool]($installations | Where-Object { $_ -match '2026' })
                                         } else {
                                             [bool](Get-Program -Filter '*Visual Studio*2026*')
