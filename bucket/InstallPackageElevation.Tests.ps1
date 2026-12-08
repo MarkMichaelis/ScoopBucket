@@ -183,6 +183,16 @@ Describe 'Install-Package elevation split' -Tag 'Light', 'Module' {
             @($errs | Where-Object { $_.FullyQualifiedErrorId -like 'PackageInstallFailed*' }).Count | Should -BeGreaterThan 0
         }
 
+        It 'still installs the rest and returns the failed row when no -ErrorAction is given' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-ElevatedInstallBatch -MockWith {
+                [PackageResult]@{ Operation = 'Install'; Status = 'Failed'; Name = 'helper'; Reason = 'boom' }
+                [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = 'machineApp' }
+            }
+            $result = @(Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged 2>$null 3>$null)
+            ($result | Where-Object Name -eq 'helper').Status | Should -Be 'Failed'
+            $script:calls.Count | Should -Be 1 -Because 'a failed elevated package must not stop the user batch'
+        }
+
         It 'only lists the admin packages under -DryRun, without asking or elevating' {
             $null = Install-Package -Name 'MixBundle' -DryRun -SkipCompletion -BucketPath $script:tmpBucket -InformationVariable info
             Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Read-Host -Times 0 -Exactly
@@ -291,6 +301,7 @@ Describe 'Invoke-InstallSpec (the elevated child)' -Tag 'Light', 'Module' {
             $script:order = [System.Collections.Generic.List[string]]::new()
             Mock Install-Package -MockWith {
                 $script:order.Add("manifest:$($Name -join ',')")
+                'scoop says: installing'
                 foreach ($n in $Name) { [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = $n } }
             }
             Mock Get-BundlePackageObjects -MockWith { [Package]@{ Name = 'choco-app'; Installer = 'choco'; Id = 'choco-app' } }
@@ -309,7 +320,7 @@ Describe 'Invoke-InstallSpec (the elevated child)' -Tag 'Light', 'Module' {
                 Invoke-InstallSpec -SpecPath (Join-Path $work 'spec.xml') -ResultPath (Join-Path $work 'result.xml')
                 @($script:order) | Should -Be @('manifest:Chocolatey', 'bundle:choco-app:skip=userThing', 'manifest:OpenSSHServer')
                 $rows = @(Import-Clixml -LiteralPath (Join-Path $work 'result.xml'))
-                @($rows.Name) | Should -Be @('Chocolatey', 'choco-app', 'OpenSSHServer')
+                @($rows.Name) | Should -Be @('Chocolatey', 'choco-app', 'OpenSSHServer') -Because 'engine output is shown, not saved as blank rows'
             } finally {
                 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
             }

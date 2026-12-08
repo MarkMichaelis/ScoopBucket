@@ -344,6 +344,10 @@ function Install-Package {
                                     [System.Management.Automation.ErrorCategory]::NotInstalled, $row.Name)
                             }
                             $pkgErrors.Add($errRec)
+                            # The module runs with Stop; without an explicit
+                            # -ErrorAction, report the failure and carry on
+                            # (the same rule as Invoke-PackageInstall, #522).
+                            if (-not $PSBoundParameters.ContainsKey('ErrorAction')) { $ErrorActionPreference = 'Continue' }
                             $PSCmdlet.WriteError($errRec)
                         }
                     }

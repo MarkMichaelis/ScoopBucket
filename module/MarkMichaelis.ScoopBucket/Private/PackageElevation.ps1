@@ -246,6 +246,7 @@ function Invoke-ElevatedProcess {
         [switch]$UseSudo
     )
 
+    $PSNativeCommandUseErrorActionPreference = $false
     if ($UseSudo) {
         # Out-Host: show the child's output live instead of returning it.
         & $Context.SudoPath $Context.PwshPath -NoProfile -EncodedCommand $EncodedCommand | Out-Host
@@ -352,7 +353,10 @@ function Invoke-InstallSpec {
         param([string[]]$Names)
         if (@($Names | Where-Object { $_ }).Count -eq 0) { return }
         try {
-            foreach ($r in @(Install-Package -Name $Names @common)) { $rows.Add($r) }
+            # Keep result rows; show everything else (scoop's own output) as it runs.
+            Install-Package -Name $Names @common | ForEach-Object {
+                if ($_ -and $_.GetType().Name -eq 'PackageResult') { $rows.Add($_) } else { $_ | Out-Host }
+            }
         } catch {
             foreach ($n in $Names) { $rows.Add((New-BundleDispatchFailure -Bundle '(manifest)' -Name $n -Message $_.Exception.Message)) }
         }
@@ -362,9 +366,9 @@ function Invoke-InstallSpec {
     foreach ($e in @($spec.Entries)) {
         try {
             $pkgs = @(Get-BundlePackageObjects -BundlePath $e.BundlePath)
-            foreach ($r in @(Invoke-PackageInstall -Packages $pkgs -Bundle $e.Bundle -Name @($e.Names) -Skip @($e.Skip) `
-                        -NoUpgrade:$common.NoUpgrade -SkipCompletion:$common.SkipCompletion -ErrorAction Continue)) {
-                $rows.Add($r)
+            Invoke-PackageInstall -Packages $pkgs -Bundle $e.Bundle -Name @($e.Names) -Skip @($e.Skip) `
+                -NoUpgrade:$common.NoUpgrade -SkipCompletion:$common.SkipCompletion -ErrorAction Continue | ForEach-Object {
+                if ($_ -and $_.GetType().Name -eq 'PackageResult') { $rows.Add($_) } else { $_ | Out-Host }
             }
         } catch {
             $rows.Add((New-BundleDispatchFailure -Bundle $e.Bundle -Message $_.Exception.Message))
