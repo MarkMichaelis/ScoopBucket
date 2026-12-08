@@ -594,19 +594,26 @@ function Install-BootstrapPowerShell {
     throw 'PowerShell 7 is missing and winget is not available to install it. Install App Installer from the Microsoft Store, or PowerShell 7 itself, and run this again.'
   }
   $series = '7.6'
-  $version = Select-PowerShellMsiVersion -Series $series -Version (& $winget show --id Microsoft.PowerShell --exact --source winget --versions --accept-source-agreements)
+  $listing = & $winget show --id Microsoft.PowerShell --exact --source winget --versions --accept-source-agreements
+  $showExit = $LASTEXITCODE
+  if ($showExit -ne 0) {
+    $listing | Write-Host
+    throw "'winget show Microsoft.PowerShell --versions' failed (exit code $showExit), so the PowerShell $series MSI version is unknown. See the winget output above."
+  }
+  $version = Select-PowerShellMsiVersion -Series $series -Version $listing
   if (-not $version) {
     throw "winget lists no PowerShell $series release, the last line that ships an MSI. Install PowerShell 7 from its MSI and run this again."
   }
   & $winget install --id Microsoft.PowerShell --exact --source winget --scope machine --version $version --installer-type wix --silent --accept-package-agreements --accept-source-agreements | Write-Host
-  & $winget pin add --id Microsoft.PowerShell --exact --source winget --version "$series.*" --force --accept-source-agreements | Write-Host
-  if ($LASTEXITCODE -ne 0) {
-    Write-Warning "Could not pin PowerShell to $series.* in winget (exit code $LASTEXITCODE). 'winget upgrade --all' may try to move it to the MSIX build."
-  }
+  $installExit = $LASTEXITCODE
   Update-PathFromRegistry
   $path = Resolve-PowerShellPath
   if (-not $path) {
-    throw "PowerShell 7 is still not available after 'winget install Microsoft.PowerShell --version $version'; bundles cannot run without it. See the winget output above."
+    throw "PowerShell 7 is still not available after 'winget install Microsoft.PowerShell --version $version' (exit code $installExit); bundles cannot run without it. See the winget output above."
+  }
+  & $winget pin add --id Microsoft.PowerShell --exact --source winget --version "$series.*" --force --accept-source-agreements | Write-Host
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Could not pin PowerShell to $series.* in winget (exit code $LASTEXITCODE). 'winget upgrade --all' may try to move it to the MSIX build."
   }
   $path
 }

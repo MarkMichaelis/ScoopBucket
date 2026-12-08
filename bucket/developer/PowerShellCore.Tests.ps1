@@ -45,11 +45,11 @@ Describe 'PowerShellCore install source policy' -Tag 'Light' {
     }
 
     It 'installs and upgrades only to the 7.6 MSI line, since 7.7 ships no MSI (#622)' {
-        $script:Script | Should -Match 'Where-Object \{ \$_ -match ''\^7\\\.6\\\.' `
-            -Because 'only the 7.6 line (LTS) still ships the MSI; 7.7 is MSIX-only'
-        $script:Script | Should -Match '(?i)winget\s+install\b[^;]*--version\s+\$version\b[^;]*--installer-type\s+wix\b' `
+        $script:Script | Should -Match '\[regex\]::Escape\(\$series\)' `
+            -Because 'the version filter must use the same release line as the pin; only 7.6 (LTS) still ships the MSI'
+        $script:Script | Should -Match '(?i)winget\s+install\b[^;]*--version\s+\$pwshVersion\b[^;]*--installer-type\s+wix\b' `
             -Because 'the 7.6 manifest lists the MSIX too, so the install must ask for the MSI'
-        $script:Script | Should -Match '(?i)winget\s+upgrade\b[^;]*--version\s+\$version\b' `
+        $script:Script | Should -Match '(?i)winget\s+upgrade\b[^;]*--version\s+\$pwshVersion\b' `
             -Because 'a plain upgrade would move to the newest release, the MSIX-only 7.7'
     }
 

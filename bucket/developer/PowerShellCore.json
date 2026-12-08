@@ -1,12 +1,12 @@
 {
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
-    "version": "1.72.000",
+    "version": "1.73.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/PowerShellSetup.ps1"
     ],
     "installer": {
         "script":  [
-            "$series = '7.6'; $version = (winget show --id Microsoft.PowerShell -e --source winget --versions --accept-source-agreements | ForEach-Object { \"$_\".Trim() } | Where-Object { $_ -match '^7\\.6\\.\\d+(\\.\\d+)?$' } | Sort-Object { [version]$_ } -Descending | Select-Object -First 1); if (-not $version) { throw \"winget lists no PowerShell $series release, the last line that ships an MSI (#622).\" }; $listed = (winget list --id Microsoft.PowerShell -e --source winget --accept-source-agreements 2>$null | Select-String -SimpleMatch 'Microsoft.PowerShell'); if ($listed) { winget upgrade --id Microsoft.PowerShell -e --source winget --version $version --silent --accept-package-agreements --accept-source-agreements } else { winget install --id Microsoft.PowerShell -e --source winget --scope machine --version $version --installer-type wix --silent --accept-package-agreements --accept-source-agreements }; winget pin add --id Microsoft.PowerShell -e --source winget --version \"$series.*\" --force --accept-source-agreements",
+            "$series = '7.6'; $pwshVersion = (winget show --id Microsoft.PowerShell -e --source winget --versions --accept-source-agreements | ForEach-Object { \"$_\".Trim() } | Where-Object { $_ -match ('^' + [regex]::Escape($series) + '\\.\\d+(\\.\\d+)?$') } | Sort-Object { [version]$_ } -Descending | Select-Object -First 1); if (-not $pwshVersion) { throw \"winget lists no PowerShell $series release, the last line that ships an MSI (#622).\" }; $listed = (winget list --id Microsoft.PowerShell -e --source winget --accept-source-agreements 2>$null | Select-String -SimpleMatch 'Microsoft.PowerShell'); if ($listed) { winget upgrade --id Microsoft.PowerShell -e --source winget --version $pwshVersion --silent --accept-package-agreements --accept-source-agreements } else { winget install --id Microsoft.PowerShell -e --source winget --scope machine --version $pwshVersion --installer-type wix --silent --accept-package-agreements --accept-source-agreements }; winget pin add --id Microsoft.PowerShell -e --source winget --version \"$series.*\" --force --accept-source-agreements; if ($LASTEXITCODE -ne 0) { Write-Warning \"Could not pin PowerShell to $series.* in winget (exit code $LASTEXITCODE).\" }",
             "$pwsh = Join-Path $env:ProgramFiles 'PowerShell\\7\\pwsh.exe'; if (-not (Test-Path $pwsh)) { $pwsh = 'pwsh.exe' }; & $pwsh -File \"$dir\\PowerShellSetup.ps1\""
         ]
     }
