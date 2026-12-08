@@ -441,6 +441,38 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
         @($plan.Manifests).Count | Should -Be 0
     }
 
+    It 'confirms the review with Enter, the key that opened it (#628)' {
+        $null = & $script:press (Key -Key Enter)
+        & $script:press (Key -Key Enter) | Should -Be 'Confirm'
+    }
+
+    It 'leads the review with a highlighted Enter prompt and repeats it at the bottom (#628)' {
+        $null = & $script:press (Key -Key N -Char 'n')
+        & $script:goto 'Root B'
+        $null = & $script:press (Key -Key Spacebar)
+        $null = & $script:press (Key -Key Enter)
+        $screen = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $script:state
+        $screen[0].Highlight | Should -BeTrue
+        $screen[0].Text | Should -Match 'Press Enter to install \d+ items'
+        $screen[-1].Text | Should -Match 'Enter installs'
+    }
+
+    It 'lays the review out as the tree, each item under its group, once (#628)' {
+        $null = & $script:press (Key -Key N -Char 'n')
+        & $script:goto 'Root B'
+        $null = & $script:press (Key -Key Spacebar)
+        $null = & $script:press (Key -Key Enter)
+        $text = @((& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 40 } $script:state).Text | ForEach-Object { $_.TrimEnd() })
+        $group = [array]::FindIndex([string[]]$text, [Predicate[string]] { param($t) $t -match '^\s+Root B$' })
+        $item = [array]::FindIndex([string[]]$text, [Predicate[string]] { param($t) $t -match '^\s+b1$' })
+        $indent = { param($i) $text[$i].Length - $text[$i].TrimStart().Length }
+        ($group -gt 0) | Should -BeTrue
+        ($item -gt $group) | Should -BeTrue
+        ((& $indent $item) -gt (& $indent $group)) | Should -BeTrue
+        # One package, one line: the twin Root A and Root B both declare.
+        @($text | Where-Object { $_ -match '^\s+shared$' }).Count | Should -Be 1
+    }
+
     It 'installs a checked standalone manifest by its manifest name' {
         $null = & $script:press (Key -Key N -Char 'n')
         $tweak = Find-Node -Nodes $script:catalog.Roots -Name 'Tweak'
@@ -578,11 +610,11 @@ Describe 'Picker edge cases from review (#543)' -Tag 'Light', 'Module' {
         $null = & $script:press (Key -Key Enter)
         $first = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text
         $first.Count | Should -Be 7
-        $first[0] | Should -Match 'Review'
+        $first[0] | Should -Match 'Press Enter'
         ($first -join "`n") | Should -Match 'more'
         $null = & $script:press (Key -Key PageDown)
         $next = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text
-        $next[0] | Should -Match 'Review'
+        $next[0] | Should -Match 'Press Enter'
         ($next -join "`n") | Should -Not -Be ($first -join "`n")
     }
 
