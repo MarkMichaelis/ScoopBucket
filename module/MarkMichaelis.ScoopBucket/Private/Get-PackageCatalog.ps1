@@ -88,9 +88,21 @@ function Get-PackageCatalog {
     $manifests = [System.Collections.Generic.Dictionary[string, object]]::new($ignoreCase)
     foreach ($file in Get-ChildItem -LiteralPath $bucketFull -Filter '*.json' -File -Recurse -ErrorAction SilentlyContinue) {
         $depends = @()
-        try { $depends = @((Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json).depends | Where-Object { $_ }) } catch { }
+        $json = $null
+        try { $json = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json } catch { }
+        if ($json) { $depends = @($json.depends | Where-Object { $_ }) }
+        # The picker's markers (#628) ride in Scoop's comment field, which its
+        # schema allows: "##": "picker: personal" marks an item set up for
+        # the bucket's owner; "picker: hidden" keeps one out of the list.
+        $markers = @()
+        if ($json -and $json.PSObject.Properties['##']) {
+            foreach ($c in @($json.'##')) { if ([string]$c -match '^\s*picker:\s*(\w+)') { $markers += $Matches[1].ToLowerInvariant() } }
+        }
         $manifests[$file.BaseName] = [pscustomobject]@{
             Name = $file.BaseName; Path = $file.FullName; Folder = & $folderOf $file.FullName; Depends = $depends
+            Description = if ($json -and $json.description -is [string]) { $json.description } else { '' }
+            Personal    = $markers -contains 'personal'
+            Hidden      = $markers -contains 'hidden'
         }
     }
 
@@ -217,7 +229,14 @@ function Get-PackageCatalog {
     $building = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
     function New-PackageNode([object]$Package, [string]$Bundle, [string]$Role, [string[]]$Path) {
         $info = $bundles[$Bundle]
+        # A package installed through a bare manifest of this bucket takes
+        # that manifest's description and personal flag (#628).
+        $own = $null
+        if ($Package.Installer -eq 'scoop' -and $Package.Id -match '^MarkMichaelis/(.+)$' -and $manifests.ContainsKey($Matches[1])) { $own = $manifests[$Matches[1]] }
         $node = [pscustomobject]@{
+            # Notes are for maintainers, so they are not shown.
+            Description = if ($own) { $own.Description } else { '' }
+            Personal = [bool]($own -and $own.Personal)
             Kind = 'Package'; Name = $Package.Name; Key = "pkg:$Bundle/$($Package.Name)"
             Bundle = $Bundle; BundlePath = $info.BundlePath
             Identity = Get-PickerIdentity -Package $Package -Bundle $Bundle
@@ -254,6 +273,7 @@ function Get-PackageCatalog {
         [pscustomobject]@{
             Kind = 'Manifest'; Name = $Manifest.Name; Key = "manifest:$($Manifest.Name)"
             Identity = $identity; Default = $false; Folder = $Manifest.Folder
+            Description = $Manifest.Description; Personal = $Manifest.Personal
         }
     }
     function Get-BundleNode([string]$Name) {
@@ -328,6 +348,7 @@ function Get-PackageCatalog {
         & $addStandalone $b.Folder $standalone
     }
     foreach ($m in $manifests.Values) {
+        if ($m.Hidden) { continue }
         if (-not $bundles.ContainsKey($m.Name) -and -not $usedManifests.Contains($m.Name)) { & $addStandalone $m.Folder (New-ManifestNode $m) }
     }
     # Each folder's unused items join the top-level group named like the
