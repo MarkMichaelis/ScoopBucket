@@ -47,13 +47,32 @@ function Get-ElevationContext {
         $sudoMode = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name Enabled -ErrorAction Ignore).Enabled
     }
     [pscustomobject]@{
-        Elevated    = [bool](Test-IsElevated)
-        Interactive = [bool](Test-PickerInteractive)
+        # Off Windows there is no admin prompt to elevate through: treat the
+        # session as elevated so nothing is split or asked.
+        Elevated    = [bool](Test-IsElevated) -or ($IsWindows -eq $false)
+        Interactive = [bool](Test-ElevationPromptAvailable)
         Ssh         = [bool]($env:SSH_CONNECTION -or $env:SSH_CLIENT)
         SudoPath    = if ($hasSudo) { $sudoPath } else { $null }
         # sudo.exe's mode: 0 off, 1 new window, 2 input disabled, 3 inline.
         SudoMode    = if ($null -ne $sudoMode) { [int]$sudoMode } else { $null }
         PwshPath    = (Get-Process -Id $PID).Path
+    }
+}
+
+function Test-ElevationPromptAvailable {
+    <#
+    .SYNOPSIS
+        Whether Read-Host can get an answer: a user session, input not
+        redirected, and pwsh not started with -NonInteractive. Looser than the
+        picker's check, which also needs the console host.
+    #>
+    [OutputType([bool])]
+    param()
+    try {
+        [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and
+            -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni(nteractive)?$' })
+    } catch {
+        $false
     }
 }
 
@@ -94,7 +113,9 @@ function Split-InstallPlanByElevation {
         $orderArgs = @{ Packages = $pkgs }
         if ($names.Count) { $orderArgs['Name'] = $names }
         if ($skip.Count) { $orderArgs['Skip'] = $skip }
-        $ordered = @(Resolve-PackageOrder @orderArgs)
+        # Resolve-PackageOrder emits its list as ONE array object: assign first.
+        $ordered = Resolve-PackageOrder @orderArgs
+        $ordered = @($ordered)
         $total += $ordered.Count
 
         $byName = @{}
@@ -124,6 +145,7 @@ function Split-InstallPlanByElevation {
             $userEntries.Add([pscustomobject]@{
                 BundlePath = $e.BundlePath; Bundle = $e.Bundle
                 Names = $userNames; Skip = @($skip) + $adminNames
+                Packages = $ordered
             })
         }
     }
@@ -217,7 +239,8 @@ function Invoke-ElevatedProcess {
     )
 
     if ($UseSudo) {
-        & $Context.SudoPath $Context.PwshPath -NoProfile -EncodedCommand $EncodedCommand
+        # Out-Host: show the child's output live instead of returning it.
+        & $Context.SudoPath $Context.PwshPath -NoProfile -EncodedCommand $EncodedCommand | Out-Host
         return [int]$LASTEXITCODE
     }
     try {
@@ -265,11 +288,11 @@ function Invoke-ElevatedInstallBatch {
         $useSudo = Enable-InlineSudo -Context $Context
     }
 
-    $modulePath = $ExecutionContext.SessionState.Module.Path
+    $modulePath = Join-Path $ExecutionContext.SessionState.Module.ModuleBase 'MarkMichaelis.ScoopBucket.psd1'
     $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
     $transcript = if ($useSudo) { '' } else { "Start-Transcript -LiteralPath $(& $q $logPath) | Out-Null; " }
     $command = "`$ErrorActionPreference = 'Stop'; $transcript" +
-        "Import-Module $(& $q $modulePath) -Force; " +
+        "Import-Module $(& $q $modulePath); " +
         "& (Get-Module MarkMichaelis.ScoopBucket) { param(`$s, `$r) Invoke-InstallSpec -SpecPath `$s -ResultPath `$r } $(& $q $specPath) $(& $q $resultPath); " +
         "exit 0"
     $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
@@ -281,6 +304,7 @@ function Invoke-ElevatedInstallBatch {
         Get-Content -LiteralPath $logPath | Write-Host
     }
 
+    Write-Host "Install-Package: the elevated run finished (exit code $exit)."
     $rows = @()
     if (Test-Path -LiteralPath $resultPath) {
         $rows = @(Import-Clixml -LiteralPath $resultPath | ForEach-Object {
@@ -291,7 +315,7 @@ function Invoke-ElevatedInstallBatch {
             }
         })
     } else {
-        $why = if ($exit -eq 1223) { 'the Windows admin prompt was cancelled' } else { "the elevated run did not finish (exit code $exit)" }
+        $why = if ($exit -eq 1223) { 'the Windows admin prompt was cancelled' } else { "the elevated run did not finish (exit code $exit; was the Windows prompt cancelled?)" }
         foreach ($label in $Admin.Labels) {
             $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not installed: $why."
         }

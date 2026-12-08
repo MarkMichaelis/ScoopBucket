@@ -144,8 +144,27 @@ Describe 'Install-Package elevation split' -Tag 'Light', 'Module' {
             Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Read-Host -MockWith { 'S' }
             $result = @(Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged)
             Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-ElevatedInstallBatch -Times 0 -Exactly
-            @($result | Where-Object Status -eq 'Skipped' | ForEach-Object Name) | Sort-Object | Should -Be @('helper', 'machineApp')
-            @($script:calls[0].Names) | Sort-Object | Should -Be @('storeApp', 'userApp', 'userTool')
+            @($result | Where-Object Status -eq 'Skipped' | ForEach-Object Name) | Sort-Object | Should -Be @('helper', 'machineApp', 'userTool')
+            @($script:calls[0].Names) | Sort-Object | Should -Be @('storeApp', 'userApp')
+        }
+
+        It 'skips the user packages that depend on an admin package that failed' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-ElevatedInstallBatch -MockWith {
+                [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = 'helper' }
+                [PackageResult]@{ Operation = 'Install'; Status = 'Failed'; Name = 'machineApp'; Reason = 'cancelled' }
+            }
+            $result = @(Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged `
+                    -ErrorAction SilentlyContinue -WarningAction SilentlyContinue)
+            ($result | Where-Object Name -eq 'userTool').Status | Should -Be 'Skipped'
+            @($script:calls[0].Names) | Sort-Object | Should -Be @('storeApp', 'userApp')
+            @($script:calls[0].Skip) | Should -Contain 'userTool'
+        }
+
+        It 'runs a bundle once when it is named in full and one of its packages is named too' {
+            $null = Install-Package -Name 'MixBundle', 'userApp' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged
+            $script:calls.Count | Should -Be 1
+            @($script:elevatedAdmin.Entries).Count | Should -Be 1
+            @($script:elevatedAdmin.Labels) | Sort-Object | Should -Be @('helper', 'machineApp')
         }
 
         It 'installs nothing when the answer is N' {
@@ -250,6 +269,50 @@ Describe 'Invoke-ElevatedInstallBatch' -Tag 'Light', 'Module' {
             $rows.Count | Should -Be 1
             $rows[0].GetType().Name | Should -Be 'PackageResult'
             $rows[0].Status | Should -Be 'Installed'
+        }
+    }
+}
+
+Describe 'Split-InstallPlanByElevation' -Tag 'Light', 'Module' {
+    It 'sends every bare manifest to the admin batch and keeps the run-first ones first' {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            $split = Split-InstallPlanByElevation -Entry @() -Manifest @('Chocolatey', 'OpenSSHServer') -First @('Chocolatey')
+            @($split.Admin.First) | Should -Be @('Chocolatey')
+            @($split.Admin.Manifests) | Should -Be @('OpenSSHServer')
+            @($split.Admin.Labels) | Sort-Object | Should -Be @('Chocolatey', 'OpenSSHServer')
+            $split.Total | Should -Be 2
+        }
+    }
+}
+
+Describe 'Invoke-InstallSpec (the elevated child)' -Tag 'Light', 'Module' {
+    It 'installs the run-first manifests, then the bundle entries, then the other manifests, and saves every row' {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            $script:order = [System.Collections.Generic.List[string]]::new()
+            Mock Install-Package -MockWith {
+                $script:order.Add("manifest:$($Name -join ',')")
+                foreach ($n in $Name) { [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = $n } }
+            }
+            Mock Get-BundlePackageObjects -MockWith { @() }
+            Mock Invoke-PackageInstall -MockWith {
+                $script:order.Add("bundle:$($Name -join ','):skip=$($Skip -join ',')")
+                [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = 'choco-app'; Bundle = $Bundle }
+            }
+            $work = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            try {
+                [pscustomobject]@{
+                    Entries = @([pscustomobject]@{ BundlePath = 'x.ps1'; Bundle = 'B'; Names = @('choco-app'); Skip = @('userThing') })
+                    First = @('Chocolatey'); Manifests = @('OpenSSHServer')
+                    BucketPath = $null; NoUpgrade = $false; SkipCompletion = $true
+                } | Export-Clixml -LiteralPath (Join-Path $work 'spec.xml')
+                Invoke-InstallSpec -SpecPath (Join-Path $work 'spec.xml') -ResultPath (Join-Path $work 'result.xml')
+                @($script:order) | Should -Be @('manifest:Chocolatey', 'bundle:choco-app:skip=userThing', 'manifest:OpenSSHServer')
+                $rows = @(Import-Clixml -LiteralPath (Join-Path $work 'result.xml'))
+                @($rows.Name) | Should -Be @('Chocolatey', 'choco-app', 'OpenSSHServer')
+            } finally {
+                Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
+            }
         }
     }
 }
