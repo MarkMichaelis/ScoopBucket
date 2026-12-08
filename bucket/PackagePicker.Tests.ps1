@@ -467,6 +467,69 @@ Describe 'The picker''s alternate screen (#625)' -Tag 'Light', 'Module' {
     }
 }
 
+Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        $script:ownerBucket = Join-Path ([System.IO.Path]::GetTempPath()) ("ScoopBucket-picker-owner-$([guid]::NewGuid().ToString('N'))")
+        New-FixtureBundle -Dir $script:ownerBucket -Bundle 'OwnRoot' -PackagesText "    [Package]@{ Name = 'plain'; Installer = 'winget'; Id = 'Test.Plain' }`n    [Package]@{ Name = 'mine'; Installer = 'scoop'; Id = 'MarkMichaelis/Mine' }"
+        $cat = Join-Path $script:ownerBucket 'cat'
+        New-Item -ItemType Directory -Path $cat | Out-Null
+        Set-Content -LiteralPath (Join-Path $cat 'Mine.json') -Encoding UTF8 -Value (@{
+                version = '1.00.000'; description = 'Sets up the owner''s things.'; personal = $true
+                url = @('https://example.invalid/placeholder'); installer = @{ script = @("Write-Host 'mine'") }
+            } | ConvertTo-Json -Depth 4)
+        $script:ownerCatalog = & $script:M { param($b) Get-PackageCatalog -BucketPath $b } $script:ownerBucket
+        $script:newOwnerState = {
+            param([string]$Data)
+            $saved = $env:Data
+            try {
+                $env:Data = $Data
+                & $script:M { param($c) New-PickerState -Catalog $c } $script:ownerCatalog
+            } finally { $env:Data = $saved }
+        }
+        $script:ownerBox = { param($s, $name) & $script:M { param($st, $n) Get-PickerBox -State $st -Node $n } $s (Find-Node -Nodes $script:ownerCatalog.Roots -Name $name) }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:ownerBucket -Recurse -Force -ErrorAction Ignore }
+
+    It 'starts a personal item unchecked where $env:Data is not set, and checked where it is' {
+        $state = & $script:newOwnerState ''
+        & $script:ownerBox $state 'mine' | Should -Be '[ ]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]'
+        $state = & $script:newOwnerState 'D:\Data'
+        & $script:ownerBox $state 'mine' | Should -Be '[x]'
+    }
+
+    It 'checks every personal item with m, and clears them with m again' {
+        $state = & $script:newOwnerState ''
+        $m = [System.ConsoleKeyInfo]::new('m', [System.ConsoleKey]::M, $false, $false, $false)
+        $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $m
+        & $script:ownerBox $state 'mine' | Should -Be '[x]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]' -Because 'm touches only personal items'
+        $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $m
+        & $script:ownerBox $state 'mine' | Should -Be '[ ]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]'
+    }
+
+    It 'draws a personal item''s name in its own color and names the key in that color' {
+        $state = & $script:newOwnerState ''
+        $lines = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $state
+        $row = @($lines | Where-Object { $_.Text -match '\] mine\b' })[0]
+        $row.Segments | Where-Object { $_.Text -match '^mine' } | ForEach-Object Color | Should -Be 'Magenta'
+        $row.Segments[0].Color | Should -Be 'Gray' -Because 'the box keeps the color of what will happen'
+        $plain = @($lines | Where-Object { $_.Text -match '\] plain\b' })[0]
+        $plain.PSObject.Properties['Segments'] | Should -BeNullOrEmpty
+        ($lines[0].Segments | Where-Object Text -eq 'mine').Color | Should -Be 'Magenta'
+        $lines[0].Text | Should -Not -Match '~\s*$' -Because 'the keys line fits 80 columns'
+    }
+
+    It 'shows the description of the row under the cursor without pressing ?' {
+        $state = & $script:newOwnerState ''
+        $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+        for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Node.Name -eq 'mine') { $state.Cursor = $i } }
+        $text = (& $script:M { param($s) Format-PickerScreen -State $s -Width 120 -Height 20 } $state).Text
+        $text[-1] | Should -Match 'Sets up the owner''s things\.'
+    }
+}
+
 Describe 'Picker edge cases from review (#543)' -Tag 'Light', 'Module' {
     BeforeEach {
         $script:state = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog $script:installed

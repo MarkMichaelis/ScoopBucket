@@ -162,8 +162,18 @@ function New-PickerState {
         }
     }
 
+    # Items set up for the bucket's owner (#628): drawn in their own color,
+    # toggled together with m, and off by default where $env:Data -- the
+    # owner's synced folder they read from -- is not set.
+    $personal = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
+    foreach ($leaf in $leaves.Values) {
+        if ($leaf.PSObject.Properties['Personal'] -and $leaf.Personal) { [void]$personal.Add($leaf.Identity) }
+    }
+
     $state = [pscustomobject]@{
         Catalog     = $Catalog
+        Personal    = $personal
+        HasData     = [bool]$env:Data
         Always      = $always
         Companions  = $companions
         CompanionOf = $companionOf
@@ -183,7 +193,7 @@ function New-PickerState {
         RootNames   = $rootNames
         Filter      = ''
         Mode        = 'Tree'
-        ShowDetails = $false
+        ShowDetails = $true
     }
     # The list opens one level deep (#625): each top-level group shows its
     # items, and anything below them stays folded until opened.
@@ -322,11 +332,25 @@ function Set-PickerSelection {
             # (#563: Visual Studio's Git settings wait for Visual Studio).
             'Defaults' {
                 ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id) -and
-                    -not (Test-PickerInstalledElsewhere -State $State -Identity $id)) -or
+                    -not (Test-PickerInstalledElsewhere -State $State -Identity $id) -and
+                    ($State.HasData -or -not $State.Personal.Contains($id))) -or
                     ($State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id))
             }
         }
         if ($on) { [void]$State.Selected.Add($id) }
+    }
+    Update-PickerRequired -State $State
+}
+
+function Switch-PickerPersonal {
+    # m (#628): check every personal item, or clear them all when they are
+    # all checked already. Installed ones stay installed either way.
+    param([Parameter(Mandatory)][object]$State)
+    $all = @($State.Personal)
+    if ($all.Count -eq 0) { return }
+    $allOn = @($all | Where-Object { -not $State.Selected.Contains($_) }).Count -eq 0
+    foreach ($id in $all) {
+        if ($allOn) { [void]$State.Selected.Remove($id) } else { [void]$State.Selected.Add($id) }
     }
     Update-PickerRequired -State $State
 }
@@ -338,6 +362,9 @@ function Get-PickerGroupIds {
     $leaves = if ($State.Filter) { @(Get-PickerShownLeaves -Node $Node -Filter $State.Filter) } else { @(Get-PickerLeaves -Node $Node) }
     @($leaves | ForEach-Object { $_.Identity })
 }
+
+# The color of an item set up for the bucket's owner (#628).
+$script:PickerPersonalColor = 'Magenta'
 
 $script:PickerGroupStepNames = @{
     1 = 'add everything not installed'
@@ -622,9 +649,15 @@ function Format-PickerScreen {
         if ($below -gt 0) { $footer += "$below more below" }
         & $add ($(if ($footer) { '  (' + ($footer -join ', ') + ' -- Up/Down/PageUp/PageDown)' } else { '' })) 'DarkGray'
     } else {
-        # Both lines fit an 80-column console; '? details' and 'Esc cancel'
-        # sit on the bottom line.
-        & $add 'Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review' 'White'
+        # Both lines fit an 80-column console. The bottom line describes the
+        # row under the cursor; ? hides it, showing '? details  Esc cancel'.
+        # m and the word mine, in the personal color, are its legend (#628).
+        $keys = "Space check  $([char]0x2190)/$([char]0x2192) fold  / filter  d/a/n/m defaults/all/none/"
+        $keysTail = '  Enter review'
+        & $add "${keys}mine$keysTail" 'White' $false @(
+            [pscustomobject]@{ Text = $keys; Color = 'White' }
+            [pscustomobject]@{ Text = 'mine'; Color = $script:PickerPersonalColor }
+            [pscustomobject]@{ Text = $keysTail; Color = 'White' })
         # The legend: every box, drawn in the color its rows use.
         $check = [char]0x2713
         $legend = @(foreach ($entry in @(
@@ -677,8 +710,19 @@ function Format-PickerScreen {
             # The "also in" note is a side remark: dimmed, unless the cursor
             # row's highlight already draws the whole line in one color.
             $segments = $null
-            if ($note -and $i -ne $State.Cursor) {
-                $segments = @([pscustomobject]@{ Text = $text; Color = $color }, [pscustomobject]@{ Text = $note; Color = 'DarkGray' })
+            if ($i -ne $State.Cursor) {
+                $parts = [System.Collections.Generic.List[object]]::new()
+                if ($row.Node.Kind -ne 'Group' -and $State.Personal.Contains($row.Node.Identity)) {
+                    # A personal item's name is in its own color; the box keeps
+                    # the color that says what will happen to it (#628).
+                    $nameAt = $text.Length - $suffix.Length - $row.Node.Name.Length
+                    $parts.Add([pscustomobject]@{ Text = $text.Substring(0, $nameAt); Color = $color })
+                    $parts.Add([pscustomobject]@{ Text = $text.Substring($nameAt); Color = $script:PickerPersonalColor })
+                } elseif ($note) {
+                    $parts.Add([pscustomobject]@{ Text = $text; Color = $color })
+                }
+                if ($parts.Count -and $note) { $parts.Add([pscustomobject]@{ Text = $note; Color = 'DarkGray' }) }
+                if ($parts.Count) { $segments = $parts.ToArray() }
             }
             & $add ($text + $note) $color ($i -eq $State.Cursor) $segments
         }
@@ -699,8 +743,9 @@ function Format-PickerScreen {
         if ($State.ShowDetails -and $rows.Count -gt 0) {
             $n = $rows[$State.Cursor].Node
             $detail = switch ($n.Kind) {
-                'Package'  { "$($n.Package.Installer) $($n.Package.Id) -- $($n.Package.Notes)" }
-                'Manifest' { "Bare manifest '$($n.Name)' in $($n.Folder); installs with scoop install $($n.Name)." }
+                # The description first, then where it comes from (#628).
+                'Package'  { if ($n.PSObject.Properties['Description'] -and $n.Description) { "$($n.Description)  [$($n.Package.Installer) $($n.Package.Id)]" } else { "$($n.Package.Installer) $($n.Package.Id)" } }
+                'Manifest' { if ($n.PSObject.Properties['Description'] -and $n.Description) { "$($n.Description)  [scoop install $($n.Name)]" } else { "Bare manifest '$($n.Name)' in $($n.Folder); installs with scoop install $($n.Name)." } }
                 default    { "$($n.Name): $(@(Get-PickerLeaves -Node $n).Count) items." }
             }
         }
@@ -781,6 +826,7 @@ function Invoke-PickerKey {
         'n' { Set-PickerSelection -State $State -Mode None }
         '/' { $State.Mode = 'Filter'; $State.Filter = '' }
         '?' { $State.ShowDetails = -not $State.ShowDetails }
+        'm' { Switch-PickerPersonal -State $State }
     }
     'Continue'
 }

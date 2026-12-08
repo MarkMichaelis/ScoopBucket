@@ -88,9 +88,15 @@ function Get-PackageCatalog {
     $manifests = [System.Collections.Generic.Dictionary[string, object]]::new($ignoreCase)
     foreach ($file in Get-ChildItem -LiteralPath $bucketFull -Filter '*.json' -File -Recurse -ErrorAction SilentlyContinue) {
         $depends = @()
-        try { $depends = @((Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json).depends | Where-Object { $_ }) } catch { }
+        $json = $null
+        try { $json = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json } catch { }
+        if ($json) { $depends = @($json.depends | Where-Object { $_ }) }
+        # description and personal (#628) are shown by the picker; personal
+        # marks an item set up for the bucket's owner, not for anyone.
         $manifests[$file.BaseName] = [pscustomobject]@{
             Name = $file.BaseName; Path = $file.FullName; Folder = & $folderOf $file.FullName; Depends = $depends
+            Description = if ($json -and $json.description -is [string]) { $json.description } else { '' }
+            Personal    = [bool]($json -and $json.PSObject.Properties['personal'] -and $json.personal -eq $true)
         }
     }
 
@@ -217,7 +223,13 @@ function Get-PackageCatalog {
     $building = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
     function New-PackageNode([object]$Package, [string]$Bundle, [string]$Role, [string[]]$Path) {
         $info = $bundles[$Bundle]
+        # A package installed through a bare manifest of this bucket takes
+        # that manifest's description and personal flag (#628).
+        $own = $null
+        if ($Package.Installer -eq 'scoop' -and $Package.Id -match '^MarkMichaelis/(.+)$' -and $manifests.ContainsKey($Matches[1])) { $own = $manifests[$Matches[1]] }
         $node = [pscustomobject]@{
+            Description = if ($own -and $own.Description) { $own.Description } else { [string]$Package.Notes }
+            Personal = [bool]($own -and $own.Personal)
             Kind = 'Package'; Name = $Package.Name; Key = "pkg:$Bundle/$($Package.Name)"
             Bundle = $Bundle; BundlePath = $info.BundlePath
             Identity = Get-PickerIdentity -Package $Package -Bundle $Bundle
@@ -254,6 +266,7 @@ function Get-PackageCatalog {
         [pscustomobject]@{
             Kind = 'Manifest'; Name = $Manifest.Name; Key = "manifest:$($Manifest.Name)"
             Identity = $identity; Default = $false; Folder = $Manifest.Folder
+            Description = $Manifest.Description; Personal = $Manifest.Personal
         }
     }
     function Get-BundleNode([string]$Name) {
