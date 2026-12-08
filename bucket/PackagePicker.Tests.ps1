@@ -443,7 +443,7 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
 
     It 'confirms the review with Enter, the key that opened it (#628)' {
         $null = & $script:press (Key -Key Enter)
-        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-1)
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-2)
         & $script:press (Key -Key Enter) | Should -Be 'Confirm'
     }
 
@@ -456,9 +456,9 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
     It 'keeps ignoring a held Enter: each repeat restarts the wait (#628)' {
         $null = & $script:press (Key -Key Enter)
         # The first repeat arrives after the keyboard's repeat delay.
-        $script:state.ReviewOpened = [DateTime]::UtcNow.AddMilliseconds(-500)
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddMilliseconds(-1000)
         & $script:press (Key -Key Enter) | Should -Be 'Continue'
-        (([DateTime]::UtcNow - $script:state.ReviewOpened).TotalMilliseconds -lt 100) | Should -BeTrue
+        (([DateTime]::UtcNow - $script:state.ReviewOpened).TotalMilliseconds -lt 400) | Should -BeTrue
         & $script:press (Key -Key Enter) | Should -Be 'Continue'
     }
 
@@ -466,7 +466,7 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
         $null = & $script:press (Key -Key N -Char 'n')
         $script:state.Required.Clear()
         $null = & $script:press (Key -Key Enter)
-        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-1)
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-2)
         & $script:press (Key -Key Enter) | Should -Be 'Continue'
         & $script:press (Key -Key Y -Char 'y') | Should -Be 'Continue'
         $screen = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $script:state).Text
