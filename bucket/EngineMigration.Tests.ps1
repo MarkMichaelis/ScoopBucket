@@ -729,6 +729,8 @@ Describe 'The bare-manifest dispatch path is gated too' -Tag 'Light', 'Module' {
     # walk straight past the driver's gate.
 
     BeforeAll {
+        # The in-place install path is what an elevated window takes (#630).
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
         $script:bucketDir = Join-Path ([System.IO.Path]::GetTempPath()) "em464-$([guid]::NewGuid().ToString('n'))"
         New-Item -ItemType Directory -Path $script:bucketDir -Force | Out-Null
 

@@ -49,6 +49,8 @@ AfterAll {
 
 Describe 'Install-Package preview: -WhatIf / -DryRun parity' -Tag 'Light', 'Module' {
     BeforeEach {
+        # The in-place install path is what an elevated window takes (#630).
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
         # The engine branches on its own -WhatIf switch: a preview run must
         # reach it with $WhatIf = $true (no real install); a real run reaches
         # it with $WhatIf = $false. Encode that in the returned Reason so a

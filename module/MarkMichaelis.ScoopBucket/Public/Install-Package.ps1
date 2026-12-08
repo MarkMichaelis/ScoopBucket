@@ -287,8 +287,10 @@ function Install-Package {
     if (-not $elevation.Elevated) {
         $split = $null
         try {
+            # A bundle file that is gone is left to the dispatch below, which
+            # reports it (#559).
             $planEntries = @(foreach ($entry in $byBundle.Values) {
-                $pkgObjects = @(Get-BundlePackageObjects -BundlePath $entry.BundlePath)
+                $pkgObjects = if (Test-Path -LiteralPath $entry.BundlePath) { @(Get-BundlePackageObjects -BundlePath $entry.BundlePath) } else { @() }
                 $entrySkip = if ($entry.PSObject.Properties['Skip'] -or ($entry -is [hashtable] -and $entry.ContainsKey('Skip'))) {
                     @($entry.Skip | Where-Object { $_ })
                 } else {
@@ -296,7 +298,7 @@ function Install-Package {
                 }
                 [pscustomobject]@{ BundlePath = $entry.BundlePath; Bundle = $entry.Bundle; Names = @($entry.Names); Skip = $entrySkip; Packages = $pkgObjects }
             }) + @(foreach ($b in $fullBundles) {
-                $pkgObjects = @(Get-BundlePackageObjects -BundlePath $b.BundlePath)
+                $pkgObjects = if (Test-Path -LiteralPath $b.BundlePath) { @(Get-BundlePackageObjects -BundlePath $b.BundlePath) } else { @() }
                 [pscustomobject]@{ BundlePath = $b.BundlePath; Bundle = $b.Bundle; Names = @($pkgObjects | ForEach-Object { $_.Name }); Skip = @(); Packages = $pkgObjects }
             })
             # One entry per bundle: a bundle named in full and one of its
