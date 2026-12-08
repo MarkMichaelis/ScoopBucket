@@ -15,10 +15,18 @@ BeforeAll {
     $repoRoot = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $repoRoot 'module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1') -Force
     $script:M = Get-Module MarkMichaelis.ScoopBucket
-    $script:State = & $script:M {
-        param($bucket)
-        New-PickerState -Catalog (Get-PackageCatalog -BucketPath $bucket)
-    } $PSScriptRoot
+    # The outline is the owner's machine, where $env:Data is set: without it
+    # the owner's personal items start unchecked (#628).
+    $savedData = $env:Data
+    try {
+        $env:Data = 'C:\Data'
+        $script:State = & $script:M {
+            param($bucket)
+            New-PickerState -Catalog (Get-PackageCatalog -BucketPath $bucket)
+        } $PSScriptRoot
+        $env:Data = ''
+        $script:StateNoData = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
+    } finally { $env:Data = $savedData }
     $script:Roots = $script:State.Catalog.Roots
 
     function script:Get-Child([object]$Node, [string]$Name) {
@@ -72,6 +80,14 @@ Describe 'The picker shows the owner''s outline (#563)' -Tag 'Light', 'Picker' {
                 Test-Checked (Get-Child $git $n) | Should -BeTrue -Because "$n is on in the outline"
             }
             Test-Checked (Get-Child $git 'Link ~\.ssh to Data') | Should -BeFalse
+        }
+
+        It 'leaves the owner''s personal items unchecked on a PC without $env:Data (#628)' {
+            $git = Get-Child $script:GitTools 'Git'
+            foreach ($node in (Get-Child $git 'Share Git settings from Data'), (Get-Child $script:GitTools 'Commit identity')) {
+                $script:StateNoData.Selected.Contains($node.Identity) | Should -BeFalse -Because "$($node.Name) is personal"
+            }
+            $script:StateNoData.Selected.Contains((Get-Child $git 'ssh-agent').Identity) | Should -BeTrue
         }
 
         It 'shows each Git client''s companion under it' {
