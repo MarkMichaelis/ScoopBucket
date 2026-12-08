@@ -12,11 +12,20 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 
 
 Function Invoke-GitConfigVisualStudio {
-    if(-not (test-command vswhere)) {
-        choco install vswhere -y
+    # The Visual Studio Installer ships vswhere.exe in a fixed location on every
+    # VS 2017+ machine, so there is nothing to install (#624). No vswhere means
+    # no Visual Studio.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere)) {
+        $onPath = Get-Command vswhere.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $onPath) {
+            Write-Warning 'Visual Studio not installed'
+            return
+        }
+        $vswhere = $onPath.Source
     }
 
-    $vsInstallPath=vswhere -prerelease -latest -property installationPath
+    $vsInstallPath = & $vswhere -prerelease -latest -property installationPath
     if(-not ($vsInstallPath) ) {
         Write-Warning 'Visual Studio not installed'
         return

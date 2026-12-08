@@ -266,6 +266,15 @@ Describe 'Update engine dispatchers' -Tag 'Light','Module' {
         BeforeAll {
             $script:Engine = & (Get-Module MarkMichaelis.ScoopBucket) { Get-Command Update-ChocoPackage }
         }
+        # Chocolatey is present unless a test says otherwise (#624).
+        BeforeEach { Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $true } }
+
+        It 'returns NotInstalled without calling choco when Chocolatey is absent (#624)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco { throw 'choco must not run' }
+            $r = & $script:Engine -Package ([Package]@{ Name='geo'; Installer='choco'; Id='geosetter' })
+            $r.State | Should -Be 'NotInstalled'
+        }
 
         It 'calls choco upgrade with -y --no-progress' {
             $script:captured = $null
@@ -1310,14 +1319,14 @@ Describe 'Update-All<engine>Packages sweep engines' -Tag 'Light','Module' {
         }
 
         It 'returns Skipped when choco not on PATH' {
-            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { return $null } -ParameterFilter { $Name -eq 'choco' }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $false }
             $r = & $script:Engine
             $r.State  | Should -Be 'Skipped'
             $r.Engine | Should -Be 'choco'
         }
 
         It 'invokes choco upgrade all -y --no-progress' {
-            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { return [pscustomobject]@{ Name='choco' } } -ParameterFilter { $Name -eq 'choco' }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $true }
             $script:captured = $null
             Mock -ModuleName MarkMichaelis.ScoopBucket choco {
                 $script:captured = $args

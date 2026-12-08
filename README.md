@@ -24,8 +24,9 @@ new window through the Windows admin prompt. The web command never relaunches,
 because Microsoft Defender blocks an elevated command that downloads and runs a
 script.
 
-It installs Chocolatey, installs Scoop, registers this bucket
-plus `extras`, and installs PowerShell 7 if it is missing. Then, under
+It installs Scoop, registers this bucket plus `extras`, and installs
+PowerShell 7 if it is missing. It does not install Chocolatey: the first
+package that needs it installs it on demand (#624). Then, under
 PowerShell 7 whichever shell you started from, it opens the **package list**:
 every installable item in the bucket as a tree, with the default set and
 anything already installed pre-checked. Check what this machine should have,
@@ -587,7 +588,11 @@ or doesn't work cleanly:
    default for GUI apps and CLIs.
 2. **Scoop** (`scoop install <bucket>/<name>`) — for packages this
    bucket itself owns, or when winget lacks the package.
-3. **Chocolatey** (`choco install -y <name>`) — last resort.
+3. **Chocolatey** (`choco install -y <name>`) — last resort. Chocolatey
+   itself is installed on demand by the first choco package a machine
+   installs, so every choco entry pulls an extra package manager onto the
+   machine. Before choosing it, check whether the vendor ships a silent
+   installer a bucket manifest can run (GeoSetter, #624).
 
 Microsoft Store-only apps go through `winget install --source msstore
 --accept-package-agreements --accept-source-agreements`.

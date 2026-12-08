@@ -47,8 +47,8 @@ Register-ArgumentCompleter -Native -CommandName exiftool -ScriptBlock {
 "@
         }
     }
-    [Package]@{ Name = 'GeoSetter';        Installer = 'choco';  Id = 'geosetter'
-                Notes = 'choco is correct here under README rule 3 (last resort) because the higher tiers genuinely lack the package: `winget search geosetter` and `winget search "geo setter"` both return "No package found matching input criteria", and there is no scoop manifest either. GeoSetter is abandoned freeware (3.4.16), so that will not change. Verified in #465.' }
+    [Package]@{ Name = 'GeoSetter';        Installer = 'scoop';  Id = 'MarkMichaelis/GeoSetter'
+                Notes = 'Neither winget nor Scoop''s public buckets carry GeoSetter, so this bucket ships its own manifest (bucket/client/GeoSetter.json) that runs the vendor''s Inno Setup installer silently -- no Chocolatey needed (#624). Moved from choco. GeoSetter is a GUI app with no CLI, so the cross-engine gate (which works from CLI paths) cannot see the old choco copy, and PreviousInstaller would never fire. The choco package only ran the vendor''s installer, so its Inno Setup installer finds the existing install and updates it in place; Chocolatey''s own record of it is left behind. Drop it with `choco uninstall geosetter -n --skip-autouninstaller` (#624). GeoSetter is still maintained (3.5.3), correcting #465''s "abandoned at 3.4.16".' }
 
     [Package]@{
         Name        = 'DbxCli'

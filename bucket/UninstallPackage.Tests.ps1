@@ -122,6 +122,15 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
         BeforeAll {
             $script:Engine = & (Get-Module MarkMichaelis.ScoopBucket) { Get-Command Uninstall-ChocoPackage }
         }
+        # Chocolatey is present unless a test says otherwise (#624).
+        BeforeEach { Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $true } }
+
+        It 'returns NotInstalled without calling choco when Chocolatey is absent (#624)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco { throw 'choco must not run' }
+            $r = & $script:Engine -Package ([Package]@{ Name='geo'; Installer='choco'; Id='geosetter' })
+            $r.State | Should -Be 'NotInstalled'
+        }
 
         It 'calls choco uninstall with -y flag when installed' {
             $script:captured = $null

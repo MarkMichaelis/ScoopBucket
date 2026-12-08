@@ -20,9 +20,10 @@ Describe "Install $name" -Tag 'Heavy', 'Install', 'Manual' {
     }
 
     It 'has Windows PowerShell 5.1 available in System32' {
-        # The manifest runs `choco install PowerShell` which is a no-op on a
-        # normal Windows host. Assert the in-box Windows PowerShell binary
-        # exists rather than trying to resolve `powershell` on PATH.
+        # Windows PowerShell 5.1 is in-box on Windows 10/11, so the manifest
+        # installs nothing for it (#624 dropped `choco install PowerShell`,
+        # which was WMF 5.1). Assert the in-box binary exists rather than
+        # trying to resolve `powershell` on PATH.
         Test-Path "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" | Should -Be $true
     }
 }

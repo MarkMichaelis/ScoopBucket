@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Bootstrap a machine: install Chocolatey, Scoop and PowerShell 7, register
+    Bootstrap a machine: install Scoop and PowerShell 7, register
     this bucket, then open the package list to choose what to install (#543).
 
 .DESCRIPTION
@@ -430,50 +430,6 @@ function Add-MachinePathEntry {
   [Environment]::SetEnvironmentVariable('ScoopBucketPathRefresh', $null, 'Machine')
 }
 
-function Invoke-ChocolateyInstaller {
-  <#
-  .SYNOPSIS
-      Download and run Chocolatey's upstream installer.
-  #>
-  [CmdletBinding()]
-  param()
-  [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
-  Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://chocolatey.org/install.ps1'))
-}
-
-function Install-ChocolateyEngine {
-  <#
-  .SYNOPSIS
-      Install Chocolatey into $Root, clearing the way for its installer.
-  .DESCRIPTION
-      The upstream installer refuses whenever $Root exists, even empty, and
-      refuses by returning rather than throwing -- so a stale root must be
-      gone before it runs, and the caller must verify choco afterwards.
-  #>
-  [CmdletBinding(SupportsShouldProcess)]
-  param(
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Root,
-    [Parameter(Mandatory)][ValidateSet('Installed', 'Unlinked', 'Orphaned', 'Missing')][string]$State
-  )
-  if ($State -eq 'Installed') { return }
-  if ($State -eq 'Unlinked') {
-    # bin\choco.exe is present: Chocolatey IS installed, only off PATH. Never
-    # move or reinstall -- that would strand every package under lib\.
-    $bin = Join-Path $Root 'bin'
-    Write-Warning "Chocolatey is installed at '$Root' but '$bin' is not on PATH; adding it instead of reinstalling."
-    Add-MachinePathEntry -Entry $bin
-    $env:Path = Merge-PathValue -MachinePath $env:Path -UserPath $bin
-    return
-  }
-  # A root that was not moved aside must not be handed to the installer.
-  if ($State -eq 'Orphaned' -and -not (Move-OrphanedEngineRoot -Root $Root)) { return }
-  if (-not $PSCmdlet.ShouldProcess($Root, 'Install Chocolatey')) { return }
-  # Missing can still mean an empty root, which the installer also refuses.
-  if (Test-Path -LiteralPath $Root) { Remove-Item -LiteralPath $Root -Force -ErrorAction Stop }
-  Invoke-ChocolateyInstaller
-  Update-PathFromRegistry
-}
-
 function Install-ScoopEngine {
   <#
   .SYNOPSIS
@@ -773,23 +729,8 @@ if (-not (Invoke-ElevationGate -ScriptPath $PSCommandPath)) { return }
 # would misclassify a working install.
 Update-PathFromRegistry
 
-#Install Chocolatey
-$chocoRoot = if ($env:ChocolateyInstall) { $env:ChocolateyInstall } else { Join-Path $env:ProgramData 'chocolatey' }
-# A choco that resolves counts as the payload even outside $chocoRoot: it may be
-# installed elsewhere, and leftovers in $chocoRoot are then no reason to move it.
-$chocoFound = Test-EngineInstalled 'choco'
-$chocoState = Get-EngineInstallState `
-  -CommandFound $chocoFound `
-  -PayloadExists ($chocoFound -or [bool](Test-Path -LiteralPath (Join-Path $chocoRoot 'bin\choco.exe'))) `
-  -RootExists ([bool](Test-Path -LiteralPath $chocoRoot)) `
-  -RootIsEmpty (Test-DirectoryEmpty -Path $chocoRoot)
-Install-ChocolateyEngine -Root $chocoRoot -State $chocoState
-
-# The upstream installer reports a refusal by returning, so probe for the result
-# here rather than letting the failure surface at the first use of choco.
-if (-not (Test-EngineInstalled 'choco')) {
-  throw "Chocolatey is still not available after installing to '$chocoRoot' (it was '$chocoState'). See the installer output above."
-}
+# Chocolatey is not installed here: the first choco package a machine
+# installs brings it in on demand (#624).
 
 #Install Scoop
 $scoopRoot = Resolve-ScoopRoot -ScoopEnvValue $env:SCOOP -ProgramDataPath $env:ProgramData

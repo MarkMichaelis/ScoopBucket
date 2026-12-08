@@ -13,6 +13,12 @@ function Uninstall-ChocoPackage {
         return @{ State = 'Failed'; Reason = "choco: Id is empty for '$($Package.Name)'." }
     }
 
+    # No Chocolatey means nothing installed through it. This is the common
+    # case for a PreviousInstaller = 'choco' predecessor check (#624).
+    if (-not (Test-ChocolateyAvailable)) {
+        return @{ State = 'NotInstalled'; Reason = 'Chocolatey is not installed.' }
+    }
+
     if (-not $WhatIf) {
         try {
             $listOut = & choco list $id --local-only --no-progress 2>$null

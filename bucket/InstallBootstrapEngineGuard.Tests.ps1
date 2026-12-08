@@ -36,7 +36,7 @@ BeforeAll {
         }, $false)
 
     # Dot-source only the helper functions -- never the imperative body,
-    # which would install Chocolatey and scoop on the test machine.
+    # which would install scoop on the test machine.
     $wanted = @(
         'Test-EngineInstalled'
         'Select-EngineCommandPath'
@@ -49,8 +49,6 @@ BeforeAll {
         'Move-OrphanedEngineRoot'
         'Install-ScoopEngine'
         'Add-MachinePathEntry'
-        'Install-ChocolateyEngine'
-        'Invoke-ChocolateyInstaller'
         'Install-BootstrapGit'
         'Resolve-EnginePath'
         'Resolve-PowerShellPath'
@@ -324,69 +322,21 @@ Describe 'install.ps1 -- Install-ScoopEngine' -Tag 'Light', 'Meta' {
     }
 }
 
-Describe 'install.ps1 -- Install-ChocolateyEngine (issue #492)' -Tag 'Light', 'Meta' {
+Describe 'install.ps1 -- Chocolatey is installed on demand, not at bootstrap (#624)' -Tag 'Light', 'Meta' {
 
-    BeforeEach {
-        $script:fakeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("chocoroot492_" + [guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $script:fakeRoot -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $script:fakeRoot 'keepme.txt') -Value 'x' -Encoding ascii
-        $script:savedPath = $env:Path
-        Mock Invoke-ChocolateyInstaller { }
-        Mock Update-PathFromRegistry { }
-        Mock Add-MachinePathEntry { }
+    It 'does not run the Chocolatey installer' {
+        $text = Get-Content -LiteralPath $script:installPath -Raw
+        $text | Should -Not -Match 'chocolatey\.org/install\.ps1'
+        @($script:installFunctions | Where-Object Name -Match 'Chocolatey').Count | Should -Be 0
     }
 
-    AfterEach {
-        $env:Path = $script:savedPath
-        Remove-Item -LiteralPath $script:fakeRoot -Recurse -Force -ErrorAction SilentlyContinue
-        Get-ChildItem -LiteralPath ([System.IO.Path]::GetTempPath()) -Filter 'chocoroot492_*' -ErrorAction SilentlyContinue |
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    }
-
-    It 'classifies a root with no choco.exe as Orphaned, not Installed' {
-        Get-EngineInstallState -CommandFound $false -PayloadExists $false -RootExists $true -RootIsEmpty $false |
-            Should -Be 'Orphaned'
-    }
-
-    It 'classifies choco.exe off PATH as Unlinked' {
-        Get-EngineInstallState -CommandFound $false -PayloadExists $true -RootExists $true -RootIsEmpty $false |
-            Should -Be 'Unlinked'
-    }
-
-    It 'leaves an Installed root completely alone' {
-        Install-ChocolateyEngine -Root $script:fakeRoot -State 'Installed'
-        Test-Path -LiteralPath (Join-Path $script:fakeRoot 'keepme.txt') | Should -BeTrue
-        Should -Invoke Invoke-ChocolateyInstaller -Times 0 -Exactly
-    }
-
-    It 'repairs PATH for an Unlinked root without moving or reinstalling' {
-        Install-ChocolateyEngine -Root $script:fakeRoot -State 'Unlinked' -WarningAction SilentlyContinue
-        $env:Path -split ';' | Should -Contain (Join-Path $script:fakeRoot 'bin')
-        Should -Invoke Add-MachinePathEntry -Times 1 -Exactly -ParameterFilter { $Entry -eq (Join-Path $script:fakeRoot 'bin') }
-        Test-Path -LiteralPath (Join-Path $script:fakeRoot 'keepme.txt') | Should -BeTrue
-        Should -Invoke Invoke-ChocolateyInstaller -Times 0 -Exactly
-    }
-
-    It 'skips the install when the orphaned root was not moved aside' {
-        Mock Move-OrphanedEngineRoot { $false }
-        Install-ChocolateyEngine -Root $script:fakeRoot -State 'Orphaned' -WarningAction SilentlyContinue
-        Test-Path -LiteralPath (Join-Path $script:fakeRoot 'keepme.txt') | Should -BeTrue
-        Should -Invoke Invoke-ChocolateyInstaller -Times 0 -Exactly
-    }
-
-    It 'moves an orphaned root aside so the upstream installer can run' {
-        Install-ChocolateyEngine -Root $script:fakeRoot -State 'Orphaned' -WarningAction SilentlyContinue
-        Test-Path -LiteralPath $script:fakeRoot | Should -BeFalse
-        @(Get-ChildItem -LiteralPath ([System.IO.Path]::GetTempPath()) -Filter "$(Split-Path $script:fakeRoot -Leaf).orphaned-*" -ErrorAction SilentlyContinue).Count |
-            Should -Be 1
-        Should -Invoke Invoke-ChocolateyInstaller -Times 1 -Exactly
-    }
-
-    It 'removes an empty root, which the upstream installer also refuses' {
-        Remove-Item -LiteralPath (Join-Path $script:fakeRoot 'keepme.txt')
-        Install-ChocolateyEngine -Root $script:fakeRoot -State 'Missing'
-        Test-Path -LiteralPath $script:fakeRoot | Should -BeFalse
-        Should -Invoke Invoke-ChocolateyInstaller -Times 1 -Exactly
+    It 'does not probe for choco' {
+        $probed = $script:installAst.FindAll({
+                param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -eq 'Test-EngineInstalled'
+            }, $true) | ForEach-Object { $_.Extent.Text }
+        ($probed -join "`n") | Should -Not -Match "'choco'"
     }
 }
 
@@ -691,14 +641,14 @@ Describe 'install.ps1 -- engine guards' -Tag 'Light', 'Meta' {
             -Because 'an unrestricted Get-Command matches the module''s scoop/choco wrapper functions'
     }
 
-    It 'probes choco, scoop and git through Test-EngineInstalled' {
+    It 'probes scoop and git through Test-EngineInstalled' {
         $probed = $script:installAst.FindAll({
                 param($n)
                 $n -is [System.Management.Automation.Language.CommandAst] -and
                 $n.GetCommandName() -eq 'Test-EngineInstalled'
             }, $true) | ForEach-Object { $_.Extent.Text }
 
-        foreach ($engine in 'choco', 'scoop', 'git') {
+        foreach ($engine in 'scoop', 'git') {
             ($probed -join "`n") | Should -Match "'$engine'"
         }
     }
@@ -739,8 +689,8 @@ Describe 'install.ps1 -- engine guards' -Tag 'Light', 'Meta' {
         $inFunction = [System.Management.Automation.Language.FunctionDefinitionAst]
         $conditional = [System.Management.Automation.Language.IfStatementAst]
 
-        # The refresh must be unconditional: the one inside the choco `if`
-        # only runs when choco was missing.
+        # The refresh must be unconditional: one inside an `if`
+        # runs only on that branch.
         $refresh = @(Get-ScriptBodyCalls -Name 'Update-PathFromRegistry' -Forbidden $inFunction, $conditional)
         $probe = @(Get-ScriptBodyCalls -Name 'Test-EngineInstalled' -Forbidden @($inFunction) |
                 Where-Object { $_.Extent.Text -match "'scoop'" })

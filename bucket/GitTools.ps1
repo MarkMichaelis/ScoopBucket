@@ -64,7 +64,12 @@ $Packages = [Package[]]@(
         Companions = @('GitKraken CLI')
         Notes      = 'Chocolatey because its package is a system-wide install into C:\Program Files with a system shim; the winget and scoop packages are per-user.'
     }
-    [Package]@{ Name = 'Git Extensions'; Installer = 'choco'; Id = 'gitextensions' }
+    [Package]@{
+        Name              = 'Git Extensions'
+        Installer         = 'winget'
+        Id                = 'GitExtensionsTeam.GitExtensions'
+        Notes             = 'winget per README rule 1 (#624): machine-scope MSI from the Git Extensions team. Moved from choco. Git Extensions is a GUI app with no CLI, so the cross-engine gate (which works from CLI paths) cannot see the old choco copy, and PreviousInstaller would never fire. The choco package only ran the vendor''s installer, so winget finds the existing install and updates it in place; Chocolatey''s own record of it is left behind. Drop it with `choco uninstall gitextensions -n --skip-autouninstaller` (#624).'
+    }
 
     [Package]@{
         Name        = 'Lazygit'

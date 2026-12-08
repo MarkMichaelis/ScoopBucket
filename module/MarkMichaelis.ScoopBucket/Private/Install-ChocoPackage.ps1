@@ -17,6 +17,10 @@ function Install-ChocoPackage {
         return @{ State = 'Failed'; Reason = "choco: Id is empty for '$($Package.Name)'." }
     }
 
+    # Chocolatey itself is installed on first use (#624).
+    $missing = Install-ChocolateyOnDemand -WhatIf:$WhatIf
+    if ($missing) { return $missing }
+
     if (-not $WhatIf) {
         $presence = Get-PackagePresence -Package $Package
         if ($presence.Present) { return @{ State = 'AlreadyInstalled'; Reason = $presence.Reason } }

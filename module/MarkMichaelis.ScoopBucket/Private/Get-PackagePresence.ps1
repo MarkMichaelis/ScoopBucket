@@ -50,6 +50,9 @@ function Get-PackagePresence {
                 return @{ Present = $false; Reason = "scoop list $appName returned no row." }
             }
             'choco' {
+                if (-not (Test-ChocolateyAvailable)) {
+                    return @{ Present = $false; Reason = 'Chocolatey is not installed.' }
+                }
                 $listOut = & choco list $id --local-only --no-progress 2>$null
                 if ($listOut | Where-Object { $_ -match "^\s*$([regex]::Escape($id))\s" }) {
                     return @{ Present = $true; Reason = "choco list $id returned a row." }

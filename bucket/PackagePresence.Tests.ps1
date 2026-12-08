@@ -57,6 +57,16 @@ Describe 'Get-PackagePresence (#454)' -Tag 'Light', 'Module' {
     }
 
     Context 'choco' {
+        # Chocolatey is present unless a test says otherwise (#624).
+        BeforeEach { Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $true } }
+
+        It 'reports not installed, without running choco, when Chocolatey is absent (#624)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco { throw 'choco must not run' }
+            $r = & $script:Probe -Package ([Package]@{ Name = 'node'; Installer = 'choco'; Id = 'nodejs' })
+            $r.Present | Should -BeFalse
+        }
+
         It 'reports installed when choco list shows the package' {
             Mock -ModuleName MarkMichaelis.ScoopBucket choco { 'nodejs 18.0.0' }
             $r = & $script:Probe -Package ([Package]@{ Name = 'node'; Installer = 'choco'; Id = 'nodejs' })
