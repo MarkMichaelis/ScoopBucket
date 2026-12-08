@@ -293,7 +293,7 @@ Describe 'Invoke-InstallSpec (the elevated child)' -Tag 'Light', 'Module' {
                 $script:order.Add("manifest:$($Name -join ',')")
                 foreach ($n in $Name) { [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = $n } }
             }
-            Mock Get-BundlePackageObjects -MockWith { @() }
+            Mock Get-BundlePackageObjects -MockWith { [Package]@{ Name = 'choco-app'; Installer = 'choco'; Id = 'choco-app' } }
             Mock Invoke-PackageInstall -MockWith {
                 $script:order.Add("bundle:$($Name -join ','):skip=$($Skip -join ',')")
                 [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = 'choco-app'; Bundle = $Bundle }

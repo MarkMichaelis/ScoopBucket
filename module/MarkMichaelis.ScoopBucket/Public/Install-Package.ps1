@@ -282,7 +282,7 @@ function Install-Package {
     # Windows prompt), then the rest here. Completion still imports for every
     # package that was installed, in either batch.
     $completionByBundle = @($byBundle.Values)
-    $completionFullBundles = @($fullBundles)
+    $completionFullBundles = $fullBundles.ToArray()
     $elevation = Get-ElevationContext
     if (-not $elevation.Elevated) {
         $split = $null
@@ -382,7 +382,7 @@ function Install-Package {
                 # The rest of this run installs the user packages only.
                 $byBundle = @{}
                 foreach ($u in @($split.User.Entries | Where-Object { @($_.Names).Count })) { $byBundle[$u.BundlePath] = $u }
-                $fullBundles = New-Object System.Collections.Generic.List[object]
+                $fullBundles = [System.Collections.Generic.List[object]]::new()
                 $manifestNames = New-Object System.Collections.Generic.List[string]
                 $firstManifests = @()
             }
