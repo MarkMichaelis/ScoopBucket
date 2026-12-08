@@ -198,11 +198,19 @@ Describe 'The picker knows Chocolatey is installed however it got there (#559)' 
     It 'counts choco on PATH as an installed Chocolatey' {
         # No scoop, no npm: only choco is on PATH.
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { $null }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command -ParameterFilter { $Name -eq 'choco' } { [pscustomobject]@{ Name = 'choco.exe' } }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $true }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackageUpdateIndex { @{} }
         $map = & $script:M { param($c) Get-InstalledPackageMap -Catalog $c } $script:catalog
         $map['manifest|Chocolatey'] | Should -BeTrue
         $map.ContainsKey('winget|Test.AppCfg') | Should -BeTrue -Because 'sub-items are items too'
+    }
+
+    It 'does not count the module''s own choco wrapper function as Chocolatey (#624)' {
+        # Only choco.exe is absent; the module's `choco` function still resolves.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { $null } -ParameterFilter { $Name -ne 'choco' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackageUpdateIndex { @{} }
+        $map = & $script:M { param($c) Get-InstalledPackageMap -Catalog $c } $script:catalog
+        $map['manifest|Chocolatey'] | Should -BeFalse
     }
 }
 

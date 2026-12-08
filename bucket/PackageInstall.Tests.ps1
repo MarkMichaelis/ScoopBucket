@@ -157,6 +157,50 @@ Describe 'Engine dispatchers' -Tag 'Light','Module' {
         BeforeAll {
             $script:Engine = & (Get-Module MarkMichaelis.ScoopBucket) { Get-Command Install-ChocoPackage }
         }
+        # Chocolatey is present unless a test says otherwise (#624).
+        BeforeEach { Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $true } }
+
+        It 'installs the Chocolatey manifest first when choco.exe is missing (#624)' {
+            $script:avail = $false
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $script:avail }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Update-PathFromRegistry { }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Install-ScoopPackage { $script:avail = $true; @{ State = 'Installed'; Reason = $null } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco {
+                if ($args[0] -eq 'list') { return '' }
+                $global:LASTEXITCODE = 0
+            }
+            $pkg = [Package]@{ Name='geo'; Installer='choco'; Id='geo' }
+            $r = & $script:Engine -Package $pkg
+            $r.State | Should -Be 'Installed'
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-ScoopPackage -Times 1 -Exactly -ParameterFilter { $Package.Id -eq 'MarkMichaelis/Chocolatey' }
+        }
+
+        It 'does not install Chocolatey when choco.exe is already there' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Install-ScoopPackage { @{ State = 'Installed' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco {
+                if ($args[0] -eq 'list') { return '' }
+                $global:LASTEXITCODE = 0
+            }
+            $null = & $script:Engine -Package ([Package]@{ Name='geo'; Installer='choco'; Id='geo' })
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-ScoopPackage -Times 0 -Exactly
+        }
+
+        It 'fails without running choco when Chocolatey cannot be installed' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Install-ScoopPackage { @{ State = 'Failed'; Reason = 'boom' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco { throw 'choco must not run' }
+            $r = & $script:Engine -Package ([Package]@{ Name='geo'; Installer='choco'; Id='geo' })
+            $r.State  | Should -Be 'Failed'
+            $r.Reason | Should -Match 'Chocolatey is required'
+        }
+
+        It 'previews the Chocolatey install under -WhatIf without installing it' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Install-ScoopPackage { @{ State = 'Installed'; Reason = '(WhatIf)' } }
+            $r = & $script:Engine -Package ([Package]@{ Name='geo'; Installer='choco'; Id='geo' }) -WhatIf
+            $r.State | Should -Be 'Installed'
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-ScoopPackage -Times 1 -Exactly -ParameterFilter { $WhatIf }
+        }
 
         It 'returns Installed when choco exits 0' {
             Mock -ModuleName MarkMichaelis.ScoopBucket choco {

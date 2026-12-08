@@ -7,7 +7,8 @@ function Update-AllChocoPackages {
     [OutputType([hashtable])]
     param([switch]$WhatIf)
 
-    if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
+    # choco.exe, not the module's `choco` wrapper function, which always resolves.
+    if (-not (Test-ChocolateyAvailable)) {
         return @{ State = 'Skipped'; Reason = 'choco not on PATH.'; Engine = 'choco' }
     }
 

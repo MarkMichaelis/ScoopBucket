@@ -1,0 +1,17 @@
+{
+    "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+    "version": "3.5.3",
+    "url": ["https://geosetter.de/update/geosetter_setup.exe"],
+    "installer": {
+        "args": "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+    },
+    "uninstaller": {
+        "script": [
+            "if (((Get-PSCallStack).Command -contains 'update_app') -or (Get-Variable -Name old_version -ErrorAction SilentlyContinue)) { Write-Host 'scoop update in progress: skipping uninstaller (#401).'; return }",
+            "$unins = @(\"${env:ProgramFiles(x86)}\\GeoSetter\\unins000.exe\", \"$env:ProgramFiles\\GeoSetter\\unins000.exe\") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1",
+            "if ($unins) { Start-Process -FilePath $unins -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait } else { Write-Warning 'GeoSetter uninstaller not found; nothing to remove.' }",
+            "# Inno's uninstaller hands off to a temp copy, so -Wait can return early: wait for it to remove itself.",
+            "if ($unins) { $deadline = (Get-Date).AddMinutes(2); while ((Test-Path -LiteralPath $unins) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 } }"
+        ]
+    }
+}

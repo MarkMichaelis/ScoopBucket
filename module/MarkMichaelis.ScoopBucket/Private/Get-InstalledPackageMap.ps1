@@ -70,9 +70,10 @@ function Get-InstalledPackageMap {
                 (Resolve-PackageVersionInfo -Package $n.Package -Index $index).Present
             }
             'scoop' {
-                # Chocolatey is usually installed by the bootstrap, not by scoop
-                # (#559): choco on PATH is what counts.
-                if ($n.Kind -eq 'Manifest' -and $n.Name -eq 'Chocolatey') { [bool](Get-Command choco -ErrorAction SilentlyContinue); break }
+                # Chocolatey may have been installed outside scoop (older
+                # bootstraps did, #559): choco.exe on PATH is what counts, not
+                # the module's always-present `choco` wrapper function (#624).
+                if ($n.Kind -eq 'Manifest' -and $n.Name -eq 'Chocolatey') { Test-ChocolateyAvailable; break }
                 if ($null -eq $scoopList) { $null; break }
                 $app = if ($n.Kind -eq 'Manifest') { $n.Name } else { ($n.Package.Id -split '/')[-1] }
                 $scoopList -match "(?im)^\s*$([regex]::Escape($app))\s+\S+"

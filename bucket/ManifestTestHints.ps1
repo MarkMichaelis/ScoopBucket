@@ -40,10 +40,9 @@
     SmugMug                    = @{ Verify = 'GetProgram'; Pattern = '*SmugMug*' }
     Epubor                     = @{ Verify = 'GetProgram'; Pattern = '*Epubor*' }
     AdobeLightroomClassic      = @{ Verify = 'GetProgram'; Pattern = '*Lightroom*' }
+    GeoSetter                  = @{ Verify = 'GetProgram'; Pattern = '*GeoSetter*' }
 
     # --- Cluster C: Chocolatey-package verification ------------------------
-    TotalCommander             = @{ Verify = 'Choco'; ChocoPackage = 'TotalCommander'
-                                    Reason = "Manifest's installer.script delegates to choco install TotalCommander; the post-install signal is whether choco itself reports the package as installed." }
     PowerShellCorePreview      = @{ Verify = 'Choco'; ChocoPackage = 'PowerShell-Preview'
                                     Reason = "Manifest runs `choco install PowerShell-Preview`. The shipped binary may simply be `pwsh` (a different version), so verify chocolatey package presence rather than a uniquely-named CLI." }
 

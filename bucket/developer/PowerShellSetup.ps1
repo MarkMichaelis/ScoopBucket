@@ -38,7 +38,12 @@ Install-Module PSReadLine -Force -Scope AllUsers   # Update the version of PSRea
 Install-Module Microsoft.PowerShell.SecretManagement -Scope AllUsers
 Install-Module WinGet-Essentials -Repository PSGallery -Scope AllUsers
 Install-Module Microsoft.PowerShell.ConsoleGuiTools -Repository PSGallery -Scope AllUsers
-choco install Pester -y
+# Pester 5+ from the PowerShell Gallery (#624). Windows ships Pester 3.4 signed
+# by a different publisher, hence -SkipPublisherCheck; the guard keeps a
+# second run from reinstalling.
+if (-not (Get-Module -ListAvailable Pester | Where-Object Version -GE ([version]'5.0'))) {
+    Install-Module Pester -Repository PSGallery -Scope AllUsers -Force -SkipPublisherCheck
+}
 
 # Install Scott Hanselman's Windows Terminal Copilot CLI skill
 # (sets tab title/color from inside Copilot CLI via !tab commands).

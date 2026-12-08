@@ -97,7 +97,14 @@ Register-ArgumentCompleter -Native -CommandName 7z -ScriptBlock {
 "@
         }
     }
-    [Package]@{ Name = 'TotalCommander'; Installer = 'scoop'; Id = 'MarkMichaelis/TotalCommander' }
+    [Package]@{
+        Name              = 'TotalCommander'
+        Installer         = 'winget'
+        Id                = 'Ghisler.TotalCommander'
+        # Was MarkMichaelis/TotalCommander, a scoop manifest whose only job was
+        # `choco install TotalCommander` (#624).
+        Notes             = 'winget per README rule 1 (#624): Ghisler publishes it with a machine-scope installer. Total Commander is a GUI app with no CLI, so the cross-engine gate (which works from CLI paths) cannot see the old choco copy, and PreviousInstaller would never fire. The choco package only ran the vendor''s installer, so winget finds the existing install and updates it in place; Chocolatey''s own record of it is left behind. Drop it with `choco uninstall TotalCommander -n --skip-autouninstaller` (#624). A machine that had the old wrapper also keeps a scoop record of it: `scoop uninstall -g TotalCommander`.'
+    }
     # Git and VS Code are declared once, in SharedPackages.ps1: Developer
     # Base's Git Tools and Developer Base show the same packages (#563).
     & "$PSScriptRoot\SharedPackages.ps1" -Name 'Git'

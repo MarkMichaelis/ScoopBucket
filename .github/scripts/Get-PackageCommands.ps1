@@ -114,9 +114,9 @@ $NoCliPackages = @(
     'Microsoft.Sysinternals.ProcessExplorer','Microsoft.Sysinternals.Suite',
     'WindowsPostInstallWizard.UniversalSilentSwitchFinder',
     '9PLM9XGG6VKS','9NRQBLR605RG','XPDDXX9QW8N9D7','9NKSQGP7F2NH','XPDNSF6TXN2R6Z',
-    'gitextensions','gitkraken','git-credential-manager-for-windows',
+    'GitExtensionsTeam.GitExtensions','gitkraken','git-credential-manager-for-windows',
     'Microsoft.Teams','Office365ProPlus','foxitreader','Foxit.FoxitReader',
-    'geosetter','TotalCommander','MarkMichaelis/ChatGPT',
+    'MarkMichaelis/GeoSetter','Ghisler.TotalCommander','MarkMichaelis/ChatGPT',
     'MarkMichaelis/Gemini','MarkMichaelis/MicrosoftCopilot',
     'MarkMichaelis/AIAgents',
     # Scoop GUI desktop apps (separate from corresponding CLI packages above)
