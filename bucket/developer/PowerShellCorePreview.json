@@ -1,14 +1,13 @@
 {
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
-    "version": "1.62.000",
-    "url": ["https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/PowerShellSetup.ps1"],
+    "version": "1.63.000",
+    "url": [
+        "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/PowerShellSetup.ps1"
+    ],
     "installer": {
         "script": [
-            "choco install PowerShell-Preview -y",
+            "$listed = Get-AppxPackage -Name 'Microsoft.PowerShellPreview*' -ErrorAction Ignore; if ($listed) { winget upgrade --id Microsoft.PowerShell.Preview -e --source winget --silent --accept-package-agreements --accept-source-agreements; if ($LASTEXITCODE -notin 0, -1978335189) { throw \"winget upgrade Microsoft.PowerShell.Preview failed (exit code $LASTEXITCODE).\" } } else { winget install --id Microsoft.PowerShell.Preview -e --source winget --silent --accept-package-agreements --accept-source-agreements; if ($LASTEXITCODE -notin 0, -1978335189) { throw \"winget install Microsoft.PowerShell.Preview failed (exit code $LASTEXITCODE).\" } }",
             "Pwsh.exe -File \"$dir\\PowerShellSetup.ps1\""
         ]
-    },
-    "depends": [
-        "Chocolatey"
-    ]
+    }
 }
