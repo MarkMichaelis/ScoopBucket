@@ -54,6 +54,7 @@ BeforeAll {
         'Install-BootstrapGit'
         'Resolve-EnginePath'
         'Resolve-PowerShellPath'
+        'Select-PowerShellMsiVersion'
         'Install-BootstrapPowerShell'
         'Get-BootstrapModulePath'
         'Get-BootstrapPickerArgument'
@@ -427,7 +428,13 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
 
     BeforeEach {
         Mock Update-PathFromRegistry { }
-        function script:Invoke-FakeWinget { $script:wingetArgs = $args -join ' ' }
+        $script:wingetCalls = [System.Collections.Generic.List[string]]::new()
+        $script:wingetVersions = @('Found PowerShell [Microsoft.PowerShell]', 'Version', '-------', '7.7.0.0', '7.6.10.0', '7.6.9.0', '7.5.4.0')
+        function script:Invoke-FakeWinget {
+            $script:wingetCalls.Add($args -join ' ')
+            if ($args[0] -eq 'show') { $script:wingetVersions }
+            $global:LASTEXITCODE = 0
+        }
         Mock Resolve-EnginePath { 'Invoke-FakeWinget' }
     }
 
@@ -481,7 +488,32 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
         $script:probes = 0
         Mock Resolve-PowerShellPath { $script:probes++; if ($script:probes -gt 1) { 'D:\p7\pwsh.exe' } }
         Install-BootstrapPowerShell | Should -Be 'D:\p7\pwsh.exe'
-        $script:wingetArgs | Should -Match '--id Microsoft\.PowerShell --exact --source winget --scope machine'
+        $install = $script:wingetCalls | Where-Object { $_ -like 'install *' }
+        $install | Should -Match '--id Microsoft\.PowerShell --exact --source winget --scope machine'
+    }
+
+    It 'installs the newest 7.6 MSI, not the MSIX-only 7.7 (#622)' {
+        $script:probes = 0
+        Mock Resolve-PowerShellPath { $script:probes++; if ($script:probes -gt 1) { 'D:\p7\pwsh.exe' } }
+        Install-BootstrapPowerShell | Out-Null
+        $install = $script:wingetCalls | Where-Object { $_ -like 'install *' }
+        $install | Should -Match '--version 7\.6\.10\.0\b' -Because '7.7 ships no MSI, so the newest 7.6 is the newest MSI'
+        $install | Should -Match '--installer-type wix\b' -Because 'the 7.6 manifest lists the MSIX too, and only the MSI has a writable machine-wide profile (#281)'
+    }
+
+    It 'pins winget to 7.6.* so upgrade --all keeps the MSI (#622)' {
+        $script:probes = 0
+        Mock Resolve-PowerShellPath { $script:probes++; if ($script:probes -gt 1) { 'D:\p7\pwsh.exe' } }
+        Install-BootstrapPowerShell | Out-Null
+        $pin = $script:wingetCalls | Where-Object { $_ -like 'pin add *' }
+        $pin | Should -Match '--id Microsoft\.PowerShell --exact --source winget --version 7\.6\.\*'
+    }
+
+    It 'stops before installing when winget lists no 7.6 release (#622)' {
+        Mock Resolve-PowerShellPath { $null }
+        $script:wingetVersions = @('Version', '-------', '7.7.0.0')
+        { Install-BootstrapPowerShell } | Should -Throw '*7.6*MSI*'
+        $script:wingetCalls | Where-Object { $_ -like 'install *' } | Should -BeNullOrEmpty
     }
 
     It 'names App Installer when winget is what is missing' {
@@ -592,6 +624,30 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
                 Should -Throw '*module*'
             $script:pwshCalls | Should -HaveCount 1 -Because 'the buckets are refreshed first, then the module is looked for'
         }
+    }
+}
+
+Describe 'install.ps1 -- Select-PowerShellMsiVersion (issue #622)' -Tag 'Light', 'Meta' {
+
+    It 'picks the newest 7.6 version, by version and not by text' {
+        Select-PowerShellMsiVersion -Version @('7.6.9.0', '7.6.10.0', '7.6.2.0') | Should -Be '7.6.10.0'
+    }
+
+    It 'ignores 7.7 and later, which ship only the MSIX' {
+        Select-PowerShellMsiVersion -Version @('7.7.0.0', '7.6.10.0', '7.8.0.0') | Should -Be '7.6.10.0'
+    }
+
+    It 'ignores the header lines and padding of winget show --versions' {
+        Select-PowerShellMsiVersion -Version @('Found PowerShell [Microsoft.PowerShell]', 'Version', '--------', '  7.6.10.0  ') | Should -Be '7.6.10.0'
+    }
+
+    It 'does not take 7.60 for the 7.6 line' {
+        Select-PowerShellMsiVersion -Version @('7.60.0.0', '7.6.1.0') | Should -Be '7.6.1.0'
+    }
+
+    It 'returns nothing when no 7.6 version is listed' {
+        Select-PowerShellMsiVersion -Version @('7.7.0.0') | Should -BeNullOrEmpty
+        Select-PowerShellMsiVersion -Version @() | Should -BeNullOrEmpty
     }
 }
 

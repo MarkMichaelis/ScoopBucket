@@ -44,6 +44,21 @@ Describe 'PowerShellCore install source policy' -Tag 'Light' {
             -Because 'winget install is idempotent; only winget upgrade moves an installed package to a newer version'
     }
 
+    It 'installs and upgrades only to the 7.6 MSI line, since 7.7 ships no MSI (#622)' {
+        $script:Script | Should -Match 'Where-Object \{ \$_ -match ''\^7\\\.6\\\.' `
+            -Because 'only the 7.6 line (LTS) still ships the MSI; 7.7 is MSIX-only'
+        $script:Script | Should -Match '(?i)winget\s+install\b[^;]*--version\s+\$version\b[^;]*--installer-type\s+wix\b' `
+            -Because 'the 7.6 manifest lists the MSIX too, so the install must ask for the MSI'
+        $script:Script | Should -Match '(?i)winget\s+upgrade\b[^;]*--version\s+\$version\b' `
+            -Because 'a plain upgrade would move to the newest release, the MSIX-only 7.7'
+    }
+
+    It 'pins winget to 7.6.* so Update-Package (winget upgrade --all) keeps the MSI (#622)' {
+        $script:Script | Should -Match '(?i)winget\s+pin\s+add\b[^;]*--id\s+Microsoft\.PowerShell\b[^;]*--version\s+"\$series\.\*"' `
+            -Because 'without a gating pin, winget upgrade --all offers 7.7'
+        $script:Script | Should -Match '\$series = ''7\.6''' -Because 'the pin and the version filter name the same release line'
+    }
+
     It 'does not install PowerShell via choco (which let the Store build shadow the MSI)' {
         $script:Script | Should -Not -Match '(?i)choco\s+install\s+powershell-core' `
             -Because 'choco install powershell-core regressed to a Store-shadowed pwsh'

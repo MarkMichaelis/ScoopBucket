@@ -546,6 +546,31 @@ function Resolve-PowerShellPath {
   $null
 }
 
+function Select-PowerShellMsiVersion {
+  <#
+  .SYNOPSIS
+      Newest PowerShell version in the MSI release line, or $null.
+  .DESCRIPTION
+      Pure. PowerShell 7.7 ships only an MSIX bundle, so winget's newest
+      Microsoft.PowerShell cannot be installed as the MSI that #281 requires.
+      The 7.6 line (LTS) still ships the MSI (#622). Lines that are not a
+      version, such as the header of `winget show --versions`, are ignored.
+  .PARAMETER Version
+      Lines from `winget show --id Microsoft.PowerShell --versions`.
+  .PARAMETER Series
+      The major.minor release line to pick from.
+  #>
+  [OutputType([string])]
+  [CmdletBinding()]
+  param(
+    [Parameter()][AllowNull()][AllowEmptyCollection()][string[]]$Version,
+    [Parameter()][ValidateNotNullOrEmpty()][string]$Series = '7.6'
+  )
+  $pattern = '^' + [regex]::Escape($Series) + '\.\d+(\.\d+)?$'
+  @($Version) | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match $pattern } |
+    Sort-Object { [version]$_ } -Descending | Select-Object -First 1
+}
+
 function Install-BootstrapPowerShell {
   <#
   .SYNOPSIS
@@ -555,6 +580,9 @@ function Install-BootstrapPowerShell {
       this script under Windows PowerShell 5.1 and scoop runs an installer
       script in the host that called it. Winget's default source serves the
       signed MSI; the msstore source would serve the sealed MSIX (#281).
+      PowerShell 7.7 and later ship only the MSIX, so this installs the newest
+      7.6 (LTS) MSI and pins winget to 7.6.* so `winget upgrade --all` does not
+      move it to the MSIX (#622).
   #>
   [OutputType([string])]
   [CmdletBinding()]
@@ -565,11 +593,20 @@ function Install-BootstrapPowerShell {
   if (-not $winget) {
     throw 'PowerShell 7 is missing and winget is not available to install it. Install App Installer from the Microsoft Store, or PowerShell 7 itself, and run this again.'
   }
-  & $winget install --id Microsoft.PowerShell --exact --source winget --scope machine --silent --accept-package-agreements --accept-source-agreements | Write-Host
+  $series = '7.6'
+  $version = Select-PowerShellMsiVersion -Series $series -Version (& $winget show --id Microsoft.PowerShell --exact --source winget --versions --accept-source-agreements)
+  if (-not $version) {
+    throw "winget lists no PowerShell $series release, the last line that ships an MSI. Install PowerShell 7 from its MSI and run this again."
+  }
+  & $winget install --id Microsoft.PowerShell --exact --source winget --scope machine --version $version --installer-type wix --silent --accept-package-agreements --accept-source-agreements | Write-Host
+  & $winget pin add --id Microsoft.PowerShell --exact --source winget --version "$series.*" --force --accept-source-agreements | Write-Host
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Could not pin PowerShell to $series.* in winget (exit code $LASTEXITCODE). 'winget upgrade --all' may try to move it to the MSIX build."
+  }
   Update-PathFromRegistry
   $path = Resolve-PowerShellPath
   if (-not $path) {
-    throw "PowerShell 7 is still not available after 'winget install Microsoft.PowerShell'; bundles cannot run without it. See the winget output above."
+    throw "PowerShell 7 is still not available after 'winget install Microsoft.PowerShell --version $version'; bundles cannot run without it. See the winget output above."
   }
   $path
 }
