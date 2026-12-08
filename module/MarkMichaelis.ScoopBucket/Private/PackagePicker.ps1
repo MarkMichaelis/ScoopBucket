@@ -188,6 +188,7 @@ function New-PickerState {
         Cursor      = 0
         Top         = 0
         ReviewTop   = 0
+        ReviewOpened = [DateTime]::MinValue
         Cycle       = $null
         TopGroups   = $topGroups
         RootNames   = $rootNames
@@ -605,6 +606,15 @@ function Get-PickerPlan {
     }
 }
 
+# How long after the review opens an Enter is still taken as the opening one.
+$script:PickerReviewEnterDelay = [TimeSpan]::FromMilliseconds(400)
+
+function Get-PickerReviewCount {
+    # The items the review installs or updates: new, upgrades, and needed.
+    param([Parameter(Mandatory)][object]$Plan)
+    @($Plan.NewIds).Count + @($Plan.UpgradeIds).Count + @($Plan.RequiredIds).Count
+}
+
 function Get-PickerReviewTree {
     <#
     .SYNOPSIS
@@ -673,7 +683,7 @@ function Format-PickerScreen {
             @{ Title = 'Needed by what you checked'; Items = $plan.RequiredIds; Color = 'Yellow' }
             @{ Title = 'Left as they are (installed, unchecked)'; Items = $plan.KeptIds; Color = 'DarkGray' }
         )
-        $count = @($plan.NewIds).Count + @($plan.UpgradeIds).Count + @($plan.RequiredIds).Count
+        $count = Get-PickerReviewCount -Plan $plan
         if ($count -eq 0) {
             $body.Add(@('  Nothing is checked, so nothing will be installed.', 'Yellow'))
         }
@@ -691,16 +701,17 @@ function Format-PickerScreen {
         # The confirm key is the first thing on the screen and the last line
         # of it, highlighted: a quiet 'y installs this' was missed (#628).
         $prompt = if ($count -eq 0) { 'Nothing to install -- press Esc to go back' }
-                  else { "Press Enter to install $count item$(if ($count -ne 1) { 's' }) -- Esc goes back" }
+                  else { "Press Enter to install or update $count item$(if ($count -ne 1) { 's' }) -- Esc goes back" }
         & $add " $prompt" 'White' $true
         for ($i = $State.ReviewTop; $i -lt [Math]::Min($body.Count, $State.ReviewTop + $room); $i++) { & $add $body[$i][0] $body[$i][1] }
         while ($lines.Count -lt $room + 1) { & $add '' }
         $below = $body.Count - ($State.ReviewTop + $room)
         $footer = @()
-        if ($State.ReviewTop -gt 0) { $footer += "$($State.ReviewTop) more above" }
-        if ($below -gt 0) { $footer += "$below more below" }
-        $scroll = if ($footer) { '  (' + ($footer -join ', ') + ' -- scroll with the wheel or Up/Down)' } else { '' }
-        & $add " Enter installs  Esc goes back$scroll" 'White'
+        if ($State.ReviewTop -gt 0) { $footer += "$($State.ReviewTop) above" }
+        if ($below -gt 0) { $footer += "$below below" }
+        # Short enough for 80 columns with both counts (#628).
+        $scroll = if ($footer) { '  (' + ($footer -join ', ') + ' -- wheel or Up/Down)' } else { '' }
+        & $add " $(if ($count -gt 0) { 'Enter installs  ' })Esc goes back$scroll" 'White'
     } else {
         # Both lines fit an 80-column console. The bottom line describes the
         # row under the cursor; ? hides it, showing '? details  Esc cancel'.
@@ -830,8 +841,14 @@ function Invoke-PickerKey {
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][System.ConsoleKeyInfo]$Key)
 
     if ($State.Mode -eq 'Review') {
-        # Enter, the key that opened the review, confirms it (#628); y still does.
-        if ($Key.Key -eq [ConsoleKey]::Enter -or $Key.KeyChar -in 'y', 'Y') { return 'Confirm' }
+        # Enter, the key that opened the review, confirms it (#628); y still
+        # does. An Enter in the first moments is the opening Enter held or
+        # pressed twice, not a decision, so it is ignored. With nothing to
+        # install there is nothing to confirm.
+        $isEnter = $Key.Key -eq [ConsoleKey]::Enter
+        if (($isEnter -or $Key.KeyChar -in 'y', 'Y') -and
+            -not ($isEnter -and ([DateTime]::UtcNow - $State.ReviewOpened) -lt $script:PickerReviewEnterDelay) -and
+            (Get-PickerReviewCount -Plan (Get-PickerPlan -State $State)) -gt 0) { return 'Confirm' }
         switch ($Key.Key) {
             ([ConsoleKey]::UpArrow)   { $State.ReviewTop -= 1 }
             ([ConsoleKey]::DownArrow) { $State.ReviewTop += 1 }
@@ -878,7 +895,7 @@ function Invoke-PickerKey {
             return 'Continue'
         }
         ([ConsoleKey]::Spacebar)   { if ($row) { Switch-PickerNode -State $State -Node $row.Node }; return 'Continue' }
-        ([ConsoleKey]::Enter)      { $State.Mode = 'Review'; $State.ReviewTop = 0; return 'Continue' }
+        ([ConsoleKey]::Enter)      { $State.Mode = 'Review'; $State.ReviewTop = 0; $State.ReviewOpened = [DateTime]::UtcNow; return 'Continue' }
         ([ConsoleKey]::Escape) {
             # Esc clears a kept filter first; with no filter it cancels.
             if ($State.Filter) { $State.Filter = ''; $State.Cursor = 0; $State.Top = 0; return 'Continue' }
@@ -964,7 +981,11 @@ function Show-PackagePicker {
                     Write-Host $line.Text -ForegroundColor $line.Color
                 }
             }
-            switch (Invoke-PickerKey -State $state -Key ([Console]::ReadKey($true))) {
+            $wasReview = $state.Mode -eq 'Review'
+            $result = Invoke-PickerKey -State $state -Key ([Console]::ReadKey($true))
+            # Keys typed ahead before the review was drawn are dropped (#628).
+            if (-not $wasReview -and $state.Mode -eq 'Review') { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } }
+            switch ($result) {
                 'Cancel'  { return $null }
                 'Confirm' { return Get-PickerPlan -State $state }
             }

@@ -443,7 +443,34 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
 
     It 'confirms the review with Enter, the key that opened it (#628)' {
         $null = & $script:press (Key -Key Enter)
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-1)
         & $script:press (Key -Key Enter) | Should -Be 'Confirm'
+    }
+
+    It 'ignores an Enter right after the review opens, a held or doubled key (#628)' {
+        $null = & $script:press (Key -Key Enter)
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+        $script:state.Mode | Should -Be 'Review'
+    }
+
+    It 'has nothing to confirm when nothing is checked (#628)' {
+        $null = & $script:press (Key -Key N -Char 'n')
+        $script:state.Required.Clear()
+        $null = & $script:press (Key -Key Enter)
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddSeconds(-1)
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+        & $script:press (Key -Key Y -Char 'y') | Should -Be 'Continue'
+        $screen = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $script:state).Text
+        $screen[-1] | Should -Not -Match 'Enter installs'
+    }
+
+    It 'fits the scroll hint in 80 columns (#628)' {
+        $null = & $script:press (Key -Key A -Char 'a')
+        $null = & $script:press (Key -Key Enter)
+        $null = & $script:press (Key -Key DownArrow)
+        $last = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text[-1]
+        $last | Should -Match 'above'
+        $last | Should -Match 'Up/Down\)'
     }
 
     It 'leads the review with a highlighted Enter prompt and repeats it at the bottom (#628)' {
@@ -453,7 +480,7 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
         $null = & $script:press (Key -Key Enter)
         $screen = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $script:state
         $screen[0].Highlight | Should -BeTrue
-        $screen[0].Text | Should -Match 'Press Enter to install \d+ items'
+        $screen[0].Text | Should -Match 'Press Enter to install or update \d+ items'
         $screen[-1].Text | Should -Match 'Enter installs'
     }
 
@@ -611,7 +638,7 @@ Describe 'Picker edge cases from review (#543)' -Tag 'Light', 'Module' {
         $first = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text
         $first.Count | Should -Be 7
         $first[0] | Should -Match 'Press Enter'
-        ($first -join "`n") | Should -Match 'more'
+        ($first -join "`n") | Should -Match 'below'
         $null = & $script:press (Key -Key PageDown)
         $next = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 8 } $script:state).Text
         $next[0] | Should -Match 'Press Enter'
