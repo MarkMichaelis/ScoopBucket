@@ -27,13 +27,18 @@
             PS> winget show --id Notion.Notion --exact --scope machine
             Installer Type: msix
 
-    Node.js -> STAYS on choco (nodejs)
-        The deliberate exception. Rule 2's "when winget lacks the package"
-        extends to materially lagging it, and winget does lag:
-        choco 26.10.0 against winget OpenJS.NodeJS 26.7.0 (or LTS 24.19.0) as
-        observed 2026-10-03. Moving would be a downgrade, and every npx-based
-        MCP server in AIAgents depends on this entry. The assertion below is
-        the guard that keeps a future audit from "fixing" it.
+    Node.js -> winget (OpenJS.NodeJS.LTS), #632
+        It stayed on choco while winget lagged it (choco 26.10.0 against
+        winget OpenJS.NodeJS 26.7.0 / LTS 24.19.0, observed 2026-10-03). That
+        exception expired when winget caught up: on 2026-12-08 choco nodejs
+        and winget OpenJS.NodeJS.LTS were both 26.14.0. The LTS id, because
+        winget's Current id was behind (26.12.1) the same day. Every npx-based
+        MCP server in AIAgents depends on this entry.
+
+    GitKraken -> scoop (extras/gitkraken), #632
+        winget's Axosoft.GitKraken is per-user only. This bucket installs Scoop
+        packages globally, so extras/gitkraken is the machine-wide install
+        that choco used to provide (README rule 2 before rule 3).
 
     Tagged 'Light' -- harvests declarative [Package] entries; no install side
     effects.
@@ -47,6 +52,7 @@ BeforeAll {
     $script:exiftool = @($script:pkgs | Where-Object Name -EQ 'exiftool')
     $script:notion   = @($script:pkgs | Where-Object Name -EQ 'Notion')
     $script:node     = @($script:pkgs | Where-Object Name -EQ 'Node.js')
+    $script:gitkraken = @($script:pkgs | Where-Object Name -EQ 'GitKraken')
 }
 
 Describe 'Engine ruling: exiftool moves to winget' -Tag 'Light','Bundle' {
@@ -97,7 +103,7 @@ Describe 'Engine ruling: Notion moves to winget' -Tag 'Light','Bundle' {
     }
 }
 
-Describe 'Engine ruling: Node.js deliberately stays on choco' -Tag 'Light','Bundle' {
+Describe 'Engine ruling: Node.js moves to winget once it caught up (#632)' -Tag 'Light','Bundle' {
 
     It 'declares Node.js once, shared by AIAgents and DeveloperBasePackages' {
         # One declaration in SharedPackages.ps1 (#563), so both bundles write
@@ -107,20 +113,18 @@ Describe 'Engine ruling: Node.js deliberately stays on choco' -Tag 'Light','Bund
         $script:node = @($script:node | Where-Object Bundle -eq 'AIAgents')
     }
 
-    It 'installs from choco as nodejs -- NOT winget' {
-        # Deliberate rule-2 exception: winget materially lags choco here
-        # (26.7.0 / LTS 24.19.0 vs 26.10.0, observed 2026-10-03), so moving to
-        # winget would be a downgrade. Do not "fix" this to winget without
-        # re-checking the versions; the reason is recorded in Notes.
-        $script:node[0].Installer | Should -Be 'choco'
-        $script:node[0].Id        | Should -Be 'nodejs'
+    It 'installs from winget as OpenJS.NodeJS.LTS' {
+        # The #465 choco exception expired when winget caught up (#632). Do
+        # not move it back without a re-checked version lag in Notes.
+        $script:node[0].Installer | Should -Be 'winget'
+        $script:node[0].Id        | Should -Be 'OpenJS.NodeJS.LTS'
+        $script:node[0].Scope     | Should -Be 'global'
     }
 
-    It 'documents the lag that justifies the exception, with versions and the observation date' {
-        # An undefended exception is how rclone went wrong (#462/#463): the
-        # next reader must be able to re-check the claim, not re-derive it.
-        $script:node[0].Notes | Should -Match '26\.10\.0'
-        $script:node[0].Notes | Should -Match '26\.7\.0'
+    It 'documents why the choco exception expired, with versions and dates' {
+        # The next reader must be able to re-check the claim, not re-derive it.
+        $script:node[0].Notes | Should -Match '26\.14\.0'
+        $script:node[0].Notes | Should -Match '2026-12-08'
         $script:node[0].Notes | Should -Match '2026-10-03'
     }
 
@@ -129,5 +133,27 @@ Describe 'Engine ruling: Node.js deliberately stays on choco' -Tag 'Light','Bund
             @($script:node[0].CliCommands) | Should -Contain $cli
         }
         $script:node[0].HasNativeCommandScript | Should -BeTrue
+    }
+}
+
+Describe 'Engine ruling: GitKraken moves to Scoop, not winget (#632)' -Tag 'Light','Bundle' {
+
+    It 'installs from scoop as extras/gitkraken' {
+        $script:gitkraken.Count        | Should -Be 1
+        $script:gitkraken[0].Installer | Should -Be 'scoop'
+        $script:gitkraken[0].Id        | Should -Be 'extras/gitkraken'
+        # Global scope is the reason Scoop beats winget's per-user install.
+        $script:gitkraken[0].Scope     | Should -Be 'global'
+    }
+
+    It 'documents why winget was not used' {
+        # winget's Axosoft.GitKraken is per-user only; record it so the next
+        # audit does not apply rule 1 and lose the machine-wide install.
+        $script:gitkraken[0].Notes | Should -Match 'Axosoft\.GitKraken'
+        $script:gitkraken[0].Notes | Should -Match 'per-user'
+    }
+
+    It 'keeps the GitKraken CLI as its companion' {
+        @($script:gitkraken[0].Companions) | Should -Contain 'GitKraken CLI'
     }
 }
