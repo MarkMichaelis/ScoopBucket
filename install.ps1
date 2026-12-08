@@ -513,6 +513,9 @@ function Install-BootstrapGit {
       7-Zip package. The Git package (OS Base Packages, checked by default in
       the package list) names main/mingit as its predecessor, so installing it
       replaces this copy.
+      --no-update-scoop: a fresh scoop counts as outdated, and its self-update
+      needs git, so without it scoop prints a red "Scoop uses Git to update
+      itself" error before installing mingit (#622).
   .PARAMETER ScoopPath
       Path to the real scoop executable/script, from Get-RequiredEnginePath.
   #>
@@ -521,7 +524,7 @@ function Install-BootstrapGit {
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ScoopPath
   )
   if (Test-EngineInstalled 'git') { return }
-  & $ScoopPath install -g main/mingit
+  & $ScoopPath install -g --no-update-scoop main/mingit
   Update-PathFromRegistry
   if (-not (Test-EngineInstalled 'git')) {
     throw "git is still not available after 'scoop install -g main/mingit'; buckets cannot be added. See the scoop output above."

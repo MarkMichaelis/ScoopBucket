@@ -409,7 +409,7 @@ Describe 'install.ps1 -- Install-BootstrapGit (issue #498)' -Tag 'Light', 'Meta'
         Mock Test-EngineInstalled { $script:probes++; $script:probes -gt 1 }
         Set-Item -Path Function:\Invoke-FakeScoop -Value $script:fakeScoop
         Install-BootstrapGit -ScoopPath 'Invoke-FakeScoop'
-        $script:scoopCalls | Should -Be @('install -g main/mingit')
+        $script:scoopCalls | Should -Be @('install -g --no-update-scoop main/mingit') -Because 'a fresh scoop is outdated and its self-update needs the git this installs, which prints a red error (#622)'
         Should -Invoke Update-PathFromRegistry -Times 1 -Exactly
     }
 
