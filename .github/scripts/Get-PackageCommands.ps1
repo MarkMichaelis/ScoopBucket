@@ -91,7 +91,7 @@ $ExpectedCliOverrides = @{
     'GitKraken.cli'                                        = 'gk'
     'voidtools.Everything.Cli'                             = 'es'
     'Microsoft.WindowsTerminal'                            = 'wt'
-    'nodejs'                                               = 'node'
+    'OpenJS.NodeJS.LTS'                                    = 'node'
     'exiftool'                                             = 'exiftool'
     'dbxcli'                                               = 'dbxcli'
     'eSpeak-NG.eSpeak-NG'                                  = 'espeak-ng'
@@ -114,7 +114,7 @@ $NoCliPackages = @(
     'Microsoft.Sysinternals.ProcessExplorer','Microsoft.Sysinternals.Suite',
     'WindowsPostInstallWizard.UniversalSilentSwitchFinder',
     '9PLM9XGG6VKS','9NRQBLR605RG','XPDDXX9QW8N9D7','9NKSQGP7F2NH','XPDNSF6TXN2R6Z',
-    'GitExtensionsTeam.GitExtensions','gitkraken','git-credential-manager-for-windows',
+    'GitExtensionsTeam.GitExtensions','extras/gitkraken','git-credential-manager-for-windows',
     'Microsoft.Teams','Office365ProPlus','foxitreader','Foxit.FoxitReader',
     'MarkMichaelis/GeoSetter','Ghisler.TotalCommander','MarkMichaelis/ChatGPT',
     'MarkMichaelis/Gemini','MarkMichaelis/MicrosoftCopilot',

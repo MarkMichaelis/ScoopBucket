@@ -120,11 +120,11 @@ Register-ArgumentCompleter -Native -CommandName code -ScriptBlock {
 'Node.js' = @(
     [Package]@{
         Name        = 'Node.js'
-        Installer   = 'choco'
-        Id          = 'nodejs'
+        Installer   = 'winget'
+        Id          = 'OpenJS.NodeJS.LTS'
         CliCommands = @('node','npm','npx')
         Completion  = 'auto'
-        Notes       = 'STAYS ON CHOCO DELIBERATELY -- do not "correct" this to winget without re-checking the versions below (#465). README rule 1 prefers winget, and winget does carry Node.js from the OpenJS Foundation with a machine-scope wix MSI, but rule 2''s "when winget lacks the package" extends to materially lagging it, and it does lag: as observed 2026-10-03, choco nodejs was 26.10.0 while winget OpenJS.NodeJS was 26.7.0 (three minors behind) and OpenJS.NodeJS.LTS was 24.19.0. Moving would be a downgrade, and every npx-based MCP server below depends on this entry, so the owner ruled it stays. Re-check those four numbers before revisiting; if winget catches up, the exception expires -- that is exactly how ripgrep''s own version-based exception expired and had to be corrected in #465. Required for every npx-based MCP server (context7, playwright, filesystem, github). node/npm have PSCompletions entries but npx does not, so ship a shared hand-curated NativeCommandScript that registers all three uniformly here.'
+        Notes       = 'winget per README rule 1 (#632). The #465 exception kept this on choco while winget lagged it (2026-10-03: choco 26.10.0 vs winget OpenJS.NodeJS 26.7.0 / LTS 24.19.0); it expired when winget caught up: on 2026-12-08 choco nodejs and winget OpenJS.NodeJS.LTS were both 26.14.0, a machine-scope MSI from the OpenJS Foundation. LTS, not OpenJS.NodeJS: winget''s Current id was behind at 26.12.1 the same day. The cross-engine gate does not fire for a choco install (its node.exe is in Program Files\nodejs, outside the choco root); the Node MSI upgrades the existing install in place, and Chocolatey''s record of it is left behind -- drop it with `choco uninstall nodejs nodejs.install -n --skip-autouninstaller`. Required for every npx-based MCP server (context7, playwright, filesystem, github). node/npm have PSCompletions entries but npx does not, so ship a shared hand-curated NativeCommandScript that registers all three uniformly here.'
         ExpectedCompletions = @{
             node = @('--help','--version','--eval')
             npm  = @('install','run','version')

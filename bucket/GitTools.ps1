@@ -59,10 +59,10 @@ $Packages = [Package[]]@(
     }
     [Package]@{
         Name       = 'GitKraken'
-        Installer  = 'choco'
-        Id         = 'gitkraken'
+        Installer  = 'scoop'
+        Id         = 'extras/gitkraken'
         Companions = @('GitKraken CLI')
-        Notes      = 'Chocolatey because its package is a system-wide install into C:\Program Files with a system shim; the winget and scoop packages are per-user.'
+        Notes      = 'Scoop per README rule 2 (#632): winget''s Axosoft.GitKraken is per-user only, and this bucket installs Scoop packages globally, so extras/gitkraken is the machine-wide install choco used to provide. A machine that had the choco package keeps that copy too, so it has two GitKraken installs and two Start Menu shortcuts; remove the choco copy with `choco uninstall gitkraken -y`.'
     }
     [Package]@{
         Name              = 'Git Extensions'
