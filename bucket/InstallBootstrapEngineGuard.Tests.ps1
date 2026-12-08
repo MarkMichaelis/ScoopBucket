@@ -58,7 +58,6 @@ BeforeAll {
         'Install-BootstrapPowerShell'
         'Get-BootstrapModulePath'
         'Get-BootstrapPickerArgument'
-        'Get-BootstrapRegisterArgument'
         'Invoke-BootstrapPicker'
         'Resolve-BootstrapScoopRoot'
     )
@@ -576,13 +575,6 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
         function script:Invoke-ThrowingScoop { throw 'scoop is broken' }
         Resolve-BootstrapScoopRoot -ScoopPath 'Invoke-SilentScoop' -Fallback 'C:\ProgramData\scoop' | Should -Be 'C:\ProgramData\scoop'
         Resolve-BootstrapScoopRoot -ScoopPath 'Invoke-ThrowingScoop' -Fallback 'C:\ProgramData\scoop' | Should -Be 'C:\ProgramData\scoop'
-    }
-
-    It 'registers the module from the bucket clone into PowerShell 7''s all-users profile (#628)' {
-        $argv = @(Get-BootstrapRegisterArgument -ModulePath 'C:\s\buckets\MarkMichaelis\module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1' -PwshPath 'C:\Program Files\PowerShell\7\pwsh.exe' -ScoopRoot 'C:\s')
-        $argv[$argv.IndexOf('-File') + 1] | Should -Be (Join-Path 'C:\s\buckets\MarkMichaelis' 'Register-BucketModule.ps1')
-        $argv[$argv.IndexOf('-ProfilePath') + 1] | Should -Be (Join-Path 'C:\Program Files\PowerShell\7' 'profile.ps1')
-        $argv[$argv.IndexOf('-ScoopRoot') + 1] | Should -Be 'C:\s'
     }
 
     It 'runs Install-Package interactively' {

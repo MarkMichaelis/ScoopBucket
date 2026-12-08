@@ -669,40 +669,6 @@ function Get-BootstrapPickerArgument {
       "if (@(`$results | Where-Object { `$_.Status -eq 'Failed' }).Count -gt 0) { exit 1 }"))
 }
 
-function Get-BootstrapRegisterArgument {
-  <#
-  .SYNOPSIS
-      The PowerShell 7 command line that registers the bucket's module (#628).
-  .DESCRIPTION
-      Pure. Runs Register-BucketModule.ps1 from the bucket clone, which links
-      the module into scoop's modules folder and adds its import to a
-      profile, so Install-Package works in every new PowerShell 7 window.
-      The profile is AllUsersAllHosts of this PowerShell 7 (profile.ps1
-      beside pwsh.exe): the bootstrap runs elevated, possibly as another
-      account than the PC's daily user, and that profile serves every
-      account. Register-BucketModule.ps1 is idempotent.
-  .PARAMETER ModulePath
-      The bucket's module manifest, from Get-BootstrapModulePath.
-  .PARAMETER PwshPath
-      Path to PowerShell 7, from Install-BootstrapPowerShell.
-  .PARAMETER ScoopRoot
-      The scoop root the bucket lives under.
-  #>
-  [OutputType([string[]])]
-  [CmdletBinding()]
-  param(
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ModulePath,
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PwshPath,
-    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ScoopRoot
-  )
-  # <bucket>\module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1
-  $bucketRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $ModulePath))
-  @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    (Join-Path $bucketRoot 'Register-BucketModule.ps1'),
-    '-ScoopRoot', $ScoopRoot,
-    '-ProfilePath', (Join-Path (Split-Path -Parent $PwshPath) 'profile.ps1'))
-}
-
 function Resolve-BootstrapScoopRoot {
   <#
   .SYNOPSIS
@@ -846,17 +812,6 @@ Add-ScoopBucket -Name 'extras' -ScoopPath $scoopPath
 
 $pwshPath = Install-BootstrapPowerShell
 
-$bootstrapScoopRoot = Resolve-BootstrapScoopRoot -ScoopPath $scoopPath -Fallback $scoopRoot
-$modulePath = Get-BootstrapModulePath -ScoopRoot $bootstrapScoopRoot
-
-# Install-Package in every new PowerShell 7 window, for every account (#628).
-# The package list no longer offers this step: every machine gets it.
-$registerArgs = Get-BootstrapRegisterArgument -ModulePath $modulePath -PwshPath $pwshPath -ScoopRoot $bootstrapScoopRoot
-& $pwshPath @registerArgs
-if ($LASTEXITCODE) {
-  Write-Warning "Registering the bucket's module failed (exit code $LASTEXITCODE); Install-Package may need Import-Module in new windows. See the output above."
-}
-
 # Choose what to install from the bucket's package list (#543). Nothing is
 # installed beyond the engines without the owner's say-so.
-Invoke-BootstrapPicker -ScoopPath $scoopPath -PwshPath $pwshPath -ModulePath $modulePath
+Invoke-BootstrapPicker -ScoopPath $scoopPath -PwshPath $pwshPath -ModulePath (Get-BootstrapModulePath -ScoopRoot (Resolve-BootstrapScoopRoot -ScoopPath $scoopPath -Fallback $scoopRoot))
