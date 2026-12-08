@@ -131,8 +131,8 @@ function Split-InstallPlanByElevation {
             }
         }
 
-        $adminNames = @($ordered | Where-Object { $admin.Contains($_.Name) } | ForEach-Object Name)
-        $userNames  = @($ordered | Where-Object { -not $admin.Contains($_.Name) } | ForEach-Object Name)
+        $adminNames = @($ordered | Where-Object { $admin.Contains($_.Name) } | ForEach-Object { $_.Name })
+        $userNames  = @($ordered | Where-Object { -not $admin.Contains($_.Name) } | ForEach-Object { $_.Name })
         if ($adminNames.Count) {
             # Name exactly the admin packages; skip the rest of the closure.
             $adminEntries.Add([pscustomobject]@{

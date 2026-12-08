@@ -297,7 +297,7 @@ function Install-Package {
                 [pscustomobject]@{ BundlePath = $entry.BundlePath; Bundle = $entry.Bundle; Names = @($entry.Names); Skip = $entrySkip; Packages = $pkgObjects }
             }) + @(foreach ($b in $fullBundles) {
                 $pkgObjects = @(Get-BundlePackageObjects -BundlePath $b.BundlePath)
-                [pscustomobject]@{ BundlePath = $b.BundlePath; Bundle = $b.Bundle; Names = @($pkgObjects | ForEach-Object Name); Skip = @(); Packages = $pkgObjects }
+                [pscustomobject]@{ BundlePath = $b.BundlePath; Bundle = $b.Bundle; Names = @($pkgObjects | ForEach-Object { $_.Name }); Skip = @(); Packages = $pkgObjects }
             })
             # One entry per bundle: a bundle named in full and one of its
             # packages named too must not run twice.
