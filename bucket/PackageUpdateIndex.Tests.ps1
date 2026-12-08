@@ -50,6 +50,16 @@ Describe 'ConvertFrom-WingetVersionTable' {
         $map['warp.warp'].Available | Should -Be 'v0.2026.05.27.15'
     }
 
+    It 'keeps each row''s Name, so an app installed another way can be found by name (#625)' {
+        $fixture = @(
+            'Name              Id                       Version      Available    Source',
+            '-----------------------------------------------------------------------------',
+            'Spotify           Spotify.Spotify          1.3.10       1.3.12       winget'
+        )
+        $map = InModule { param($l) ConvertFrom-WingetVersionTable $l } @(, $fixture)
+        $map['spotify.spotify'].Name | Should -Be 'Spotify'
+    }
+
     It 'returns an empty map when no header row is present' {
         $map = InModule { param($l) ConvertFrom-WingetVersionTable $l } @(, @('no table here'))
         $map.Keys.Count | Should -Be 0

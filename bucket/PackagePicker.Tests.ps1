@@ -208,6 +208,18 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
         & $script:box 'a2' | Should -Be '[=]'
     }
 
+    It 'shows a default installed another way as installed, leaves it alone and keeps it out of the plan (#625)' {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.A1' = 'Elsewhere' } } $script:catalog
+        $a1 = Find-Node -Nodes $script:catalog.Roots -Name 'a1'
+        & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state $a1 | Should -Be '[=]'
+        $plan = & $script:M { param($s) Get-PickerPlan -State $s } $state
+        ($plan.ByBundle.Values | Where-Object Bundle -eq 'RootA').Names | Should -Not -Contain 'a1'
+        $plan.Kept | Should -Contain 'a1'
+        $line = @((& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $state).Text | Where-Object { $_ -match '\] a1\b' })[0]
+        $line | Should -Match "$([char]0x2713)"
+        $line | Should -Match 'installed another way'
+    }
+
     It 'locks on what a checked package needs' {
         & $script:box 'b2' | Should -Be '[!]'
     }
@@ -294,15 +306,26 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
         $script:state = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog $script:installed
         $script:press = { param($k) & $script:M { param($s, $key) Invoke-PickerKey -State $s -Key $key } $script:state $k }
         $script:screen = { (& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $script:state).Text }
+        # Puts the cursor on the row named $Name.
+        $script:goto = {
+            param([string]$Name)
+            $rows = & $script:M { param($s) Get-PickerRows -State $s } $script:state
+            for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Node.Name -eq $Name) { $script:state.Cursor = $i; return } }
+            throw "No row named $Name"
+        }
     }
 
-    It 'starts collapsed, one row per top-level group, with the cursor on the first' {
+    It 'opens one level deep: each top-level group shows its items, with the cursor on the first group (#625)' {
         $lines = & $script:screen
         ($lines | Where-Object { $_ -match 'Root A' }) | Should -Match '^>'
-        $lines | Where-Object { $_ -match '\ba1\b' } | Should -BeNullOrEmpty
+        $lines | Where-Object { $_ -match '\[x\] a1\b' } | Should -Not -BeNullOrEmpty
+        $lines | Where-Object { $_ -match '\] b1\b' } | Should -Not -BeNullOrEmpty -Because 'every top-level group starts open'
+        $lines | Where-Object { $_ -match '\] c1\b' } | Should -BeNullOrEmpty -Because 'a group inside a group stays folded'
     }
 
-    It 'expands a group with Right and shows its items with their boxes' {
+    It 'folds a group with Left and opens it again with Right, showing its items with their boxes' {
+        $null = & $script:press (Key -Key LeftArrow)
+        (& $script:screen) | Where-Object { $_ -match '\ba1\b' } | Should -BeNullOrEmpty
         $null = & $script:press (Key -Key RightArrow)
         $lines = & $script:screen
         $lines | Where-Object { $_ -match '\[x\] a1\b' } | Should -Not -BeNullOrEmpty
@@ -312,7 +335,6 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
     # "installed" after the name read as part of it; a checkmark in its own
     # column says the same thing (#563).
     It 'marks an installed package with a checkmark, not a word after its name' {
-        $null = & $script:press (Key -Key RightArrow)
         $lines = & $script:screen
         $a1 = @($lines | Where-Object { $_ -match '\] a1\b' })[0]
         $a2 = @($lines | Where-Object { $_ -match '\] a2\b' })[0]
@@ -358,14 +380,12 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
     }
 
     It 'marks an item that also sits in another top-level group' {
-        $null = & $script:press (Key -Key DownArrow)
-        $null = & $script:press (Key -Key RightArrow)
+        & $script:goto 'Root B'
         (& $script:screen) | Where-Object { $_ -match 'shared twin' } | Should -Match '\(also in Root A\)'
     }
 
     It 'dims the "also in" note on a row the cursor is not on' {
-        $null = & $script:press (Key -Key DownArrow)
-        $null = & $script:press (Key -Key RightArrow)
+        & $script:goto 'Root B'
         $all =& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $script:state
         $line = @($all | ForEach-Object { $_ } | Where-Object { $_.Text -match 'shared twin' })[0]
         $line | Should -Not -BeNullOrEmpty
@@ -376,8 +396,7 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
     }
 
     It 'keeps the truncation marker when a narrow window cuts a row with an "also in" note' {
-        $null = & $script:press (Key -Key DownArrow)
-        $null = & $script:press (Key -Key RightArrow)
+        & $script:goto 'Root B'
         $all = & $script:M { param($s) Format-PickerScreen -State $s -Width 24 -Height 30 } $script:state
         $line = @($all | ForEach-Object { $_ } | Where-Object { $_.Text -match 'shared twin' })[0]
         $line.Text | Should -Match '~$'
@@ -396,7 +415,7 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
 
     It 'reviews with Enter and installs with y, sending each package to the bundle that declares it' {
         $null = & $script:press (Key -Key N -Char 'n')                 # clear everything
-        $null = & $script:press (Key -Key DownArrow)                   # Root B
+        & $script:goto 'Root B'
         $null = & $script:press (Key -Key Spacebar)                    # check all of Root B
         & $script:press (Key -Key Enter) | Should -Be 'Continue'
         (& $script:screen) -join "`n" | Should -Match 'b1'
@@ -423,6 +442,16 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
         $null = & $script:press (Key -Key N -Char 'n')
         $plan = & $script:M { param($s) Get-PickerPlan -State $s } $script:state
         @($plan.ByBundle.Keys).Count | Should -Be 0
+    }
+}
+
+Describe 'The picker''s alternate screen (#625)' -Tag 'Light', 'Module' {
+    It 'enters the alternate screen with the mouse wheel sending Up/Down, and leaves both in reverse order' {
+        $esc = [char]27
+        $enter = & $script:M { Get-PickerScreenSequence -Mode Enter }
+        $exit = & $script:M { Get-PickerScreenSequence -Mode Exit }
+        $enter | Should -Be "$esc[?1049h$esc[?1007h"
+        $exit | Should -Be "$esc[?1007l$esc[?1049l"
     }
 }
 
@@ -543,6 +572,18 @@ Describe 'Get-InstalledPackageMap (#543)' -Tag 'Light', 'Module' {
         $map['winget|Test.A2']           | Should -Be $false
         $map['scoop|MarkMichaelis/Tool'] | Should -Be $true
         $map['manifest|Tweak']           | Should -Be $false
+    }
+
+    It 'reports a package winget lists under its exact name, but under another Id, as installed another way (#625)' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackageUpdateIndex { @{ winget = @{
+                    'test.a1'    = @{ Id = 'Test.A1'; Name = 'a1'; Installed = '1.0'; Available = '' }
+                    'vendor.b1'  = @{ Id = 'Vendor.B1'; Name = 'B1'; Installed = '2.0'; Available = '' }
+                    'vendor.b2x' = @{ Id = 'Vendor.B2x'; Name = 'b2 extra'; Installed = '2.0'; Available = '' } } } }
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { '' }
+        $map = & $script:M { param($c) Get-InstalledPackageMap -Catalog $c } $script:catalog
+        $map['winget|Test.A1'] | Should -Be $true -Because 'its own engine has it'
+        $map['winget|Test.B1'] | Should -BeExactly 'Elsewhere' -Because 'winget lists B1 under another Id; names compare without case'
+        $map['winget|Test.B2'] | Should -Be $false -Because 'only an exact name counts'
     }
 
     It 'reports items of an engine that is not on the machine as not installed' {
