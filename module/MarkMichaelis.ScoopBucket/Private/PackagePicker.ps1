@@ -606,8 +606,9 @@ function Get-PickerPlan {
     }
 }
 
-# How long after the review opens an Enter is still taken as the opening one.
-$script:PickerReviewEnterDelay = [TimeSpan]::FromMilliseconds(400)
+# How long after the review opens, or after an ignored Enter, an Enter is
+# still taken as the opening one held down or pressed twice.
+$script:PickerReviewEnterDelay = [TimeSpan]::FromMilliseconds(700)
 
 function Get-PickerReviewCount {
     # The items the review installs or updates: new, upgrades, and needed.
@@ -845,9 +846,15 @@ function Invoke-PickerKey {
         # does. An Enter in the first moments is the opening Enter held or
         # pressed twice, not a decision, so it is ignored. With nothing to
         # install there is nothing to confirm.
+        # A held Enter repeats about every 30 ms after a delay of up to about
+        # 500 ms, so each ignored Enter restarts the wait: Enter confirms only
+        # once it has been let go.
         $isEnter = $Key.Key -eq [ConsoleKey]::Enter
+        if ($isEnter -and ([DateTime]::UtcNow - $State.ReviewOpened) -lt $script:PickerReviewEnterDelay) {
+            $State.ReviewOpened = [DateTime]::UtcNow
+            return 'Continue'
+        }
         if (($isEnter -or $Key.KeyChar -in 'y', 'Y') -and
-            -not ($isEnter -and ([DateTime]::UtcNow - $State.ReviewOpened) -lt $script:PickerReviewEnterDelay) -and
             (Get-PickerReviewCount -Plan (Get-PickerPlan -State $State)) -gt 0) { return 'Confirm' }
         switch ($Key.Key) {
             ([ConsoleKey]::UpArrow)   { $State.ReviewTop -= 1 }

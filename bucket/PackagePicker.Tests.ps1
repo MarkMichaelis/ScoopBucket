@@ -453,6 +453,15 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
         $script:state.Mode | Should -Be 'Review'
     }
 
+    It 'keeps ignoring a held Enter: each repeat restarts the wait (#628)' {
+        $null = & $script:press (Key -Key Enter)
+        # The first repeat arrives after the keyboard's repeat delay.
+        $script:state.ReviewOpened = [DateTime]::UtcNow.AddMilliseconds(-500)
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+        (([DateTime]::UtcNow - $script:state.ReviewOpened).TotalMilliseconds -lt 100) | Should -BeTrue
+        & $script:press (Key -Key Enter) | Should -Be 'Continue'
+    }
+
     It 'has nothing to confirm when nothing is checked (#628)' {
         $null = & $script:press (Key -Key N -Char 'n')
         $script:state.Required.Clear()
