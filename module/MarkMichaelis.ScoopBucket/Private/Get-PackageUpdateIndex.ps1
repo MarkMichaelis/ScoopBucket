@@ -88,7 +88,8 @@ function ConvertFrom-WingetVersionTable {
         $available = if ($colAvailable -ge 0) { Format-VersionCell (& $slice $colAvailable $availEnd) } else { '' }
 
         $id = Format-VersionCell $id
-        $map[$id.ToLowerInvariant()] = @{ Id = $id; Installed = $installed; Available = $available }
+        $name = Format-VersionCell (& $slice 0 $colId)
+        $map[$id.ToLowerInvariant()] = @{ Id = $id; Name = $name; Installed = $installed; Available = $available }
     }
     return $map
 }

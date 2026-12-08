@@ -6,6 +6,12 @@
 # Only custom packages fall back to Get-PackagePresence (their VerifyScript or
 # CliCommands), since no engine inventory covers them. A wrong "not
 # installed" here costs nothing: the install path probes again and upgrades.
+#
+# An app installed another way -- Spotify from its own installer where the
+# bucket declares the scoop package -- is invisible to the declared engine,
+# but `winget list` lists every installed app. A package its engine does not
+# find but winget lists under exactly the package's name maps to 'Elsewhere'
+# (#625): the picker shows it installed and leaves it alone.
 
 function Get-InstalledPackageMap {
     <#
@@ -39,7 +45,9 @@ function Get-InstalledPackageMap {
     $wanted = @($nodes.Values | ForEach-Object { & $installerOf $_ } | Sort-Object -Unique)
 
     $index = @{}
-    $bulk = @($wanted | Where-Object { $_ -in 'winget', 'choco', 'dotnetTool' })
+    # winget is always asked: its list is also the inventory of apps
+    # installed another way (#625).
+    $bulk = @(@('winget') + @($wanted | Where-Object { $_ -in 'choco', 'dotnetTool' }))
     if ($bulk) { try { $index = Get-PackageUpdateIndex -Installers $bulk } catch { Write-Verbose "Get-InstalledPackageMap: $($_.Exception.Message)" } }
     $scoopList = $null
     if ('scoop' -in $wanted -and (Get-Command scoop -ErrorAction SilentlyContinue)) {
@@ -74,6 +82,20 @@ function Get-InstalledPackageMap {
             }
             default { (Get-PackagePresence -Package $n.Package).Present }
         }
+    }
+
+    # Installed another way (#625): winget lists an app under exactly the
+    # package's name, but the declared engine does not have it.
+    $byName = @{}
+    if ($index.ContainsKey('winget')) {
+        foreach ($row in $index['winget'].Values) {
+            if ($row.Name) { $byName[([string]$row.Name).ToLowerInvariant()] = $true }
+        }
+    }
+    foreach ($id in @($map.Keys)) {
+        $n = $nodes[$id]
+        if ($map[$id] -eq $true -or $n.Kind -eq 'Manifest' -or -not $n.Name) { continue }
+        if ($byName.ContainsKey(([string]$n.Name).ToLowerInvariant())) { $map[$id] = 'Elsewhere' }
     }
     $map
 }

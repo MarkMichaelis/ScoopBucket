@@ -185,6 +185,11 @@ function New-PickerState {
         Mode        = 'Tree'
         ShowDetails = $false
     }
+    # The list opens one level deep (#625): each top-level group shows its
+    # items, and anything below them stays folded until opened.
+    foreach ($root in $Catalog.Roots) {
+        if (Test-PickerOpenable -Node $root) { [void]$state.Expanded.Add("/$($root.Key)") }
+    }
     Set-PickerSelection -State $state -Mode Defaults
     $state
 }
@@ -199,6 +204,16 @@ function Test-PickerCompanionDefault {
 function Test-PickerInstalled {
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
     $State.Installed.ContainsKey($Identity) -and $State.Installed[$Identity] -eq $true
+}
+
+function Test-PickerInstalledElsewhere {
+    # Installed, but not by the engine the bucket declares (#625): Spotify
+    # from its own installer where the bucket declares the scoop package.
+    # Shown as installed and left alone by default; checking it installs the
+    # declared package as well.
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    # -is [string] first: $true -eq 'Elsewhere' is true in PowerShell.
+    $State.Installed.ContainsKey($Identity) -and $State.Installed[$Identity] -is [string] -and $State.Installed[$Identity] -eq 'Elsewhere'
 }
 
 function Update-PickerRequired {
@@ -306,7 +321,8 @@ function Set-PickerSelection {
             # companion is a default only with a package it accompanies
             # (#563: Visual Studio's Git settings wait for Visual Studio).
             'Defaults' {
-                ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id)) -or
+                ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id) -and
+                    -not (Test-PickerInstalledElsewhere -State $State -Identity $id)) -or
                     ($State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id))
             }
         }
@@ -456,13 +472,15 @@ function Get-PickerBox {
     if (Test-PickerInstalled -State $State -Identity $id) {
         if ($wanted) { return '[*]' } else { return '[=]' }
     }
+    if (-not $wanted -and (Test-PickerInstalledElsewhere -State $State -Identity $id)) { return '[=]' }
     if ($State.Selected.Contains($id)) { return '[x]' }
     if ($State.Required.Contains($id)) { return '[!]' }
     '[ ]'
 }
 
 function Get-PickerRows {
-    # The visible rows: groups are collapsed until expanded, and a filter
+    # The visible rows: groups are collapsed until expanded (top-level
+    # groups start expanded, #625), and a filter
     # shows only matching items with every group above them open. A group
     # whose own name matches shows everything in it.
     param([Parameter(Mandatory)][object]$State)
@@ -536,7 +554,7 @@ function Get-PickerPlan {
         $installed = Test-PickerInstalled -State $State -Identity $id
         if ($State.Selected.Contains($id)) {
             if ($installed) { $upgrade.Add((& $label $id)) } else { $new.Add((& $label $id)) }
-        } elseif ($installed -and -not $State.Required.Contains($id)) {
+        } elseif (($installed -or (Test-PickerInstalledElsewhere -State $State -Identity $id)) -and -not $State.Required.Contains($id)) {
             $kept.Add((& $label $id))
         }
     }
@@ -640,6 +658,7 @@ function Format-PickerScreen {
                 # a word after the name read as part of it (#563).
                 if ($State.Always.Contains($row.Node.Identity)) { $suffix += '  (required)' }
                 if ($row.Node.Kind -eq 'Manifest') { $suffix += '  (manifest)' }
+                if (Test-PickerInstalledElsewhere -State $State -Identity $row.Node.Identity) { $suffix += '  (installed another way)' }
                 # The same package under another top-level group shares this checkbox.
                 $homeGroup = $State.RootNames[($row.Path -split '/')[1]]
                 $elsewhere = @($State.TopGroups[$row.Node.Identity] | Where-Object { $_ -ne $homeGroup })
@@ -647,7 +666,8 @@ function Format-PickerScreen {
             }
             $color = Get-PickerBoxColor -Box $box
             $marker = if ($i -eq $State.Cursor) { '>' } else { ' ' }
-            $mark = if ($row.Node.Kind -ne 'Group' -and (Test-PickerInstalled -State $State -Identity $row.Node.Identity)) { $check } else { ' ' }
+            $mark = if ($row.Node.Kind -ne 'Group' -and ((Test-PickerInstalled -State $State -Identity $row.Node.Identity) -or
+                    (Test-PickerInstalledElsewhere -State $State -Identity $row.Node.Identity))) { $check } else { ' ' }
             # The installed checkmark, then the fold marker against the box:
             # "✓ +[*] name" (#563).
             $text = "{0} {1}{2} {3}{4} {5}{6}" -f $marker, ('  ' * $row.Depth), $mark, $fold, $box, $row.Node.Name, $suffix
@@ -776,6 +796,18 @@ function Test-PickerInteractive {
     }
 }
 
+function Get-PickerScreenSequence {
+    # The picker draws on the terminal's alternate screen (#625), as full-
+    # screen console apps do: redraws leave nothing in the scrollback, and the
+    # owner's screen comes back when the picker closes. Alternate scroll mode
+    # (DECSET 1007) makes the mouse wheel send Up/Down there, so the wheel
+    # moves the cursor through the list.
+    [OutputType([string])]
+    param([Parameter(Mandatory)][ValidateSet('Enter', 'Exit')][string]$Mode)
+    $esc = [char]27
+    if ($Mode -eq 'Enter') { "$esc[?1049h$esc[?1007h" } else { "$esc[?1007l$esc[?1049l" }
+}
+
 function Show-PackagePicker {
     <#
     .SYNOPSIS
@@ -790,6 +822,9 @@ function Show-PackagePicker {
     $state = New-PickerState -Catalog $Catalog -Installed $Installed
     $cursorWasVisible = $true
     try { $cursorWasVisible = [Console]::CursorVisible; [Console]::CursorVisible = $false } catch { }
+    $alternate = $false
+    try { $alternate = [bool]$Host.UI.SupportsVirtualTerminal } catch { }
+    if ($alternate) { [Console]::Write((Get-PickerScreenSequence -Mode Enter)) }
     try {
         Clear-Host
         while ($true) {
@@ -820,6 +855,6 @@ function Show-PackagePicker {
         }
     } finally {
         try { [Console]::CursorVisible = $cursorWasVisible } catch { }
-        Clear-Host
+        if ($alternate) { [Console]::Write((Get-PickerScreenSequence -Mode Exit)) } else { Clear-Host }
     }
 }
