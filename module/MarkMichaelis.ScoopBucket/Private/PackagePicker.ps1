@@ -331,10 +331,10 @@ function Set-PickerSelection {
             # companion is a default only with a package it accompanies
             # (#563: Visual Studio's Git settings wait for Visual Studio).
             'Defaults' {
-                ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id) -and
-                    -not (Test-PickerInstalledElsewhere -State $State -Identity $id) -and
-                    ($State.HasData -or -not $State.Personal.Contains($id))) -or
-                    ($State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id))
+                ($State.HasData -or -not $State.Personal.Contains($id)) -and (
+                    ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id) -and
+                        -not (Test-PickerInstalledElsewhere -State $State -Identity $id)) -or
+                    ($State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id)))
             }
         }
         if ($on) { [void]$State.Selected.Add($id) }
@@ -669,7 +669,8 @@ function Format-PickerScreen {
         $lines.Add([pscustomobject]@{ Text = $legendText.PadRight($Width).Substring(0, $Width); Color = 'Gray'; Highlight = $false; Segments = @($legend) })
         $rows = Get-PickerRows -State $State
         if ($rows.Count -eq 0) { $State.Cursor = 0 } else { $State.Cursor = [Math]::Min([Math]::Max(0, $State.Cursor), $rows.Count - 1) }
-        $treeHeight = [Math]::Max(3, $Height - 5)
+        # Two lines at the bottom describe the row under the cursor (#628).
+        $treeHeight = [Math]::Max(3, $Height - 6)
         # A collapse or a filter can shrink the rows below the scroll position.
         $State.Top = [Math]::Min($State.Top, [Math]::Max(0, $rows.Count - $treeHeight))
         if ($State.Cursor -lt $State.Top) { $State.Top = $State.Cursor }
@@ -749,7 +750,17 @@ function Format-PickerScreen {
                 default    { "$($n.Name): $(@(Get-PickerLeaves -Node $n).Count) items." }
             }
         }
-        & $add $detail 'DarkGray'
+        # Wrapped at word breaks onto two lines; a longer one ends in '~'.
+        $first = $detail
+        $second = ''
+        if ($detail.Length -gt $Width) {
+            $cut = $detail.LastIndexOf(' ', [Math]::Min($Width, $detail.Length - 1))
+            if ($cut -le 0) { $cut = $Width }
+            $first = $detail.Substring(0, $cut)
+            $second = $detail.Substring($cut).TrimStart()
+        }
+        & $add $first 'DarkGray'
+        & $add $second 'DarkGray'
     }
     while ($lines.Count -lt $Height - 1) { & $add '' }
     # Never more than the window holds, or the console scrolls under the cursor.

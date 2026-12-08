@@ -474,8 +474,12 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
         $cat = Join-Path $script:ownerBucket 'cat'
         New-Item -ItemType Directory -Path $cat | Out-Null
         Set-Content -LiteralPath (Join-Path $cat 'Mine.json') -Encoding UTF8 -Value (@{
-                version = '1.00.000'; description = 'Sets up the owner''s things.'; personal = $true
+                version = '1.00.000'; description = 'Sets up the owner''s things.'; '##' = 'picker: personal (#628)'
                 url = @('https://example.invalid/placeholder'); installer = @{ script = @("Write-Host 'mine'") }
+            } | ConvertTo-Json -Depth 4)
+        Set-Content -LiteralPath (Join-Path $cat 'Hush.json') -Encoding UTF8 -Value (@{
+                version = '1.00.000'; '##' = @('A note.', 'picker: hidden (#628)')
+                url = @('https://example.invalid/placeholder'); installer = @{ script = @("Write-Host 'hush'") }
             } | ConvertTo-Json -Depth 4)
         $script:ownerCatalog = & $script:M { param($b) Get-PackageCatalog -BucketPath $b } $script:ownerBucket
         $script:newOwnerState = {
@@ -526,7 +530,38 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
         $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
         for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Node.Name -eq 'mine') { $state.Cursor = $i } }
         $text = (& $script:M { param($s) Format-PickerScreen -State $s -Width 120 -Height 20 } $state).Text
-        $text[-1] | Should -Match 'Sets up the owner''s things\.'
+        ($text[-2..-1] -join ' ') | Should -Match 'Sets up the owner''s things\.'
+    }
+
+    It 'wraps a long description onto the two bottom lines' {
+        $state = & $script:newOwnerState ''
+        $mine = Find-Node -Nodes $script:ownerCatalog.Roots -Name 'mine'
+        $mine.Description = ('word ' * 30).Trim()
+        try {
+            $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+            for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Node.Name -eq 'mine') { $state.Cursor = $i } }
+            $text = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $state).Text
+            $text[-2].TrimEnd() | Should -Match '^(word ?)+$'
+            $text[-1].TrimEnd() | Should -Match '^(word ?)+'
+        } finally { $mine.Description = 'Sets up the owner''s things.' }
+    }
+
+    It 'keeps a manifest marked hidden out of the list' {
+        Find-Node -Nodes $script:ownerCatalog.Roots -Name 'Hush' | Should -BeNullOrEmpty
+    }
+
+    It 'leaves an installed personal item alone where $env:Data is not set' {
+        $saved = $env:Data
+        try {
+            $env:Data = ''
+            $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'scoop|MarkMichaelis/Mine' = $true } } $script:ownerCatalog
+        } finally { $env:Data = $saved }
+        & $script:ownerBox $state 'mine' | Should -Be '[=]'
+    }
+
+    It 'does not show a package''s maintainer notes as its description' {
+        $plain = Find-Node -Nodes $script:ownerCatalog.Roots -Name 'plain'
+        $plain.Description | Should -BeNullOrEmpty
     }
 }
 

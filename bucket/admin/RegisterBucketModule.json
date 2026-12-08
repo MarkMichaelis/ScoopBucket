@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+  "##": "picker: hidden (install.ps1 does this on every machine; see #628)",
   "homepage": "https://github.com/MarkMichaelis/ScoopBucket",
   "description": "Opt-in: register MarkMichaelis.ScoopBucket on this machine so the bare Install-Package wrapper resolves to this bucket's module. Creates a junction under scoop\\modules and adds one Import-Module line to the CurrentUserAllHosts profile. Idempotent; supports -WhatIf.",
   "notes": "This edits your CurrentUserAllHosts PowerShell profile (adds a single 'Import-Module MarkMichaelis.ScoopBucket' line) and creates a junction at <scoopRoot>\\modules\\MarkMichaelis.ScoopBucket pointing at the bucket clone's module. Re-running is idempotent. Reverse it with 'scoop uninstall RegisterBucketModule'. To preview changes without applying them, run the installed script with -WhatIf: & (Join-Path (scoop prefix RegisterBucketModule) 'Register-BucketModule.ps1') -WhatIf (or run '.\\Register-BucketModule.ps1 -WhatIf' from a repo or bucket clone).",
