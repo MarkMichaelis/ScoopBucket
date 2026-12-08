@@ -11,7 +11,7 @@
         "administrators_authorized_keys applies to every administrator account, so either key signs in as any of them: treat both keys as administrator access to this PC.",
         "Uninstalling removes both keys from administrators_authorized_keys, C:\\ProgramData\\ssh\\bin, C:\\ProgramData\\ssh\\sudo and the sudo profile block; the config entry, git safe.directory and the key pairs in Dropbox stay."
     ],
-    "version": "1.12.000",
+    "version": "1.13.000",
     "depends": [
         "OpenSSHServer"
     ],
