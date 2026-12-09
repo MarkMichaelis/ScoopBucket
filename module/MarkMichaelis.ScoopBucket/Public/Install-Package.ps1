@@ -220,6 +220,9 @@ function Install-Package {
         # A manifest both needed and checked is dispatched once.
         foreach ($m in @($plan.First) + @($plan.Manifests)) { if ($m -and -not @($manifestNames | Where-Object { $_ -ieq $m })) { $manifestNames.Add($m) } }
         $firstManifests = @($plan.First | Where-Object { $_ })
+        # The next run starts from what is installed (#645); a dry run
+        # installs nothing, so it is not recorded.
+        if (-not $isWhatIf) { Set-PickerInstalledMarker }
     }
 
     # --- '*': every default package, plus optional ones already installed ---

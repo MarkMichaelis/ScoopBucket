@@ -559,6 +559,15 @@ Describe 'A second run and one-write drawing (#645)' -Tag 'Light', 'Module' {
         $state.Selected.Contains('winget|Test.D1') | Should -BeFalse   # a default, not installed
     }
 
+    It 'records a picker install in the marker, so the next run starts from what is installed' {
+        $marker = Join-Path $TestDrive 'picker-installed'
+        & $script:M { param($m) $script:PickerInstalledMarkerPath = $m } $marker
+        try {
+            & $script:M { Set-PickerInstalledMarker }
+            Test-Path -LiteralPath $marker | Should -BeTrue
+        } finally { & $script:M { $script:PickerInstalledMarkerPath = $null } }
+    }
+
     It 'draws a screen as one string of color codes, ending without a newline' {
         $esc = [char]27
         $lines = @(
@@ -569,7 +578,7 @@ Describe 'A second run and one-write drawing (#645)' -Tag 'Light', 'Module' {
         $frame = & $script:M { param($l) ConvertTo-PickerFrame -Lines $l -Width 10 } $lines
         ($frame -is [string]) | Should -BeTrue
         $frame.StartsWith("$esc[?2026h$esc[H") | Should -BeTrue
-        $frame.EndsWith("$esc[?2026l") | Should -BeTrue
+        $frame.EndsWith("$esc[J$esc[?2026l") | Should -BeTrue
         $frame.Contains("$esc[92mplain") | Should -BeTrue
         $frame.Contains("$esc[30m$esc[106mcursor") | Should -BeTrue
         $frame.Contains("$esc[95ma$esc[97mb") | Should -BeTrue
@@ -836,11 +845,35 @@ Describe 'Install-Package with no arguments opens the picker (#543)' -Tag 'Light
             } $Catalog $Installed
         }
 
+        Mock -ModuleName MarkMichaelis.ScoopBucket Set-PickerInstalledMarker { }
+
         $rows = @(Install-Package -DryRun -SkipCompletion -IncludeUnchanged -BucketPath $script:bucket)
 
         $rows.Name | Should -Contain 'b1'
         $rows.Name | Should -Contain 'b2'
         $rows.Name | Should -Not -Contain 'a1'
+        # A dry run installs nothing, so the next run still starts from the defaults (#645).
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Set-PickerInstalledMarker -Times 0 -Exactly
+    }
+
+    It 'records a real picker install, so the next run starts from what is installed (#645)' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PickerInteractive { $true }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-InstalledPackageMap { @{} }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Show-PackagePicker {
+            & (Get-Module MarkMichaelis.ScoopBucket) {
+                param($c, $i)
+                $state = New-PickerState -Catalog $c -Installed $i
+                Set-PickerSelection -State $state -Mode None
+                Switch-PickerNode -State $state -Node (($c.Roots | Where-Object Name -eq 'Root B').Children | Where-Object Name -eq 'b1')
+                Get-PickerPlan -State $state
+            } $Catalog $Installed
+        }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-PackageInstall { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Set-PickerInstalledMarker { }
+
+        $null = @(Install-Package -SkipCompletion -BucketPath $script:bucket 6>$null)
+
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Set-PickerInstalledMarker -Times 1 -Exactly
     }
 
     It 'refuses before reading the bucket, so the answer is immediate' {
