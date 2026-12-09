@@ -234,8 +234,9 @@ function Get-PackageCatalog {
         $own = $null
         if ($Package.Installer -eq 'scoop' -and $Package.Id -match '^MarkMichaelis/(.+)$' -and $manifests.ContainsKey($Matches[1])) { $own = $manifests[$Matches[1]] }
         $node = [pscustomobject]@{
-            # Notes are for maintainers, so they are not shown.
-            Description = if ($own) { $own.Description } else { '' }
+            # Notes are for maintainers, so they are not shown. The picker's
+            # own table comes first, then the manifest's description (#645).
+            Description = Get-PackageDescription -Name $Package.Name -Fallback $(if ($own) { $own.Description } else { '' })
             Personal = [bool]($own -and $own.Personal)
             Kind = 'Package'; Name = $Package.Name; Key = "pkg:$Bundle/$($Package.Name)"
             Bundle = $Bundle; BundlePath = $info.BundlePath
@@ -273,7 +274,7 @@ function Get-PackageCatalog {
         [pscustomobject]@{
             Kind = 'Manifest'; Name = $Manifest.Name; Key = "manifest:$($Manifest.Name)"
             Identity = $identity; Default = $false; Folder = $Manifest.Folder
-            Description = $Manifest.Description; Personal = $Manifest.Personal
+            Description = Get-PackageDescription -Name $Manifest.Name -Fallback $Manifest.Description; Personal = $Manifest.Personal
         }
     }
     function Get-BundleNode([string]$Name) {
