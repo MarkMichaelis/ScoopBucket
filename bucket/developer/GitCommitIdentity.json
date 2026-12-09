@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
     "description": "Sets git user.name and user.email to the bucket owner's identity.",
     "##": "picker: personal (set up for the bucket's owner; see #628)",
-    "version": "1.23.000",
+    "version": "1.24.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/developer/GitCommitIdentity.ps1"
     ],
