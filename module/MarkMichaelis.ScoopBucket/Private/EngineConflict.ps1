@@ -550,3 +550,51 @@ function Invoke-PredecessorUninstall {
         default      { return @{ State = 'Failed'; Reason = "Unknown PreviousInstaller '$($previous.Installer)' for '$($previous.Name)'." } }
     }
 }
+
+function Invoke-PredecessorRestore {
+    <#
+    .SYNOPSIS
+        Reinstall the declared predecessor after a migration removed it and the
+        install under the declared engine then failed (#640). Returns the text
+        to add to the Failed row.
+
+    .DESCRIPTION
+        Without it a failed migration leaves neither copy. For Git that is the
+        worst case: the bootstrap's main/mingit is what scoop and the bucket
+        update with, so a PC left without it cannot take any later fix through
+        `scoop update`. Uses the same Install-<Engine>Package drivers, and never
+        throws: the row is already Failed, and a throw would hide why.
+    #>
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][object]$Package)
+
+    $previous = New-PredecessorPackage -Package $Package
+    $command = switch ($previous.Installer) {
+        'scoop'      { if ($previous.Scope -eq 'user') { "scoop install $($previous.Id)" } else { "scoop install -g $($previous.Id)" } }
+        'winget'     { "winget install --id $($previous.Id) --exact" }
+        'choco'      { "choco install $($previous.Id) -y" }
+        'npmGlobal'  { "npm install -g $($previous.Id)" }
+        'dotnetTool' { "dotnet tool install -g $($previous.Id)" }
+        default      { $null }
+    }
+    Write-UpdateStatus -Activity 'Install-Package' "  [restore] $($previous.Name): putting the $($previous.Installer) install ($($previous.Id)) back"
+    try {
+        $result = switch ($previous.Installer) {
+            'winget'     { Install-WingetPackage     -Package $previous }
+            'scoop'      { Install-ScoopPackage      -Package $previous }
+            'choco'      { Install-ChocoPackage      -Package $previous }
+            'npmGlobal'  { Install-NpmGlobalPackage  -Package $previous }
+            'dotnetTool' { Install-DotnetToolPackage -Package $previous }
+            default      { @{ State = 'Failed'; Reason = "Unknown PreviousInstaller '$($previous.Installer)'." } }
+        }
+    } catch {
+        $result = @{ State = 'Failed'; Reason = "it threw: $($_.Exception.Message)" }
+    }
+    Update-PathFromRegistry
+    if ($result.State -in @('Installed', 'AlreadyInstalled')) {
+        return "The $($previous.Installer) install ($($previous.Id)) it replaces was put back."
+    }
+    $how = if ($command) { " Put it back by hand: $command" } else { '' }
+    "Putting back the $($previous.Installer) install ($($previous.Id)) it replaces also failed: $($result.Reason).$how"
+}

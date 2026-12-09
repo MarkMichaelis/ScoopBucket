@@ -638,7 +638,9 @@ it was:
 
 With both fields present, `Install-Package` **removes the predecessor
 first and then installs** under the new engine (`-DryRun` / `-WhatIf`
-previews both commands), and `Uninstall-Package` removes the predecessor
+previews both commands). If that install then fails, it puts the
+predecessor back, so a failed migration never leaves neither copy (#640);
+the row still reports Failed. `Uninstall-Package` removes the predecessor
 too so the old copy is never orphaned. The result is exactly one install,
 so the `PATH` outcome no longer depends on directory ordering. The fields
 are a pair — one without the other is a declaration error — and
