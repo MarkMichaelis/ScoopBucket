@@ -46,16 +46,116 @@ function Get-ElevationContext {
     if ($hasSudo) {
         $sudoMode = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name Enabled -ErrorAction Ignore).Enabled
     }
+    $elevated = [bool](Test-IsElevated) -or ($IsWindows -eq $false)
+    $ssh = [bool]($env:SSH_CONNECTION -or $env:SSH_CLIENT)
+    $current = try { [System.Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { $null }
+    $signedIn = if ($IsWindows -ne $false) { Get-SignedInUser } else { $null }
     [pscustomobject]@{
         # Off Windows there is no admin prompt to elevate through: treat the
         # session as elevated so nothing is split or asked.
-        Elevated    = [bool](Test-IsElevated) -or ($IsWindows -eq $false)
+        Elevated    = $elevated
         Interactive = [bool](Test-ElevationPromptAvailable)
-        Ssh         = [bool]($env:SSH_CONNECTION -or $env:SSH_CLIENT)
+        Ssh         = $ssh
         SudoPath    = if ($hasSudo) { $sudoPath } else { $null }
         # sudo.exe's mode: 0 off, 1 new window, 2 input disabled, 3 inline.
         SudoMode    = if ($null -ne $sudoMode) { [int]$sudoMode } else { $null }
         PwshPath    = (Get-Process -Id $PID).Path
+        CurrentUser = $current
+        SignedInUser = $signedIn
+        # Elevated as an account other than the one signed in at the console:
+        # a standard user who typed an admin's credentials at the Windows
+        # prompt. Per-user installs must then run as the signed-in user. An
+        # SSH session is someone else's session, so it never counts.
+        OtherAccount = [bool]($elevated -and -not $ssh -and $signedIn -and $current -and ($signedIn -ine $current))
+    }
+}
+
+function Get-SignedInUser {
+    <#
+    .SYNOPSIS
+        The account signed in at the console (DOMAIN\user), or $null.
+        Wrapped so tests can mock it.
+    #>
+    [OutputType([string])]
+    param()
+    try { [string](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).UserName } catch { $null }
+}
+
+function Get-ElevationPlanEntry {
+    <#
+    .SYNOPSIS
+        One plan entry per bundle (BundlePath, Bundle, Names, Skip, Packages)
+        for Split-InstallPlanByElevation, from Install-Package's named and
+        full-bundle dispatch lists.
+    .DESCRIPTION
+        Skip matches what the dispatch would use: the picker's own list, else
+        the optional companions nobody named (#563). A bundle named in full
+        and one of its packages named too merge into one entry. A bundle file
+        that is gone gets no packages, so the dispatch still reports it (#559).
+    #>
+    param(
+        [object[]]$ByBundle = @(),
+        [object[]]$FullBundle = @()
+    )
+    $entries = @(foreach ($entry in @($ByBundle | Where-Object { $_ })) {
+        $pkgObjects = if (Test-Path -LiteralPath $entry.BundlePath) { @(Get-BundlePackageObjects -BundlePath $entry.BundlePath) } else { @() }
+        $entrySkip = if ($entry.PSObject.Properties['Skip'] -or ($entry -is [hashtable] -and $entry.ContainsKey('Skip'))) {
+            @($entry.Skip | Where-Object { $_ })
+        } else {
+            @(Get-OptionalCompanionSkip -Packages $pkgObjects -Name @($entry.Names))
+        }
+        [pscustomobject]@{ BundlePath = $entry.BundlePath; Bundle = $entry.Bundle; Names = @($entry.Names); Skip = $entrySkip; Packages = $pkgObjects }
+    }) + @(foreach ($b in @($FullBundle | Where-Object { $_ })) {
+        $pkgObjects = if (Test-Path -LiteralPath $b.BundlePath) { @(Get-BundlePackageObjects -BundlePath $b.BundlePath) } else { @() }
+        [pscustomobject]@{ BundlePath = $b.BundlePath; Bundle = $b.Bundle; Names = @($pkgObjects | ForEach-Object { $_.Name }); Skip = @(); Packages = $pkgObjects }
+    })
+    $merged = [ordered]@{}
+    foreach ($pe in $entries) {
+        if ($merged.Contains($pe.BundlePath)) {
+            $m = $merged[$pe.BundlePath]
+            $m.Names = @(@($m.Names) + @($pe.Names) | Select-Object -Unique)
+            $m.Skip = @($m.Skip | Where-Object { $_ -in @($pe.Skip) })
+        } else {
+            $merged[$pe.BundlePath] = $pe
+        }
+    }
+    return @($merged.Values)
+}
+
+function Skip-BlockedUserPackage {
+    <#
+    .SYNOPSIS
+        Drop, from the user entries, every package that depends (through
+        DependsOn, transitively) on a package that did not install, and
+        return a Skipped row for each. Changes the entries' Names and Skip.
+    #>
+    [OutputType([PackageResult])]
+    param(
+        [object[]]$Entry = @(),
+        [System.Collections.Generic.HashSet[string]]$NotInstalled
+    )
+    if (-not $NotInstalled -or $NotInstalled.Count -eq 0) { return }
+    foreach ($u in @($Entry | Where-Object { $_ })) {
+        $byName = @{}
+        foreach ($p in @($u.Packages)) { $byName[$p.Name] = $p }
+        $blocked = {
+            param($n, $seen)
+            if (-not $seen.Add($n)) { return $false }
+            foreach ($d in @($byName[$n].DependsOn)) {
+                if (-not $d) { continue }
+                if ($NotInstalled.Contains($d)) { return $true }
+                if ($byName.ContainsKey($d) -and (& $blocked $d $seen)) { return $true }
+            }
+            return $false
+        }
+        $drop = @($u.Names | Where-Object { & $blocked $_ ([System.Collections.Generic.HashSet[string]]::new()) })
+        foreach ($n in $drop) {
+            [PackageResult]@{ Operation = 'Install'; Status = 'Skipped'; Name = $n; Bundle = $u.Bundle; Reason = 'depends on an admin package that was not installed' }
+        }
+        if ($drop.Count) {
+            $u.Names = @($u.Names | Where-Object { $_ -notin $drop })
+            $u.Skip = @($u.Skip) + $drop
+        }
     }
 }
 
@@ -297,14 +397,7 @@ function Invoke-ElevatedInstallBatch {
         $useSudo = Enable-InlineSudo -Context $Context
     }
 
-    $modulePath = Join-Path $ExecutionContext.SessionState.Module.ModuleBase 'MarkMichaelis.ScoopBucket.psd1'
-    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
-    $transcript = if ($useSudo) { '' } else { "Start-Transcript -LiteralPath $(& $q $logPath) | Out-Null; " }
-    $command = "`$ErrorActionPreference = 'Stop'; $transcript" +
-        "Import-Module $(& $q $modulePath); " +
-        "& (Get-Module MarkMichaelis.ScoopBucket) { param(`$s, `$r) Invoke-InstallSpec -SpecPath `$s -ResultPath `$r } $(& $q $specPath) $(& $q $resultPath); " +
-        "exit 0"
-    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+    $encoded = New-InstallSpecCommand -SpecPath $specPath -ResultPath $resultPath -LogPath $(if ($useSudo) { $null } else { $logPath })
 
     Write-Host ''
     Write-Host "Install-Package: installing the admin packages elevated ($(if ($useSudo) { 'sudo, this window' } else { 'separate admin window' }))..."
@@ -314,23 +407,160 @@ function Invoke-ElevatedInstallBatch {
     }
 
     Write-Host "Install-Package: the elevated run finished (exit code $exit)."
-    $rows = @()
-    if (Test-Path -LiteralPath $resultPath) {
-        $rows = @(Import-Clixml -LiteralPath $resultPath | ForEach-Object {
+    $why = if ($exit -eq 1223) { 'the Windows admin prompt was cancelled' } else { "the elevated run did not finish (exit code $exit; was the Windows prompt cancelled?)" }
+    $rows = @(ConvertFrom-InstallSpecResult -ResultPath $resultPath -Label $Admin.Labels -Why $why -Bundle '(elevated)')
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
+    return $rows
+}
+
+function Invoke-AsSignedInUser {
+    <#
+    .SYNOPSIS
+        Run a pwsh -EncodedCommand as the signed-in user, not elevated, and
+        wait for it. Returns its exit code. Wrapped so tests can mock it.
+    .DESCRIPTION
+        A one-shot scheduled task with an Interactive logon runs in the
+        signed-in user's session under their own (limited) token, so it needs
+        no password. The task is removed afterwards.
+    #>
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][string]$User,
+        [Parameter(Mandatory)][string]$PwshPath,
+        [Parameter(Mandatory)][string]$EncodedCommand,
+        [int]$TimeoutMinutes = 120
+    )
+    $name = 'AsSignedInUser-' + [guid]::NewGuid().ToString('N')
+    $path = '\ScoopBucket\'
+    $action = New-ScheduledTaskAction -Execute $PwshPath -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $EncodedCommand"
+    $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes $TimeoutMinutes)
+    Register-ScheduledTask -TaskName $name -TaskPath $path -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+    try {
+        Start-ScheduledTask -TaskName $name -TaskPath $path
+        $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+        do {
+            Start-Sleep -Seconds 2
+            $info = Get-ScheduledTaskInfo -TaskName $name -TaskPath $path
+            $state = (Get-ScheduledTask -TaskName $name -TaskPath $path).State
+        } while (($state -eq 'Running' -or $state -eq 'Queued' -or $info.LastRunTime -lt [datetime]'2000-01-01') -and (Get-Date) -lt $deadline)
+        return [int]$info.LastTaskResult
+    } finally {
+        Unregister-ScheduledTask -TaskName $name -TaskPath $path -Confirm:$false -ErrorAction Ignore
+    }
+}
+
+function New-InstallSpecCommand {
+    # The child's command line: import this module by its manifest and run
+    # Invoke-InstallSpec, with a transcript the parent prints afterwards.
+    param([string]$SpecPath, [string]$ResultPath, [string]$LogPath)
+    $modulePath = Join-Path $ExecutionContext.SessionState.Module.ModuleBase 'MarkMichaelis.ScoopBucket.psd1'
+    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+    $transcript = if ($LogPath) { "Start-Transcript -LiteralPath $(& $q $LogPath) | Out-Null; " } else { '' }
+    $command = "`$ErrorActionPreference = 'Stop'; $transcript" +
+        "Import-Module $(& $q $modulePath); " +
+        "& (Get-Module MarkMichaelis.ScoopBucket) { param(`$s, `$r) Invoke-InstallSpec -SpecPath `$s -ResultPath `$r } $(& $q $SpecPath) $(& $q $ResultPath); " +
+        "exit 0"
+    [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+}
+
+function ConvertFrom-InstallSpecResult {
+    # The child's saved rows as [PackageResult]; a Failed row per label when
+    # the child left no result file.
+    param([string]$ResultPath, [string[]]$Label, [string]$Why, [string]$Bundle)
+    if (Test-Path -LiteralPath $ResultPath) {
+        Import-Clixml -LiteralPath $ResultPath | ForEach-Object {
             [PackageResult]@{
                 Operation = $_.Operation; Status = $_.Status; Name = $_.Name
                 Installer = $_.Installer; Scope = $_.Scope; Id = $_.Id; Bundle = $_.Bundle
                 VersionFrom = $_.VersionFrom; VersionTo = $_.VersionTo; Reason = $_.Reason
             }
-        })
-    } else {
-        $why = if ($exit -eq 1223) { 'the Windows admin prompt was cancelled' } else { "the elevated run did not finish (exit code $exit; was the Windows prompt cancelled?)" }
-        foreach ($label in $Admin.Labels) {
-            $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not installed: $why."
         }
+    } else {
+        foreach ($l in $Label) { New-BundleDispatchFailure -Bundle $Bundle -Name $l -Message "Not installed: $Why." }
     }
-    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
-    return $rows
+}
+
+function Invoke-SignedInUserInstallBatch {
+    <#
+    .SYNOPSIS
+        Install the user packages as the signed-in user, when this window is
+        elevated as another account (#630). Returns [PackageResult] rows.
+    .DESCRIPTION
+        The hand-off folder sits under ProgramData, where both accounts can
+        reach it, and the signed-in user gets Modify on it.
+    #>
+    [OutputType([PackageResult])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [Parameter(Mandatory)][pscustomobject]$Batch,
+        [string]$BucketPath,
+        [switch]$NoUpgrade,
+        [switch]$SkipCompletion
+    )
+    $work = Join-Path $env:ProgramData ("ScoopBucket\handoff\" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    try {
+        $acl = Get-Acl -LiteralPath $work
+        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+            $Context.SignedInUser, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        Set-Acl -LiteralPath $work -AclObject $acl
+        $specPath = Join-Path $work 'spec.xml'
+        $resultPath = Join-Path $work 'result.xml'
+        $logPath = Join-Path $work 'transcript.txt'
+        [pscustomobject]@{
+            Entries = $Batch.Entries; First = @(); Manifests = @()
+            BucketPath = $BucketPath; NoUpgrade = [bool]$NoUpgrade; SkipCompletion = [bool]$SkipCompletion
+        } | Export-Clixml -LiteralPath $specPath
+        $encoded = New-InstallSpecCommand -SpecPath $specPath -ResultPath $resultPath -LogPath $logPath
+
+        Write-Host ''
+        Write-Host "Install-Package: this window runs as $($Context.CurrentUser); installing the per-user packages as $($Context.SignedInUser)..."
+        $exit = Invoke-AsSignedInUser -User $Context.SignedInUser -PwshPath $Context.PwshPath -EncodedCommand $encoded
+        if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath | Write-Host }
+        Write-Host "Install-Package: the run as $($Context.SignedInUser) finished (exit code $exit)."
+        ConvertFrom-InstallSpecResult -ResultPath $resultPath -Label $Batch.Labels -Bundle '(signed-in user)' `
+            -Why "the run as $($Context.SignedInUser) did not finish (exit code $exit)"
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
+    }
+}
+
+function Register-BucketModuleForSignedInUser {
+    <#
+    .SYNOPSIS
+        Run Register-BucketModule.ps1 so the profile import lands in the
+        signed-in user's profile (#630), for install.ps1.
+    .DESCRIPTION
+        Same account (the usual case): runs it here. Elevated as another
+        account: creates the junction here (it may need admin), with the
+        profile step pointed at a throw-away file, then runs the script again
+        as the signed-in user, where the junction is already current and only
+        the profile import is written.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ScriptPath,
+        [Parameter(Mandatory)][string]$ScoopRoot
+    )
+    $ctx = Get-ElevationContext
+    if (-not $ctx.OtherAccount) {
+        & $ScriptPath -ScoopRoot $ScoopRoot
+        return
+    }
+    $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("ScoopBucket-profile-" + [guid]::NewGuid().ToString('N') + '.ps1')
+    try {
+        & $ScriptPath -ScoopRoot $ScoopRoot -ProfilePath $scratch
+    } finally {
+        Remove-Item -LiteralPath $scratch -Force -ErrorAction Ignore
+    }
+    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+    $command = "`$ErrorActionPreference = 'Stop'; & $(& $q $ScriptPath) -ScoopRoot $(& $q $ScoopRoot); exit 0"
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+    Write-Host "Registering the bucket module in $($ctx.SignedInUser)'s PowerShell profile..."
+    $exit = Invoke-AsSignedInUser -User $ctx.SignedInUser -PwshPath $ctx.PwshPath -EncodedCommand $encoded -TimeoutMinutes 5
+    if ($exit -ne 0) {
+        Write-Warning "Registering the bucket module for $($ctx.SignedInUser) failed (exit code $exit). Run it later as that user: & '$ScriptPath'"
+    }
 }
 
 function Invoke-InstallSpec {

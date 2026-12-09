@@ -201,6 +201,72 @@ Describe 'Install-Package elevation split' -Tag 'Light', 'Module' {
         }
     }
 
+    Context 'from a window elevated as another account' {
+        BeforeEach {
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Get-ElevationContext -MockWith {
+                [pscustomobject]@{ Elevated = $true; Interactive = $true; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh'
+                    CurrentUser = 'PC\admin'; SignedInUser = 'PC\anthe'; OtherAccount = $true }
+            }
+            $script:handoff = $null
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -MockWith {
+                $script:handoff = $Batch
+                foreach ($n in @($Batch.Labels)) {
+                    [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = $n; Bundle = 'MixBundle' }
+                }
+            }
+        }
+
+        It 'installs the admin packages here and hands the per-user ones to the signed-in user, without asking' {
+            $result = @(Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged)
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Read-Host -Times 0 -Exactly
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-ElevatedInstallBatch -Times 0 -Exactly
+            $script:calls.Count | Should -Be 1
+            @($script:calls[0].Names) | Sort-Object | Should -Be @('helper', 'machineApp')
+            @($script:handoff.Labels) | Sort-Object | Should -Be @('storeApp', 'userApp', 'userTool')
+            @($result.Name) | Sort-Object | Should -Be @('helper', 'machineApp', 'storeApp', 'userApp', 'userTool')
+        }
+
+        It 'installs the admin packages before handing off the per-user ones' {
+            $script:order = [System.Collections.Generic.List[string]]::new()
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-PackageInstall -MockWith { $script:order.Add('admin') }
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -MockWith { $script:order.Add('user') }
+            $null = Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket
+            @($script:order) | Should -Be @('admin', 'user')
+        }
+
+        It 'skips the per-user packages that depend on an admin package that failed' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-PackageInstall -MockWith {
+                [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = 'helper'; Bundle = $Bundle }
+                [PackageResult]@{ Operation = 'Install'; Status = 'Failed'; Name = 'machineApp'; Bundle = $Bundle; Reason = 'boom' }
+            }
+            $result = @(Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged `
+                    -ErrorAction SilentlyContinue -WarningAction SilentlyContinue)
+            ($result | Where-Object Name -eq 'userTool').Status | Should -Be 'Skipped'
+            @($script:handoff.Labels) | Sort-Object | Should -Be @('storeApp', 'userApp')
+        }
+
+        It 'reports a failed hand-off row as an error and keeps the other rows' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -MockWith {
+                [PackageResult]@{ Operation = 'Install'; Status = 'Failed'; Name = 'userApp'; Reason = 'did not finish' }
+            }
+            $result = @(Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged `
+                    -ErrorAction SilentlyContinue -ErrorVariable errs -WarningAction SilentlyContinue)
+            ($result | Where-Object Name -eq 'userApp').Status | Should -Be 'Failed'
+            @($errs | Where-Object { $_.FullyQualifiedErrorId -like 'PackageInstallFailed*' }).Count | Should -BeGreaterThan 0
+        }
+
+        It 'does not hand off when nothing is per-user' {
+            $null = Install-Package -Name 'machineApp' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -Times 0 -Exactly
+        }
+
+        It 'only names the per-user packages under -WhatIf' {
+            $out = Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -WhatIf 6>&1 | Out-String
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -Times 0 -Exactly
+            $out | Should -Match 'PC\\anthe.*userApp'
+        }
+    }
+
     Context 'when the session cannot show the Windows prompt' {
         It 'stops before installing anything when not interactive, naming the fix' {
             Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Get-ElevationContext -MockWith {
@@ -324,6 +390,126 @@ Describe 'Invoke-InstallSpec (the elevated child)' -Tag 'Light', 'Module' {
             } finally {
                 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
             }
+        }
+    }
+}
+
+Describe 'Get-ElevationContext (another account)' -Tag 'Light', 'Module' {
+    It 'is <Expected> when elevated=<Elevated>, ssh=<Ssh>, signed in as <SignedIn>' -Skip:($IsWindows -eq $false) -ForEach @(
+        @{ Elevated = $true;  Ssh = $false; SignedIn = 'PC\someoneelse'; Expected = $true }
+        @{ Elevated = $true;  Ssh = $false; SignedIn = 'SELF';           Expected = $false }
+        @{ Elevated = $true;  Ssh = $true;  SignedIn = 'PC\someoneelse'; Expected = $false }
+        @{ Elevated = $false; Ssh = $false; SignedIn = 'PC\someoneelse'; Expected = $false }
+        @{ Elevated = $true;  Ssh = $false; SignedIn = $null;            Expected = $false }
+    ) {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters $_ {
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $who = if ($SignedIn -eq 'SELF') { $me.ToUpperInvariant() } else { $SignedIn }
+            Mock Test-IsElevated -MockWith { $Elevated }
+            Mock Get-SignedInUser -MockWith { $who }
+            $savedConn = $env:SSH_CONNECTION; $savedClient = $env:SSH_CLIENT
+            try {
+                $env:SSH_CONNECTION = if ($Ssh) { '1.2.3.4 5 6.7.8.9 22' } else { $null }
+                $env:SSH_CLIENT = $null
+                (Get-ElevationContext).OtherAccount | Should -Be $Expected
+            } finally {
+                $env:SSH_CONNECTION = $savedConn; $env:SSH_CLIENT = $savedClient
+            }
+        }
+    }
+}
+
+Describe 'Invoke-SignedInUserInstallBatch' -Tag 'Light', 'Module' {
+    It 'returns the child''s rows and passes the per-user entries in the spec' -Skip:($IsWindows -eq $false) {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            Mock Invoke-AsSignedInUser -MockWith {
+                $cmd = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($EncodedCommand))
+                $specPath = [regex]::Matches($cmd, "'([^']+spec\.xml)'")[0].Groups[1].Value
+                $resultPath = [regex]::Matches($cmd, "'([^']+result\.xml)'")[0].Groups[1].Value
+                $script:spec = Import-Clixml -LiteralPath $specPath
+                $script:user = $User
+                @([pscustomobject]@{ Operation = 'Install'; Status = 'Installed'; Name = 'userApp'; Installer = 'winget'; Scope = 'user'; Id = ''; Bundle = 'B'; VersionFrom = ''; VersionTo = '1.0'; Reason = '' }) |
+                    Export-Clixml -LiteralPath $resultPath
+                0
+            }
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $ctx = [pscustomobject]@{ CurrentUser = 'PC\admin'; SignedInUser = $me; PwshPath = 'pwsh' }
+            $batch = [pscustomobject]@{
+                Entries = @([pscustomobject]@{ BundlePath = 'x.ps1'; Bundle = 'B'; Names = @('userApp'); Skip = @('machineApp') })
+                Labels = @('userApp')
+            }
+            $rows = @(Invoke-SignedInUserInstallBatch -Context $ctx -Batch $batch 6>$null)
+            $script:user | Should -Be $me
+            @($script:spec.Entries[0].Names) | Should -Be @('userApp')
+            @($script:spec.Manifests).Count | Should -Be 0
+            $rows.Count | Should -Be 1
+            $rows[0].GetType().Name | Should -Be 'PackageResult'
+            $rows[0].Status | Should -Be 'Installed'
+        }
+    }
+
+    It 'turns a run that left no results into Failed rows' -Skip:($IsWindows -eq $false) {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            Mock Invoke-AsSignedInUser -MockWith { 1 }
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $ctx = [pscustomobject]@{ CurrentUser = 'PC\admin'; SignedInUser = $me; PwshPath = 'pwsh' }
+            $batch = [pscustomobject]@{ Entries = @(); Labels = @('userApp', 'userTool') }
+            $rows = @(Invoke-SignedInUserInstallBatch -Context $ctx -Batch $batch 6>$null)
+            @($rows | Where-Object Status -eq 'Failed').Count | Should -Be 2
+            $rows[0].Reason | Should -Match 'exit code 1'
+        }
+    }
+}
+
+Describe 'Register-BucketModuleForSignedInUser' -Tag 'Light', 'Module' {
+    BeforeAll {
+        # A stand-in for Register-BucketModule.ps1 that records how it was called.
+        $script:fakeDir = Join-Path ([System.IO.Path]::GetTempPath()) "ScoopBucket-reg-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $script:fakeDir | Out-Null
+        $script:fakeLog = Join-Path $script:fakeDir 'calls.txt'
+        $script:fakeScript = Join-Path $script:fakeDir 'Register-BucketModule.ps1'
+        Set-Content -LiteralPath $script:fakeScript -Value @"
+param([string]`$ScoopRoot, [string]`$ProfilePath)
+Add-Content -LiteralPath '$($script:fakeLog -replace "'", "''")' -Value "root=`$ScoopRoot profile=`$ProfilePath"
+"@
+    }
+    AfterAll { Remove-Item -LiteralPath $script:fakeDir -Recurse -Force -ErrorAction Ignore }
+    BeforeEach { Remove-Item -LiteralPath $script:fakeLog -ErrorAction Ignore }
+
+    It 'runs the script here, for this profile, when the signed-in user is this account' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ S = $script:fakeScript; L = $script:fakeLog } {
+            Mock Get-ElevationContext -MockWith { [pscustomobject]@{ OtherAccount = $false } }
+            Mock Invoke-AsSignedInUser -MockWith { 0 }
+            Register-BucketModuleForSignedInUser -ScriptPath $S -ScoopRoot 'C:\scoop'
+            @(Get-Content -LiteralPath $L) | Should -Be @('root=C:\scoop profile=')
+            Should -Invoke Invoke-AsSignedInUser -Times 0 -Exactly
+        }
+    }
+
+    It 'links the module here with a throw-away profile, then writes the profile as the signed-in user' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ S = $script:fakeScript; L = $script:fakeLog } {
+            Mock Get-ElevationContext -MockWith { [pscustomobject]@{ OtherAccount = $true; SignedInUser = 'PC\anthe'; PwshPath = 'pwsh' } }
+            Mock Invoke-AsSignedInUser -MockWith {
+                $script:asUser = $User
+                $script:asCmd = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($EncodedCommand))
+                0
+            }
+            Register-BucketModuleForSignedInUser -ScriptPath $S -ScoopRoot 'C:\scoop' 6>$null
+            $line = @(Get-Content -LiteralPath $L)
+            $line.Count | Should -Be 1
+            $line[0] | Should -Match '^root=C:\\scoop profile=.+ScoopBucket-profile-'
+            $script:asUser | Should -Be 'PC\anthe'
+            $script:asCmd | Should -Match ([regex]::Escape("& '$S' -ScoopRoot 'C:\scoop'"))
+            $script:asCmd | Should -Not -Match 'ProfilePath'
+        }
+    }
+
+    It 'warns, without throwing, when the run as the signed-in user fails' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ S = $script:fakeScript } {
+            Mock Get-ElevationContext -MockWith { [pscustomobject]@{ OtherAccount = $true; SignedInUser = 'PC\anthe'; PwshPath = 'pwsh' } }
+            Mock Invoke-AsSignedInUser -MockWith { 5 }
+            Register-BucketModuleForSignedInUser -ScriptPath $S -ScoopRoot 'C:\scoop' 6>$null -WarningVariable w -WarningAction SilentlyContinue
+            ($w | Out-String) | Should -Match 'PC\\anthe.*exit code 5'
         }
     }
 }
