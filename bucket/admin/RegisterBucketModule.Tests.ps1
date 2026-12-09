@@ -5,7 +5,7 @@
 # resolve to OUR module. "Installing the module" is two idempotent steps:
 #   1. a junction <scoopRoot>\modules\MarkMichaelis.ScoopBucket -> the module
 #      source (bucket clone, an explicit path, or the local repo checkout);
-#   2. exactly one import of that junction, by full path, in $PROFILE (#638).
+#   2. exactly one import of that junction, by path, in $PROFILE (#638).
 # Every case runs against TestDrive via the -ScoopRoot/-ProfilePath/-ModulePath
 # seams, so the host machine is never touched. See #390 (Part C).
 # ----------------------------------------------------------------------------
@@ -222,6 +222,8 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
                 $env:SCOOP = $script:Scoop
                 & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
                 Get-Content -Raw -LiteralPath $script:Prof | Should -Not -Match ([regex]::Escape($script:Scoop))
+                # Without $env:SCOOP the line falls back to scoop's default root.
+                Get-Content -Raw -LiteralPath $script:Prof | Should -Match ([regex]::Escape("Join-Path `$HOME 'scoop'"))
                 # The child shell inherits $env:SCOOP, as a new window would.
                 $out = Invoke-ProfileInFreshShell
                 $out | Should -Contain 'version=9.9.9'
