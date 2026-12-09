@@ -80,13 +80,16 @@ function Get-PickerShownLeaves {
 function New-PickerState {
     <#
     .SYNOPSIS
-        Picker state over a catalog, starting from the default set plus what
-        is installed.
+        Picker state over a catalog. On a new machine it starts from the
+        default set plus what is installed; once the picker has installed
+        here before (-Rerun), or most of the default set is installed, it
+        starts from what is installed only (#645).
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$Catalog,
-        [hashtable]$Installed = @{}
+        [hashtable]$Installed = @{},
+        [bool]$Rerun = $false
     )
 
     # One leaf per identity. A package's own node wins over a manifest node for
@@ -201,7 +204,11 @@ function New-PickerState {
     foreach ($root in $Catalog.Roots) {
         if (Test-PickerOpenable -Node $root) { [void]$state.Expanded.Add("/$($root.Key)") }
     }
-    Set-PickerSelection -State $state -Mode Defaults
+    # A second run offers upgrades of what is there, not the default set
+    # again: the owner unchecked some defaults the first time (#645).
+    $installedDefaults = @($defaults | Where-Object { Test-PickerInstalled -State $state -Identity $_ }).Count
+    $start = if ($Rerun -or ($defaults.Count -gt 0 -and $installedDefaults * 2 -ge $defaults.Count)) { 'Installed' } else { 'Defaults' }
+    Set-PickerSelection -State $state -Mode $start
     $state
 }
 
@@ -320,7 +327,7 @@ function Add-PickerRequired {
 function Set-PickerSelection {
     param(
         [Parameter(Mandatory)][object]$State,
-        [Parameter(Mandatory)][ValidateSet('Defaults', 'All', 'None')][string]$Mode
+        [Parameter(Mandatory)][ValidateSet('Defaults', 'Installed', 'All', 'None')][string]$Mode
     )
     $State.Selected.Clear()
     foreach ($id in $State.Leaves.Keys) {
@@ -336,6 +343,12 @@ function Set-PickerSelection {
                     ($State.Defaults.Contains($id) -and (Test-PickerCompanionDefault -State $State -Identity $id) -and
                         -not (Test-PickerInstalledElsewhere -State $State -Identity $id)) -or
                     ($State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id)))
+            }
+            # What is installed, to upgrade: the same rule as the second half
+            # of Defaults.
+            'Installed' {
+                ($State.HasData -or -not $State.Personal.Contains($id)) -and
+                    $State.Leaves[$id].Kind -ne 'Manifest' -and (Test-PickerInstalled -State $State -Identity $id)
             }
         }
         if ($on) { [void]$State.Selected.Add($id) }
@@ -948,6 +961,53 @@ function Get-PickerScreenSequence {
     if ($Mode -eq 'Enter') { "$esc[?1049h$esc[?1007h" } else { "$esc[?1049l" }
 }
 
+# SGR foreground codes for the console colors the screen uses.
+$script:PickerSgr = @{
+    Black = 30; DarkRed = 31; DarkGreen = 32; DarkYellow = 33; DarkBlue = 34; DarkMagenta = 35; DarkCyan = 36; Gray = 37
+    DarkGray = 90; Red = 91; Green = 92; Yellow = 93; Blue = 94; Magenta = 95; Cyan = 96; White = 97
+}
+
+function ConvertTo-PickerFrame {
+    <#
+    .SYNOPSIS
+        One screen of Format-PickerScreen lines as a single string of VT
+        sequences, written in one call (#645). A line per Write-Host flashed
+        as the console drew each one, and a wheel notch (three keys) drew the
+        screen three times.
+    #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)][object[]]$Lines, [Parameter(Mandatory)][int]$Width)
+    $esc = [char]27
+    $sgr = { param($color, [int]$offset = 0) $code = $script:PickerSgr[[string]$color]; if (-not $code) { $code = 37 }; "$esc[$($code + $offset)m" }
+    $sb = [System.Text.StringBuilder]::new()
+    # Synchronized output (DECSET 2026): the terminal shows the frame only
+    # when it is complete. A terminal without it ignores the sequence.
+    [void]$sb.Append("$esc[?2026h$esc[H")
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $line = $Lines[$i]
+        if ($line.Highlight) {
+            # Black text on the row's color, as the cursor row has always been.
+            [void]$sb.Append("$esc[30m").Append((& $sgr $line.Color 10)).Append($line.Text)
+        } elseif ($line.PSObject.Properties['Segments'] -and $line.Segments) {
+            $used = 0
+            foreach ($segment in $line.Segments) {
+                $piece = $segment.Text
+                if ($used + $piece.Length -gt $Width) { $piece = $piece.Substring(0, [Math]::Max(0, $Width - $used)) }
+                [void]$sb.Append((& $sgr $segment.Color)).Append($piece)
+                $used += $piece.Length
+            }
+        } else {
+            [void]$sb.Append((& $sgr $line.Color)).Append($line.Text)
+        }
+        # Reset, then clear to the end of the row; no newline after the last
+        # row, which would scroll the screen up by one.
+        [void]$sb.Append("$esc[0m$esc[K")
+        if ($i -lt $Lines.Count - 1) { [void]$sb.Append("`r`n") }
+    }
+    [void]$sb.Append("$esc[?2026l")
+    $sb.ToString()
+}
+
 function Show-PackagePicker {
     <#
     .SYNOPSIS
@@ -959,7 +1019,11 @@ function Show-PackagePicker {
         [Parameter(Mandatory)][object]$Catalog,
         [hashtable]$Installed = @{}
     )
-    $state = New-PickerState -Catalog $Catalog -Installed $Installed
+    # A marker under the owner's local app data records that the picker has
+    # installed on this machine, so the next run starts from what is
+    # installed (#645).
+    $marker = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MarkMichaelis.ScoopBucket\picker-installed'
+    $state = New-PickerState -Catalog $Catalog -Installed $Installed -Rerun (Test-Path -LiteralPath $marker)
     $cursorWasVisible = $true
     try { $cursorWasVisible = [Console]::CursorVisible; [Console]::CursorVisible = $false } catch { }
     $alternate = $false
@@ -970,32 +1034,48 @@ function Show-PackagePicker {
         while ($true) {
             $height = 30; $width = 100
             try { $height = [Console]::WindowHeight; $width = [Console]::WindowWidth - 1 } catch { }
-            try { [Console]::SetCursorPosition(0, 0) } catch { Clear-Host }
-            foreach ($line in (Format-PickerScreen -State $state -Width $width -Height $height)) {
-                if ($line.Highlight) {
-                    Write-Host $line.Text -ForegroundColor Black -BackgroundColor $line.Color
-                } elseif ($line.PSObject.Properties['Segments'] -and $line.Segments) {
-                    # A line drawn in several colors (the legend).
-                    $used = 0
-                    foreach ($segment in $line.Segments) {
-                        $piece = $segment.Text
-                        if ($used + $piece.Length -gt $width) { $piece = $piece.Substring(0, [Math]::Max(0, $width - $used)) }
-                        Write-Host $piece -ForegroundColor $segment.Color -NoNewline
-                        $used += $piece.Length
+            $screen = @(Format-PickerScreen -State $state -Width $width -Height $height)
+            if ($alternate) {
+                [Console]::Out.Write((ConvertTo-PickerFrame -Lines $screen -Width $width))
+                [Console]::Out.Flush()
+            } else {
+                try { [Console]::SetCursorPosition(0, 0) } catch { Clear-Host }
+                foreach ($line in $screen) {
+                    if ($line.Highlight) {
+                        Write-Host $line.Text -ForegroundColor Black -BackgroundColor $line.Color
+                    } elseif ($line.PSObject.Properties['Segments'] -and $line.Segments) {
+                        # A line drawn in several colors (the legend).
+                        $used = 0
+                        foreach ($segment in $line.Segments) {
+                            $piece = $segment.Text
+                            if ($used + $piece.Length -gt $width) { $piece = $piece.Substring(0, [Math]::Max(0, $width - $used)) }
+                            Write-Host $piece -ForegroundColor $segment.Color -NoNewline
+                            $used += $piece.Length
+                        }
+                        Write-Host (' ' * [Math]::Max(0, $width - $used))
+                    } else {
+                        Write-Host $line.Text -ForegroundColor $line.Color
                     }
-                    Write-Host (' ' * [Math]::Max(0, $width - $used))
-                } else {
-                    Write-Host $line.Text -ForegroundColor $line.Color
                 }
             }
-            $wasReview = $state.Mode -eq 'Review'
-            $result = Invoke-PickerKey -State $state -Key ([Console]::ReadKey($true))
-            # Keys typed ahead before the review was drawn are dropped (#628).
-            if (-not $wasReview -and $state.Mode -eq 'Review') { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } }
-            switch ($result) {
-                'Cancel'  { return $null }
-                'Confirm' { return Get-PickerPlan -State $state }
-            }
+            # Every key already waiting is applied before the next draw, so a
+            # wheel notch or a held arrow costs one redraw, not one per key (#645).
+            do {
+                $wasReview = $state.Mode -eq 'Review'
+                $result = Invoke-PickerKey -State $state -Key ([Console]::ReadKey($true))
+                # Keys typed ahead before the review was drawn are dropped (#628).
+                if (-not $wasReview -and $state.Mode -eq 'Review') { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } }
+                switch ($result) {
+                    'Cancel'  { return $null }
+                    'Confirm' {
+                        try {
+                            New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
+                            Set-Content -LiteralPath $marker -Value (Get-Date -Format o) -Encoding utf8
+                        } catch { Write-Verbose "Could not record the picker run at ${marker}: $_" }
+                        return Get-PickerPlan -State $state
+                    }
+                }
+            } while ([Console]::KeyAvailable)
         }
     } finally {
         try { [Console]::CursorVisible = $cursorWasVisible } catch { }

@@ -535,6 +535,48 @@ Describe 'The picker''s alternate screen (#625)' -Tag 'Light', 'Module' {
     }
 }
 
+Describe 'A second run and one-write drawing (#645)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        $script:newState = { param($installed, $rerun) & $script:M { param($c, $i, $r) New-PickerState -Catalog $c -Installed $i -Rerun $r } $script:catalog $installed $rerun }
+    }
+
+    It 'starts from the default set on a new machine' {
+        $state = & $script:newState $script:installed $false
+        $state.Selected.Contains('winget|Test.A1') | Should -BeTrue
+        $state.Selected.Contains('winget|Test.A2') | Should -BeTrue    # installed
+    }
+
+    It 'starts from what is installed once the picker has installed here' {
+        $state = & $script:newState $script:installed $true
+        $state.Selected.Contains('winget|Test.A1') | Should -BeFalse   # a default, not installed
+        $state.Selected.Contains('winget|Test.A2') | Should -BeTrue    # installed: offered as an upgrade
+    }
+
+    It 'starts from what is installed when most of the default set is installed' {
+        $installed = @{ 'winget|Test.A1' = $true; 'winget|Test.Shared' = $true; 'winget|Test.B1' = $true; 'winget|Test.C1' = $true; 'winget|Test.C2' = $true }
+        $state = & $script:newState $installed $false
+        $state.Selected.Contains('winget|Test.A1') | Should -BeTrue
+        $state.Selected.Contains('winget|Test.D1') | Should -BeFalse   # a default, not installed
+    }
+
+    It 'draws a screen as one string of color codes, ending without a newline' {
+        $esc = [char]27
+        $lines = @(
+            [pscustomobject]@{ Text = 'plain'; Color = 'Green'; Highlight = $false }
+            [pscustomobject]@{ Text = 'cursor'; Color = 'Cyan'; Highlight = $true }
+            [pscustomobject]@{ Text = 'ab'; Color = 'Gray'; Highlight = $false; Segments = @([pscustomobject]@{ Text = 'a'; Color = 'Magenta' }, [pscustomobject]@{ Text = 'b'; Color = 'White' }) }
+        )
+        $frame = & $script:M { param($l) ConvertTo-PickerFrame -Lines $l -Width 10 } $lines
+        ($frame -is [string]) | Should -BeTrue
+        $frame.StartsWith("$esc[?2026h$esc[H") | Should -BeTrue
+        $frame.EndsWith("$esc[?2026l") | Should -BeTrue
+        $frame.Contains("$esc[92mplain") | Should -BeTrue
+        $frame.Contains("$esc[30m$esc[106mcursor") | Should -BeTrue
+        $frame.Contains("$esc[95ma$esc[97mb") | Should -BeTrue
+        ([regex]::Matches($frame, "`r`n")).Count | Should -Be 2
+    }
+}
+
 Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
     BeforeAll {
         $script:ownerBucket = Join-Path ([System.IO.Path]::GetTempPath()) ("ScoopBucket-picker-owner-$([guid]::NewGuid().ToString('N'))")
