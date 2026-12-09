@@ -179,21 +179,33 @@ function Get-BucketModuleImportBlock {
     # PSModulePath only after scoop installs an app with a psmodule section, so
     # a bare name fails on a fresh PC (#638). The Test-Path guard keeps a
     # profile that syncs (e.g. through OneDrive) to a PC without the module quiet.
-    param([string]$Link)
-    $quoted = "'" + ($Link -replace "'", "''") + "'"
-    $script:BeginMarker + "`n" + "if (Test-Path -LiteralPath $quoted) { Import-Module $quoted }" + "`n" + $script:EndMarker
+    # When the root is $env:SCOOP, the path is read from it when the profile
+    # runs, so PCs that share a profile but keep scoop elsewhere each find theirs.
+    param([string]$Link, [string]$ScoopRoot)
+    $relative = 'modules\' + $script:ModuleName
+    if ($env:SCOOP -and ([System.IO.Path]::GetFullPath($env:SCOOP).TrimEnd('\') -ieq [System.IO.Path]::GetFullPath($ScoopRoot).TrimEnd('\'))) {
+        $line = "if (`$env:SCOOP -and (Test-Path -LiteralPath (Join-Path `$env:SCOOP '$relative'))) { Import-Module (Join-Path `$env:SCOOP '$relative') }"
+    } else {
+        $quoted = "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Link) + "'"
+        $line = "if (Test-Path -LiteralPath $quoted) { Import-Module $quoted }"
+    }
+    $script:BeginMarker + "`n" + $line + "`n" + $script:EndMarker
 }
 
 function Add-BucketModuleImport {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$ProfilePath, [string]$Link)
+    param([string]$ProfilePath, [string]$Link, [string]$ScoopRoot)
     $current = if (Test-Path -LiteralPath $ProfilePath) { Get-Content -Raw -LiteralPath $ProfilePath } else { '' }
     if ($null -eq $current) { $current = '' }
-    $block = Get-BucketModuleImportBlock -Link $Link
-    $pattern = '(?s)' + [regex]::Escape($script:BeginMarker) + '.*?' + [regex]::Escape($script:EndMarker)
+    $block = Get-BucketModuleImportBlock -Link $Link -ScoopRoot $ScoopRoot
+    # No BEGIN inside the match: an orphaned BEGIN must not swallow the user's
+    # lines between it and a later block.
+    $begin = [regex]::Escape($script:BeginMarker)
+    $pattern = '(?s)' + $begin + '(?:(?!' + $begin + ').)*?' + [regex]::Escape($script:EndMarker)
     $existing = [regex]::Match($current, $pattern)
     if ($existing.Success -and ($existing.Value -replace '\r', '') -eq $block) { Write-Verbose "Import block already current."; return }
-    if (-not $PSCmdlet.ShouldProcess($ProfilePath, "Add $($script:ModuleName) import")) { return }
+    $action = if ($existing.Success) { 'Replace' } else { 'Add' }
+    if (-not $PSCmdlet.ShouldProcess($ProfilePath, "$action $($script:ModuleName) import")) { return }
     $parent = Split-Path -Parent $ProfilePath
     if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
     $updated = if ($existing.Success) {
@@ -226,7 +238,8 @@ function Remove-BucketModuleImport {
 }
 
 # --- main -----------------------------------------------------------------
-$resolvedScoop = Resolve-ScoopRoot -ScoopRoot $ScoopRoot
+# Full path: the profile line must not depend on the shell's start directory.
+$resolvedScoop = [System.IO.Path]::GetFullPath((Resolve-ScoopRoot -ScoopRoot $ScoopRoot))
 $link = Join-Path (Join-Path $resolvedScoop 'modules') $script:ModuleName
 
 if ($Remove) {
@@ -237,4 +250,4 @@ if ($Remove) {
 
 $source = Resolve-ModuleSource -ModulePath $ModulePath -FromLocalRepo:$FromLocalRepo -ScoopRoot $resolvedScoop -ScriptRoot $PSScriptRoot
 Install-BucketModuleJunction -Link $link -Source $source
-Add-BucketModuleImport -ProfilePath $ProfilePath -Link $link
+Add-BucketModuleImport -ProfilePath $ProfilePath -Link $link -ScoopRoot $resolvedScoop
