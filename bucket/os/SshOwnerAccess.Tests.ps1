@@ -417,6 +417,25 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         $script:order[-1] | Should -Be 'id_ed25519:True'
     }
 
+    It 'records that it added the shared key only when the key was not trusted before (#651)' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Mock Test-IsElevated { $true }
+        $marker = Get-AddedSharedKeyMarkerPath
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+
+        # Already trusted (a #615 PC, or a key someone else added): not ours.
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared")
+        Install-SshOwnerAccess
+        Test-Path -LiteralPath $marker | Should -BeFalse
+
+        # Not trusted before: this install added it.
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter")
+        Install-SshOwnerAccess
+        Test-Path -LiteralPath $marker | Should -BeTrue
+        Get-Content -LiteralPath $script:keys | Should -Contain $script:normalLine
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+    }
+
     It 'leaves the shared key''s line alone when the sudo key does not open an elevated session' {
         New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
         Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
@@ -600,17 +619,41 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Mock Set-AuthorizedKeysAcl { }
         Mock Get-LocalAdministratorAccount { @(New-Admin 'Mark') }
         Mock Write-Host { }
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'SshOwnerAccess.added-shared-key') -ErrorAction SilentlyContinue
     }
     AfterEach { $env:Data = $script:savedData }
 
-    It 'stops trusting both keys and keeps every other key' {
+    It 'stops trusting both keys it added and keeps every other key (#651)' {
+        New-SharedSsh | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "command=`"x`" $script:KeyBody MarkMichaelis-Dropbox-shared", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
+        Set-Content -LiteralPath (Get-AddedSharedKeyMarkerPath) -Value 'added'
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter")
+        Test-Path -LiteralPath (Get-AddedSharedKeyMarkerPath) | Should -BeFalse
+    }
+
+    It 'keeps a shared key it did not add, dropping only its own forced command (#651)' {
         New-SharedSsh | Out-Null
         Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "command=`"x`" $script:KeyBody MarkMichaelis-Dropbox-shared", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
         Mock Test-IsElevated { $true }
 
         Uninstall-SshOwnerAccess
 
-        Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter")
+        Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared") -Because 'the launcher it ran is removed, but the owner keeps their way in'
+    }
+
+    It 'changes no key after a failed install that added nothing (#651)' {
+        $env:Data = Join-Path $TestDrive 'NoData'
+        $lines = @("$script:OtherKey anthea", "$script:KeyBody MarkMichaelis-Dropbox-shared")
+        Set-Content -LiteralPath $script:keys -Value $lines
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Get-Content -LiteralPath $script:keys | Should -Be $lines -Because 'the owner''s support key was added by someone else'
     }
 
     It 'removes the launcher folder and the profile block, keeping the rest of the profile' {
@@ -658,6 +701,7 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
     It 'removes the key file once no key is left, so a later run is a no-op' {
         New-SharedSsh | Out-Null
         Set-Content -LiteralPath $script:keys -Value "$script:KeyBody MarkMichaelis-Dropbox-shared"
+        Set-Content -LiteralPath (Get-AddedSharedKeyMarkerPath) -Value 'added'
         Mock Test-IsElevated { $true }
         Uninstall-SshOwnerAccess
         Test-Path -LiteralPath $script:keys | Should -BeFalse
@@ -676,6 +720,7 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
     It 'removes the tagged lines even when the keys are gone from Dropbox' {
         $env:Data = Join-Path $TestDrive 'NoData'
         Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", 'ssh-ed25519 AAAAold MarkMichaelis-Dropbox-shared', 'ssh-ed25519 AAAAoldsudo MarkMichaelis-Dropbox-sudo')
+        Set-Content -LiteralPath (Get-AddedSharedKeyMarkerPath) -Value 'added'
         Mock Test-IsElevated { $true }
 
         Uninstall-SshOwnerAccess

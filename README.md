@@ -335,9 +335,11 @@ sudo scoop install MarkMichaelis/SshOwnerAccess
 ssh -o BatchMode=yes $env:COMPUTERNAME whoami   # prints <pc>\<account>
 ```
 
-`sudo scoop uninstall SshOwnerAccess` stops trusting both keys and removes
-`C:\ProgramData\ssh\bin` and the `sudo` profile block; it keeps the config
-entry, `safe.directory` and the keys in Dropbox.
+`sudo scoop uninstall SshOwnerAccess` stops trusting the sudo key and removes
+`C:\ProgramData\ssh\bin` and the `sudo` profile block. It removes the shared
+key only when its install added that key; a shared key trusted before (by hand
+or by another script) stays trusted, as a plain key line (#651). It keeps the
+config entry, `safe.directory` and the keys in Dropbox.
 
 Top-level helpers for cross-bundle queries:
 
