@@ -655,6 +655,23 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
         $lines[0].Text | Should -Not -Match '\bmine\b' -Because 'the m key is not offered where it does nothing'
     }
 
+    It 'leaves an installed personal item unchecked by Space on it or on its group where $env:Data is not set (#649)' {
+        $saved = $env:Data
+        try {
+            $env:Data = ''
+            $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'scoop|MarkMichaelis/Mine' = $true } } $script:ownerCatalog
+        } finally { $env:Data = $saved }
+        $mineNode = Find-Node -Nodes $script:ownerCatalog.Roots -Name 'mine'
+        $null = & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $mineNode
+        & $script:ownerBox $state 'mine' | Should -Be '[=]'
+        $group = $state.Catalog.Roots | Where-Object Name -eq 'Own Root'
+        for ($i = 0; $i -lt 4; $i++) {
+            $null = & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $group
+            & $script:ownerBox $state 'mine' | Should -Be '[=]' -Because "group step $($i + 1) must not check it"
+        }
+        & $script:ownerBox $state 'plain' | Should -Not -BeNullOrEmpty
+    }
+
     It 'clears every personal item with m, and checks them with m again' {
         $state = & $script:newOwnerState 'D:\Data'
         $m = [System.ConsoleKeyInfo]::new('m', [System.ConsoleKey]::M, $false, $false, $false)
