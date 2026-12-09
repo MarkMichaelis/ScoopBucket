@@ -201,8 +201,8 @@ The bare `Install-Package <name>` wrapper only wins the name clash with
 `PackageManagement\Install-Package` when this module is imported by your
 profile. To register it on a machine -- a junction at
 `<scoopRoot>\modules\MarkMichaelis.ScoopBucket` plus one idempotent
-`Import-Module MarkMichaelis.ScoopBucket` line appended to your
-`CurrentUserAllHosts` profile -- run either:
+profile block that imports that junction by path (through `$env:SCOOP` when
+that is the root) in your `CurrentUserAllHosts` profile -- run either:
 
 ```powershell
 scoop install MarkMichaelis/RegisterBucketModule    # uses the bucket clone

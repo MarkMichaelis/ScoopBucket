@@ -29,7 +29,7 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
             param([string]$ProfilePath)
             if (-not (Test-Path -LiteralPath $ProfilePath)) { return 0 }
             # By name (before #638) or by the junction's path (#638).
-            @(Get-Content -LiteralPath $ProfilePath | Where-Object { $_ -match "Import-Module\s+('[^']*\\)?MarkMichaelis\.ScoopBucket'?(\s|\}|$)" }).Count
+            @(Get-Content -LiteralPath $ProfilePath | Where-Object { $_ -match 'Import-Module\s+.*MarkMichaelis\.ScoopBucket'  }).Count
         }
         function Test-IsJunction {
             param([string]$Path)
@@ -170,6 +170,47 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
             $text | Should -Match '(?s)# before.*BEGIN.*END.*# after'
             Get-ImportLineCount -ProfilePath $script:Prof | Should -Be 1
             Invoke-ProfileInFreshShell | Should -Contain 'version=9.9.9'
+        }
+
+        It 'leaves the profile untouched on a second run' {
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+            $before = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Prof))
+            $stamp = (Get-Item -LiteralPath $script:Prof).LastWriteTimeUtc
+            Start-Sleep -Milliseconds 50
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+            (Get-Item -LiteralPath $script:Prof).LastWriteTimeUtc | Should -Be $stamp
+            [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Prof)) | Should -Be $before
+        }
+
+        It '-WhatIf leaves an old bare-name block as it is' {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script:Prof) | Out-Null
+            $old = "# MarkMichaelis.ScoopBucket:RegisterBucketModule:BEGIN`nImport-Module MarkMichaelis.ScoopBucket`n# MarkMichaelis.ScoopBucket:RegisterBucketModule:END"
+            Set-Content -LiteralPath $script:Prof -Value $old -Encoding utf8
+            $before = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Prof))
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof -WhatIf
+            [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Prof)) | Should -Be $before
+        }
+
+        It 'keeps the user''s lines after an orphaned BEGIN marker' {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script:Prof) | Out-Null
+            Set-Content -LiteralPath $script:Prof -Value "# MarkMichaelis.ScoopBucket:RegisterBucketModule:BEGIN`n# keep me" -Encoding utf8
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+            Get-Content -Raw -LiteralPath $script:Prof | Should -Match '# keep me'
+            Get-ImportLineCount -ProfilePath $script:Prof | Should -Be 1
+        }
+
+        It 'reads the path from $env:SCOOP when that is the scoop root' {
+            $saved = $env:SCOOP
+            try {
+                $env:SCOOP = $script:Scoop
+                & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+                Get-Content -Raw -LiteralPath $script:Prof | Should -Match ([regex]::Escape('Join-Path $env:SCOOP'))
+                # The child shell inherits $env:SCOOP, as a new window would.
+                Invoke-ProfileInFreshShell | Should -Contain 'version=9.9.9'
+            } finally {
+                $env:SCOOP = $saved
+            }
         }
 
         It 'keeps a synced profile quiet on a PC without the module' {
