@@ -31,17 +31,19 @@ Describe 'Chocolatey on demand (#624)' -Tag 'Light', 'Bucket' {
         $script:chocoScript | Should -Match 'Move-Item -LiteralPath \$chocoRoot'
     }
 
-    It '<Name> depends on Chocolatey because it still runs choco' -ForEach @(
-        Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.json' -File -Recurse |
-            Where-Object Name -ne 'Chocolatey.json' |
-            ForEach-Object {
-                $json = Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json -ErrorAction SilentlyContinue
-                if ((@($json.installer.script) + @($json.pre_install) + @($json.post_install)) -match '\bchoco(\.exe)?\s') {
-                    @{ Name = $_.BaseName; Depends = @($json.depends) }
-                }
-            }
-    ) {
-        $Depends | Should -Contain 'Chocolatey'
+    # One test over every manifest, not one per choco manifest: since #636 no
+    # manifest runs choco, and Pester 6 fails a file whose -ForEach list is
+    # empty (#647). The rule still catches a choco manifest added later.
+    It 'every manifest that still runs choco depends on Chocolatey' {
+        $missing = @(
+            Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.json' -File -Recurse |
+                Where-Object Name -ne 'Chocolatey.json' |
+                ForEach-Object {
+                    $json = Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json -ErrorAction SilentlyContinue
+                    if ((@($json.installer.script) + @($json.pre_install) + @($json.post_install)) -match '\bchoco(\.exe)?\s' -and
+                        @($json.depends) -notcontains 'Chocolatey') { $_.BaseName }
+                })
+        $missing | Should -BeNullOrEmpty -Because 'a manifest that runs choco must depend on the Chocolatey manifest'
     }
 
     It 'GeoSetter runs the vendor installer silently and can uninstall it' {
