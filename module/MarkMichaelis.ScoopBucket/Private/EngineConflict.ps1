@@ -605,6 +605,6 @@ function Invoke-PredecessorRestore {
         return "Putting back the $($previous.Installer) install ($($previous.Id)) it replaces also failed: $(([string]$result.Reason).TrimEnd('.')).$how"
     } catch {
         $what = if ($Package.PreviousInstaller) { "the $($Package.PreviousInstaller) install ($($Package.PreviousId))" } else { 'the predecessor' }
-        return "Putting back $what it replaces failed: $($_.Exception.Message).$how"
+        return "Putting back $what it replaces failed: $(([string]$_.Exception.Message).TrimEnd('.')).$how"
     }
 }

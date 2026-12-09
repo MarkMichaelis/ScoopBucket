@@ -634,6 +634,8 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
 
             Should -Invoke Install-ScoopPackage -Times 0 -Exactly
             $r.Status | Should -Be 'Failed'
+            # A Failed row is not labelled as a migration.
+            $r.Reason | Should -Be 'winget upgrade exited with 1'
         }
     }
 

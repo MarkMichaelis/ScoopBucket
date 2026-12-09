@@ -318,7 +318,7 @@ function Invoke-PackageInstall {
         } catch {
             $reason = "Install threw: $($_.Exception.Message)"
             # A migration already removed the predecessor: put it back (#640).
-            if ($predecessorRemoved) { $reason = "$reason $(Invoke-PredecessorRestore -Package $pkg)".TrimEnd() }
+            if ($predecessorRemoved) { $restore = Invoke-PredecessorRestore -Package $pkg; if ($restore) { $reason = "$(([string]$reason).TrimEnd('.')). $restore" } }
             & $failPackage $pkg $reason
             continue
         }
@@ -326,7 +326,7 @@ function Invoke-PackageInstall {
         if ($state -eq 'Failed') {
             # Engine returned a structured Failed result (e.g. winget
             # exit code mapped to State='Failed').
-            if ($predecessorRemoved) { $reason = "$reason $(Invoke-PredecessorRestore -Package $pkg)".TrimEnd() }
+            if ($predecessorRemoved) { $restore = Invoke-PredecessorRestore -Package $pkg; if ($restore) { $reason = "$(([string]$reason).TrimEnd('.')). $restore" } }
             & $failPackage $pkg $reason
             continue
         }
