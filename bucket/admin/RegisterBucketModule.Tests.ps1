@@ -29,7 +29,7 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
             param([string]$ProfilePath)
             if (-not (Test-Path -LiteralPath $ProfilePath)) { return 0 }
             # By name (before #638) or by the junction's path (#638).
-            @(Get-Content -LiteralPath $ProfilePath | Where-Object { $_ -match 'Import-Module\s+.*MarkMichaelis\.ScoopBucket'  }).Count
+            @(Get-Content -LiteralPath $ProfilePath | Where-Object { $_ -match '^\s*[^#\s]' -and $_ -match 'Import-Module' -and $_ -match 'MarkMichaelis\.ScoopBucket' }).Count
         }
         function Test-IsJunction {
             param([string]$Path)
@@ -198,16 +198,43 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
             & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
             Get-Content -Raw -LiteralPath $script:Prof | Should -Match '# keep me'
             Get-ImportLineCount -ProfilePath $script:Prof | Should -Be 1
+            & $script:Script -ScoopRoot $script:Scoop -ProfilePath $script:Prof -Remove
+            Get-Content -Raw -LiteralPath $script:Prof | Should -Match '# keep me'
+            Get-ImportLineCount -ProfilePath $script:Prof | Should -Be 0
         }
 
-        It 'reads the path from $env:SCOOP when that is the scoop root' {
+        It 'writes a full path for a relative -ScoopRoot, resolved against the current location' {
+            New-Item -ItemType Directory -Force -Path $script:Root | Out-Null
+            Push-Location $script:Root
+            try {
+                & $script:Script -ModulePath $script:Src.Path -ScoopRoot '.\scoop' -ProfilePath $script:Prof
+            } finally {
+                Pop-Location
+            }
+            Test-IsJunction -Path $script:Link | Should -BeTrue
+            Get-Content -Raw -LiteralPath $script:Prof | Should -Match ([regex]::Escape("'$script:Link'"))
+            Invoke-ProfileInFreshShell | Should -Contain 'version=9.9.9'
+        }
+
+        It 'looks the scoop root up when the profile runs, for the default root' {
             $saved = $env:SCOOP
             try {
                 $env:SCOOP = $script:Scoop
                 & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
-                Get-Content -Raw -LiteralPath $script:Prof | Should -Match ([regex]::Escape('Join-Path $env:SCOOP'))
+                Get-Content -Raw -LiteralPath $script:Prof | Should -Not -Match ([regex]::Escape($script:Scoop))
                 # The child shell inherits $env:SCOOP, as a new window would.
-                Invoke-ProfileInFreshShell | Should -Contain 'version=9.9.9'
+                $out = Invoke-ProfileInFreshShell
+                $out | Should -Contain 'version=9.9.9'
+                $out | Should -Contain 'errors=0'
+                # Another PC sharing this profile keeps scoop somewhere else.
+                $other = Join-Path $script:Root 'other-scoop'
+                $src2 = New-FakeModuleSource -Path (Join-Path $script:Root 'src2\MarkMichaelis.ScoopBucket')
+                (Get-Content -Raw -LiteralPath (Join-Path $src2.Path 'MarkMichaelis.ScoopBucket.psd1')) -replace '9\.9\.9', '8.8.8' |
+                    Set-Content -LiteralPath (Join-Path $src2.Path 'MarkMichaelis.ScoopBucket.psd1') -Encoding utf8
+                New-Item -ItemType Directory -Force -Path (Join-Path $other 'modules') | Out-Null
+                New-Item -ItemType Junction -Path (Join-Path $other 'modules\MarkMichaelis.ScoopBucket') -Value $src2.Path | Out-Null
+                $env:SCOOP = $other
+                Invoke-ProfileInFreshShell | Should -Contain 'version=8.8.8'
             } finally {
                 $env:SCOOP = $saved
             }
