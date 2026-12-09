@@ -1217,7 +1217,8 @@ function Uninstall-SshOwnerAccess {
         Write-Warning "$($_.Exception.Message) The sudo profile block in $profilePath was left alone."
         $false
     }
-    if (-not ($hasKeys -or $hasBin -or $hasSudoCopies -or $hasProfile)) {
+    $hasMarker = Test-Path -LiteralPath (Get-AddedSharedKeyMarkerPath)
+    if (-not ($hasKeys -or $hasBin -or $hasSudoCopies -or $hasProfile -or $hasMarker)) {
         Write-Host "SSH owner access: nothing to undo. $keep"
         return
     }
@@ -1234,8 +1235,7 @@ function Uninstall-SshOwnerAccess {
             $sharedBody = & $readBody $paths.PublicKey
             $sudoBody = & $readBody $paths.SudoPublicKey
         } catch { }   # no Data folder: the tags still find the lines
-        $marker = Get-AddedSharedKeyMarkerPath
-        $addedShared = Test-Path -LiteralPath $marker -PathType Leaf
+        $addedShared = Test-Path -LiteralPath (Get-AddedSharedKeyMarkerPath) -PathType Leaf
         $lines = @(Get-AuthorizedKeyLine -Path $keysPath)
         $keptShared = $false
         $kept = @(foreach ($line in $lines) {
@@ -1247,11 +1247,13 @@ function Uninstall-SshOwnerAccess {
                     # Trusted before this was installed, so not ours to remove;
                     # only our forced command is, as the launcher goes (#651).
                     $keptShared = $true
-                    if ($line.Trim() -notmatch '^(ssh-|ecdsa-|sk-)') { "$body $script:KeyTag"; continue }
+                    # Only the launcher's forced command goes; any other option
+                    # (from=, no-pty, ...) was set by hand and stays as it is.
+                    if ($line -match "^\s*command=`"[^`"]*$([regex]::Escape($script:LauncherName))") { "$body $script:KeyTag"; continue }
                 }
                 $line
             })
-        $what = if ($keptShared) { 'the sudo key no longer signs in here; the shared key stays trusted, as it was before SshOwnerAccess was installed' } else { 'the shared and sudo keys no longer sign in here' }
+        $what = if ($keptShared) { 'the sudo key no longer signs in here. The shared key stays trusted, without the launcher: no record shows this install added it (#651)' } else { 'the shared and sudo keys no longer sign in here' }
         if ($lines.Count -eq 0 -or $kept.Count -eq 0) {
             # No key left (or an empty file an interrupted install left):
             # remove the file, so a later unelevated run sees nothing to undo.
@@ -1261,8 +1263,10 @@ function Uninstall-SshOwnerAccess {
             Write-AuthorizedKeyLine -Path $keysPath -Line $kept
             Write-Host "SSH owner access: $what."
         }
-        if ($addedShared) { Remove-Item -LiteralPath $marker -Force }
     }
+    # Whatever happened to the key file, the record goes with the package.
+    $marker = Get-AddedSharedKeyMarkerPath
+    if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
     if ($hasProfile) {
         Set-SudoProfileBlock -Remove
         Write-Host 'SSH owner access: removed sudo for SSH sessions from the machine-wide PowerShell profile.'
