@@ -551,7 +551,9 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             $pkg = [Package]@{
                 Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
                 PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
-                CliCommands = @('git'); Completion = 'none'
+                CliCommands = @('git'); Completion = 'native'
+                NativeCommandScript = { 'Register-ArgumentCompleter -Native -CommandName git -ScriptBlock { }' }
+                ExpectedCompletions = @{ git = @('status') }
             }
             $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
 
@@ -578,7 +580,9 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             $pkg = [Package]@{
                 Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
                 PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
-                CliCommands = @('git'); Completion = 'none'
+                CliCommands = @('git'); Completion = 'native'
+                NativeCommandScript = { 'Register-ArgumentCompleter -Native -CommandName git -ScriptBlock { }' }
+                ExpectedCompletions = @{ git = @('status') }
             }
             $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
 
@@ -602,7 +606,9 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             $pkg = [Package]@{
                 Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
                 PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
-                CliCommands = @('git'); Completion = 'none'
+                CliCommands = @('git'); Completion = 'native'
+                NativeCommandScript = { 'Register-ArgumentCompleter -Native -CommandName git -ScriptBlock { }' }
+                ExpectedCompletions = @{ git = @('status') }
             }
             $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
 
@@ -628,7 +634,9 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             $pkg = [Package]@{
                 Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
                 PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
-                CliCommands = @('git'); Completion = 'none'
+                CliCommands = @('git'); Completion = 'native'
+                NativeCommandScript = { 'Register-ArgumentCompleter -Native -CommandName git -ScriptBlock { }' }
+                ExpectedCompletions = @{ git = @('status') }
             }
             $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
 
@@ -653,7 +661,9 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             $pkg = [Package]@{
                 Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
                 PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
-                CliCommands = @('git'); Completion = 'none'
+                CliCommands = @('git'); Completion = 'native'
+                NativeCommandScript = { 'Register-ArgumentCompleter -Native -CommandName git -ScriptBlock { }' }
+                ExpectedCompletions = @{ git = @('status') }
             }
             $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
 
@@ -675,7 +685,9 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             $pkg = [Package]@{
                 Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
                 PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
-                CliCommands = @('git'); Completion = 'none'
+                CliCommands = @('git'); Completion = 'native'
+                NativeCommandScript = { 'Register-ArgumentCompleter -Native -CommandName git -ScriptBlock { }' }
+                ExpectedCompletions = @{ git = @('status') }
             }
             $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
 
