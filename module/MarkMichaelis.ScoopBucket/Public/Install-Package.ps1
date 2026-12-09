@@ -314,17 +314,21 @@ function Install-Package {
         }
     }
 
+    # A bundle whose file is gone has no packages; it stays in this window's
+    # dispatch, which reports it (#559).
+    $missingBundles = if ($split) { @($split.User.Entries | Where-Object { @($_.Packages).Count -eq 0 }) } else { @() }
     if ($elevation.Elevated -and $elevation.OtherAccount -and $split -and
-        @($split.User.Entries | Where-Object { @($_.Names).Count }).Count -gt 0) {
+        @($split.User.Entries | Where-Object { @($_.Packages).Count -and @($_.Names).Count }).Count -gt 0) {
         # Elevated as another account (#630): the admin packages install here;
         # the per-user ones install as the signed-in user, after them.
-        $userLabels = @($split.User.Entries | ForEach-Object { $_.Names } | Where-Object { $_ })
+        $userEntries = @($split.User.Entries | Where-Object { @($_.Packages).Count -and @($_.Names).Count })
+        $userLabels = @($userEntries | ForEach-Object { $_.Names } | Where-Object { $_ })
         if ($isWhatIf) {
             Write-Host "Install-Package: this window runs as $($elevation.CurrentUser), not the signed-in user $($elevation.SignedInUser); a real run installs these as $($elevation.SignedInUser): $($userLabels -join ', ')"
         } else {
-            $handoff = [pscustomobject]@{ Entries = @($split.User.Entries); Labels = $userLabels }
+            $handoff = [pscustomobject]@{ Entries = $userEntries; Labels = $userLabels }
             $byBundle = @{}
-            foreach ($a in @($split.Admin.Entries)) { $byBundle[$a.BundlePath] = $a }
+            foreach ($a in @($split.Admin.Entries) + $missingBundles) { $byBundle[$a.BundlePath] = $a }
             $fullBundles = [System.Collections.Generic.List[object]]::new()
         }
     } elseif (-not $elevation.Elevated) {
@@ -361,7 +365,7 @@ function Install-Package {
                 }
                 # The rest of this run installs the user packages only.
                 $byBundle = @{}
-                foreach ($u in @($split.User.Entries | Where-Object { @($_.Names).Count })) { $byBundle[$u.BundlePath] = $u }
+                foreach ($u in @($split.User.Entries | Where-Object { @($_.Names).Count }) + $missingBundles) { $byBundle[$u.BundlePath] = $u }
                 $fullBundles = [System.Collections.Generic.List[object]]::new()
                 $manifestNames = New-Object System.Collections.Generic.List[string]
                 $firstManifests = @()
@@ -645,10 +649,20 @@ function Install-Package {
         if ($userEntries.Count) {
             $childBucket = if ($effectiveBucket) { (Resolve-Path -LiteralPath $effectiveBucket).ProviderPath } else { $null }
             $batch = [pscustomobject]@{ Entries = $userEntries; Labels = @($userEntries | ForEach-Object { $_.Names }) }
-            foreach ($row in @(Invoke-SignedInUserInstallBatch -Context $elevation -Batch $batch `
-                        -BucketPath $childBucket -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion)) {
-                . $addChildRow $row
+            # The admin packages are in already: a hand-off that throws must
+            # not lose their rows, so it becomes Failed rows like any bundle.
+            $handoffRows = try {
+                @(Invoke-SignedInUserInstallBatch -Context $elevation -Batch $batch `
+                        -BucketPath $childBucket -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion)
+            } catch [System.Management.Automation.PipelineStoppedException] {
+                throw
+            } catch {
+                $why = $_.Exception.Message
+                @(foreach ($l in $batch.Labels) {
+                    New-BundleDispatchFailure -Bundle '(signed-in user)' -Name $l -Message "Not installed as $($elevation.SignedInUser): $why"
+                })
             }
+            foreach ($row in $handoffRows) { . $addChildRow $row }
         }
     }
 

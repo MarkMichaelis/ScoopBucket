@@ -255,6 +255,15 @@ Describe 'Install-Package elevation split' -Tag 'Light', 'Module' {
             @($errs | Where-Object { $_.FullyQualifiedErrorId -like 'PackageInstallFailed*' }).Count | Should -BeGreaterThan 0
         }
 
+        It 'keeps the admin rows and reports the per-user packages as failed when the hand-off throws' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -MockWith { throw 'no task scheduler' }
+            $result = @(Install-Package -Name 'MixBundle' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged `
+                    -ErrorAction SilentlyContinue -ErrorVariable errs -WarningAction SilentlyContinue)
+            @($result | Where-Object Status -eq 'Installed' | ForEach-Object { $_.Name }) | Sort-Object | Should -Be @('helper', 'machineApp')
+            @($result | Where-Object Status -eq 'Failed' | ForEach-Object { $_.Name }) | Sort-Object | Should -Be @('storeApp', 'userApp', 'userTool')
+            ($result | Where-Object Name -eq 'userApp').Reason | Should -Match 'no task scheduler'
+        }
+
         It 'does not hand off when nothing is per-user' {
             $null = Install-Package -Name 'machineApp' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged
             Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -Times 0 -Exactly
@@ -395,23 +404,28 @@ Describe 'Invoke-InstallSpec (the elevated child)' -Tag 'Light', 'Module' {
 }
 
 Describe 'Get-ElevationContext (another account)' -Tag 'Light', 'Module' {
-    It 'is <Expected> when elevated=<Elevated>, ssh=<Ssh>, signed in as <SignedIn>' -Skip:($IsWindows -eq $false) -ForEach @(
-        @{ Elevated = $true;  Ssh = $false; SignedIn = 'PC\someoneelse'; Expected = $true }
-        @{ Elevated = $true;  Ssh = $false; SignedIn = 'SELF';           Expected = $false }
-        @{ Elevated = $true;  Ssh = $true;  SignedIn = 'PC\someoneelse'; Expected = $false }
-        @{ Elevated = $false; Ssh = $false; SignedIn = 'PC\someoneelse'; Expected = $false }
-        @{ Elevated = $true;  Ssh = $false; SignedIn = $null;            Expected = $false }
+    It 'is <Expected> when elevated=<Elevated>, ssh=<Ssh>, console=<Console>, signed in as <SignedIn>' -Skip:($IsWindows -eq $false) -ForEach @(
+        @{ Elevated = $true;  Ssh = $false; Console = $true;  SignedIn = 'PC\someoneelse'; Expected = $true }
+        @{ Elevated = $true;  Ssh = $false; Console = $true;  SignedIn = 'SELF';           Expected = $false }
+        @{ Elevated = $true;  Ssh = $true;  Console = $true;  SignedIn = 'PC\someoneelse'; Expected = $false }
+        @{ Elevated = $true;  Ssh = $false; Console = $false; SignedIn = 'PC\someoneelse'; Expected = $false }
+        @{ Elevated = $false; Ssh = $false; Console = $true;  SignedIn = 'PC\someoneelse'; Expected = $false }
+        @{ Elevated = $true;  Ssh = $false; Console = $true;  SignedIn = $null;            Expected = $false }
     ) {
         InModuleScope MarkMichaelis.ScoopBucket -Parameters $_ {
             $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
             $who = if ($SignedIn -eq 'SELF') { $me.ToUpperInvariant() } else { $SignedIn }
             Mock Test-IsElevated -MockWith { $Elevated }
+            Mock Test-ConsoleSession -MockWith { $Console }
             Mock Get-SignedInUser -MockWith { $who }
             $savedConn = $env:SSH_CONNECTION; $savedClient = $env:SSH_CLIENT
             try {
                 $env:SSH_CONNECTION = if ($Ssh) { '1.2.3.4 5 6.7.8.9 22' } else { $null }
                 $env:SSH_CLIENT = $null
                 (Get-ElevationContext).OtherAccount | Should -Be $Expected
+                if (-not ($Elevated -and -not $Ssh -and $Console)) {
+                    Should -Invoke Get-SignedInUser -Times 0 -Exactly -Because 'the console query only runs where it can matter'
+                }
             } finally {
                 $env:SSH_CONNECTION = $savedConn; $env:SSH_CLIENT = $savedClient
             }
@@ -420,6 +434,10 @@ Describe 'Get-ElevationContext (another account)' -Tag 'Light', 'Module' {
 }
 
 Describe 'Invoke-SignedInUserInstallBatch' -Tag 'Light', 'Module' {
+    BeforeEach {
+        Mock -ModuleName MarkMichaelis.ScoopBucket -CommandName Get-HandoffRoot -MockWith { Join-Path $TestDrive 'handoff' }
+    }
+
     It 'returns the child''s rows and passes the per-user entries in the spec' -Skip:($IsWindows -eq $false) {
         InModuleScope MarkMichaelis.ScoopBucket {
             Mock Invoke-AsSignedInUser -MockWith {
@@ -435,13 +453,14 @@ Describe 'Invoke-SignedInUserInstallBatch' -Tag 'Light', 'Module' {
             $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
             $ctx = [pscustomobject]@{ CurrentUser = 'PC\admin'; SignedInUser = $me; PwshPath = 'pwsh' }
             $batch = [pscustomobject]@{
-                Entries = @([pscustomobject]@{ BundlePath = 'x.ps1'; Bundle = 'B'; Names = @('userApp'); Skip = @('machineApp') })
+                Entries = @([pscustomobject]@{ BundlePath = 'x.ps1'; Bundle = 'B'; Names = @('userApp'); Skip = @('machineApp'); Packages = @('big') })
                 Labels = @('userApp')
             }
             $rows = @(Invoke-SignedInUserInstallBatch -Context $ctx -Batch $batch 6>$null)
             $script:user | Should -Be $me
             @($script:spec.Entries[0].Names) | Should -Be @('userApp')
             @($script:spec.Manifests).Count | Should -Be 0
+            $script:spec.Entries[0].PSObject.Properties['Packages'] | Should -BeNullOrEmpty -Because 'the child reads the bundle itself'
             $rows.Count | Should -Be 1
             $rows[0].GetType().Name | Should -Be 'PackageResult'
             $rows[0].Status | Should -Be 'Installed'
@@ -458,6 +477,44 @@ Describe 'Invoke-SignedInUserInstallBatch' -Tag 'Light', 'Module' {
             @($rows | Where-Object Status -eq 'Failed').Count | Should -Be 2
             $rows[0].Reason | Should -Match 'exit code 1'
         }
+    }
+
+    It 'shows a Task Scheduler HRESULT in hex' -Skip:($IsWindows -eq $false) {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            Mock Invoke-AsSignedInUser -MockWith { [long]2147942402 }
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $ctx = [pscustomobject]@{ CurrentUser = 'PC\admin'; SignedInUser = $me; PwshPath = 'pwsh' }
+            $rows = @(Invoke-SignedInUserInstallBatch -Context $ctx -Batch ([pscustomobject]@{ Entries = @(); Labels = @('userApp') }) 6>$null)
+            $rows[0].Reason | Should -Match '0x80070002'
+        }
+    }
+}
+
+Describe 'Get-ScheduledTaskRunStatus' -Tag 'Light', 'Module' {
+    It '<Case>' -ForEach @(
+        @{ Case = 'still running';                     State = 'Running'; Ran = $true;  Result = 267009;     Elapsed = 5;   TimedOut = $false; Done = $false; Exit = $null }
+        @{ Case = 'finished with 0';                   State = 'Ready';   Ran = $true;  Result = 0;          Elapsed = 5;   TimedOut = $false; Done = $true;  Exit = 0 }
+        @{ Case = 'finished with an HRESULT';          State = 'Ready';   Ran = $true;  Result = 2147942402; Elapsed = 5;   TimedOut = $false; Done = $true;  Exit = 2147942402 }
+        @{ Case = 'ended but result not yet written';  State = 'Ready';   Ran = $true;  Result = 267009;     Elapsed = 5;   TimedOut = $false; Done = $false; Exit = $null }
+        @{ Case = 'not started yet';                   State = 'Ready';   Ran = $false; Result = 267011;     Elapsed = 5;   TimedOut = $false; Done = $false; Exit = $null }
+        @{ Case = 'never started';                     State = 'Ready';   Ran = $false; Result = 267011;     Elapsed = 61;  TimedOut = $false; Done = $true;  Exit = -1 }
+        @{ Case = 'timed out while running';           State = 'Running'; Ran = $true;  Result = 267009;     Elapsed = 999; TimedOut = $true;  Done = $true;  Exit = -2 }
+    ) {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters $_ {
+            $last = if ($Ran) { Get-Date } else { [datetime]'1999-11-30' }
+            $r = Get-ScheduledTaskRunStatus -State $State -LastRunTime $last -LastTaskResult $Result -ElapsedSeconds $Elapsed -TimedOut:$TimedOut
+            $r.Done | Should -Be $Done
+            $r.ExitCode | Should -Be $Exit
+        }
+    }
+
+    It 'formats <Code> as <Text>' -ForEach @(
+        @{ Code = 0; Text = 'exit code 0' }
+        @{ Code = 2147942402; Text = 'exit code 0x80070002' }
+        @{ Code = -1; Text = 'the task did not start' }
+        @{ Code = -2; Text = 'timed out' }
+    ) {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters $_ { Format-TaskExitCode $Code | Should -Be $Text }
     }
 }
 

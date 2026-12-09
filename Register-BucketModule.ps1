@@ -27,8 +27,9 @@
     Both steps are idempotent (safe to re-run) and honor -WhatIf / -Confirm.
     This helper is intentionally NOT wired as a `depends` of any bundle, so
     third-party consumers of individual bundles are never forced to alter their
-    machine. It is offered only via `scoop install MarkMichaelis/RegisterBucketModule`
-    or by running this script directly.
+    machine. The bootstrap (install.ps1) runs it for the signed-in user (#630);
+    otherwise run `scoop install MarkMichaelis/RegisterBucketModule` or this
+    script directly.
 
     NOTE (deliberate tradeoff): this is the EAGER "the bare command must resolve
     to ours" option. It differs from module/Install-Module.ps1's default lazy v4

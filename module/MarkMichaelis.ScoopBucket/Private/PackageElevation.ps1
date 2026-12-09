@@ -49,7 +49,10 @@ function Get-ElevationContext {
     $elevated = [bool](Test-IsElevated) -or ($IsWindows -eq $false)
     $ssh = [bool]($env:SSH_CONNECTION -or $env:SSH_CLIENT)
     $current = try { [System.Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { $null }
-    $signedIn = if ($IsWindows -ne $false) { Get-SignedInUser } else { $null }
+    # Only an elevated window on the console can belong to another account
+    # than the signed-in one; skip the CIM query everywhere else.
+    $console = [bool]($elevated -and -not $ssh -and ($IsWindows -ne $false) -and (Test-ConsoleSession))
+    $signedIn = if ($console) { Get-SignedInUser } else { $null }
     [pscustomobject]@{
         # Off Windows there is no admin prompt to elevate through: treat the
         # session as elevated so nothing is split or asked.
@@ -64,10 +67,25 @@ function Get-ElevationContext {
         SignedInUser = $signedIn
         # Elevated as an account other than the one signed in at the console:
         # a standard user who typed an admin's credentials at the Windows
-        # prompt. Per-user installs must then run as the signed-in user. An
-        # SSH session is someone else's session, so it never counts.
-        OtherAccount = [bool]($elevated -and -not $ssh -and $signedIn -and $current -and ($signedIn -ine $current))
+        # prompt. Per-user installs must then run as the signed-in user. A
+        # session that is not a window on the console (SSH, WinRM, a service
+        # or SYSTEM task) is someone else's session, so it never counts. Over
+        # RDP Win32_ComputerSystem has no UserName, so it does not apply.
+        OtherAccount = [bool]($console -and $signedIn -and $current -and ($signedIn -ine $current))
     }
+}
+
+function Test-ConsoleSession {
+    <#
+    .SYNOPSIS
+        True when this process is an interactive window in a user session:
+        not a service or SYSTEM task (session 0), not a remoting session.
+        Wrapped so tests can mock it.
+    #>
+    [OutputType([bool])]
+    param()
+    [bool]([Environment]::UserInteractive -and -not $PSSenderInfo -and
+        [System.Diagnostics.Process]::GetCurrentProcess().SessionId -ne 0)
 }
 
 function Get-SignedInUser {
@@ -421,33 +439,94 @@ function Invoke-AsSignedInUser {
     .DESCRIPTION
         A one-shot scheduled task with an Interactive logon runs in the
         signed-in user's session under their own (limited) token, so it needs
-        no password. The task is removed afterwards.
+        no password. The child is hidden, so it runs -NonInteractive: a prompt
+        fails instead of waiting unseen. The task is stopped and removed
+        afterwards. The exit code is a [long]: Task Scheduler reports
+        HRESULTs (0x8xxxxxxx) that do not fit an [int].
     #>
-    [OutputType([int])]
+    [OutputType([long])]
     param(
         [Parameter(Mandatory)][string]$User,
         [Parameter(Mandatory)][string]$PwshPath,
         [Parameter(Mandatory)][string]$EncodedCommand,
-        [int]$TimeoutMinutes = 120
+        [int]$TimeoutMinutes = 120,
+        [int]$StartTimeoutSeconds = 60
     )
     $name = 'AsSignedInUser-' + [guid]::NewGuid().ToString('N')
     $path = '\ScoopBucket\'
-    $action = New-ScheduledTaskAction -Execute $PwshPath -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $EncodedCommand"
+    $action = New-ScheduledTaskAction -Execute $PwshPath -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $EncodedCommand"
     $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes $TimeoutMinutes)
     Register-ScheduledTask -TaskName $name -TaskPath $path -Action $action -Principal $principal -Settings $settings -Force | Out-Null
     try {
         Start-ScheduledTask -TaskName $name -TaskPath $path
-        $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-        do {
+        $started = Get-Date
+        $deadline = $started.AddMinutes($TimeoutMinutes)
+        while ($true) {
             Start-Sleep -Seconds 2
-            $info = Get-ScheduledTaskInfo -TaskName $name -TaskPath $path
-            $state = (Get-ScheduledTask -TaskName $name -TaskPath $path).State
-        } while (($state -eq 'Running' -or $state -eq 'Queued' -or $info.LastRunTime -lt [datetime]'2000-01-01') -and (Get-Date) -lt $deadline)
-        return [int]$info.LastTaskResult
+            $poll = [pscustomobject]@{
+                State          = [string](Get-ScheduledTask -TaskName $name -TaskPath $path).State
+                Info           = Get-ScheduledTaskInfo -TaskName $name -TaskPath $path
+                ElapsedSeconds = ((Get-Date) - $started).TotalSeconds
+                TimedOut       = (Get-Date) -ge $deadline
+            }
+            $status = Get-ScheduledTaskRunStatus -State $poll.State -LastRunTime $poll.Info.LastRunTime `
+                -LastTaskResult $poll.Info.LastTaskResult -ElapsedSeconds $poll.ElapsedSeconds `
+                -StartTimeoutSeconds $StartTimeoutSeconds -TimedOut:$poll.TimedOut
+            if ($status.Done) { return $status.ExitCode }
+        }
     } finally {
+        Stop-ScheduledTask -TaskName $name -TaskPath $path -ErrorAction Ignore
         Unregister-ScheduledTask -TaskName $name -TaskPath $path -Confirm:$false -ErrorAction Ignore
     }
+}
+
+function Get-ScheduledTaskRunStatus {
+    <#
+    .SYNOPSIS
+        One poll of a one-shot task: Done, and the exit code once done.
+    .DESCRIPTION
+        Still running (Running/Queued) -> not done. Never started after the
+        start timeout -> done, exit code -1.
+        Ready with a run time -> done with LastTaskResult. A result of
+        0x41301 (267009, "running") read just as the task ended -> not done
+        yet; the next poll reads the final one. Timed out -> done, -2.
+    #>
+    param(
+        [string]$State,
+        [Nullable[datetime]]$LastRunTime,
+        [long]$LastTaskResult,
+        [double]$ElapsedSeconds,
+        [int]$StartTimeoutSeconds = 60,
+        [switch]$TimedOut
+    )
+    $ran = $null -ne $LastRunTime -and $LastRunTime -ge [datetime]'2000-01-01'
+    if ($State -in 'Running', 'Queued' -or ($ran -and $LastTaskResult -eq 267009)) {
+        if ($TimedOut) { return [pscustomobject]@{ Done = $true; ExitCode = [long]-2 } }
+        return [pscustomobject]@{ Done = $false; ExitCode = $null }
+    }
+    if (-not $ran) {
+        if ($TimedOut -or $ElapsedSeconds -ge $StartTimeoutSeconds) { return [pscustomobject]@{ Done = $true; ExitCode = [long]-1 } }
+        return [pscustomobject]@{ Done = $false; ExitCode = $null }
+    }
+    [pscustomobject]@{ Done = $true; ExitCode = [long]$LastTaskResult }
+}
+
+function Format-TaskExitCode {
+    # A task exit code for messages: plain for small codes, hex for HRESULTs,
+    # words for the two codes Invoke-AsSignedInUser makes up.
+    param([long]$Code)
+    switch ($Code) {
+        -1 { return 'the task did not start' }
+        -2 { return 'timed out' }
+    }
+    if ($Code -lt 0 -or $Code -gt 0xFFFF) { return 'exit code 0x{0:X8}' -f $Code }
+    "exit code $Code"
+}
+
+function Get-HandoffRoot {
+    # Where the hand-off folders go. Wrapped so tests can point it at TestDrive.
+    Join-Path $env:ProgramData 'ScoopBucket\handoff'
 }
 
 function New-InstallSpecCommand {
@@ -498,18 +577,29 @@ function Invoke-SignedInUserInstallBatch {
         [switch]$NoUpgrade,
         [switch]$SkipCompletion
     )
-    $work = Join-Path $env:ProgramData ("ScoopBucket\handoff\" + [guid]::NewGuid().ToString('N'))
+    $work = Join-Path (Get-HandoffRoot) ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     try {
-        $acl = Get-Acl -LiteralPath $work
-        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
-            $Context.SignedInUser, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        # Only SYSTEM, Administrators and the signed-in user may touch the
+        # spec: the child loads the bundle scripts it names. SIDs, not names,
+        # so lookups cannot fail on the way.
+        $userSid = ([System.Security.Principal.NTAccount]$Context.SignedInUser).Translate([System.Security.Principal.SecurityIdentifier])
+        $acl = [System.Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        foreach ($rule in @(
+                @([System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'FullControl'),
+                @([System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'), 'FullControl'),
+                @($userSid, 'Modify'))) {
+            $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+                $rule[0], [System.Security.AccessControl.FileSystemRights]$rule[1], $inherit, 'None', 'Allow'))
+        }
         Set-Acl -LiteralPath $work -AclObject $acl
         $specPath = Join-Path $work 'spec.xml'
         $resultPath = Join-Path $work 'result.xml'
         $logPath = Join-Path $work 'transcript.txt'
         [pscustomobject]@{
-            Entries = $Batch.Entries; First = @(); Manifests = @()
+            Entries = @($Batch.Entries | Select-Object BundlePath, Bundle, Names, Skip); First = @(); Manifests = @()
             BucketPath = $BucketPath; NoUpgrade = [bool]$NoUpgrade; SkipCompletion = [bool]$SkipCompletion
         } | Export-Clixml -LiteralPath $specPath
         $encoded = New-InstallSpecCommand -SpecPath $specPath -ResultPath $resultPath -LogPath $logPath
@@ -518,9 +608,9 @@ function Invoke-SignedInUserInstallBatch {
         Write-Host "Install-Package: this window runs as $($Context.CurrentUser); installing the per-user packages as $($Context.SignedInUser)..."
         $exit = Invoke-AsSignedInUser -User $Context.SignedInUser -PwshPath $Context.PwshPath -EncodedCommand $encoded
         if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath | Write-Host }
-        Write-Host "Install-Package: the run as $($Context.SignedInUser) finished (exit code $exit)."
+        Write-Host "Install-Package: the run as $($Context.SignedInUser) finished ($(Format-TaskExitCode $exit))."
         ConvertFrom-InstallSpecResult -ResultPath $resultPath -Label $Batch.Labels -Bundle '(signed-in user)' `
-            -Why "the run as $($Context.SignedInUser) did not finish (exit code $exit)"
+            -Why "the run as $($Context.SignedInUser) did not finish ($(Format-TaskExitCode $exit))"
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
     }
@@ -559,7 +649,7 @@ function Register-BucketModuleForSignedInUser {
     Write-Host "Registering the bucket module in $($ctx.SignedInUser)'s PowerShell profile..."
     $exit = Invoke-AsSignedInUser -User $ctx.SignedInUser -PwshPath $ctx.PwshPath -EncodedCommand $encoded -TimeoutMinutes 5
     if ($exit -ne 0) {
-        Write-Warning "Registering the bucket module for $($ctx.SignedInUser) failed (exit code $exit). Run it later as that user: & '$ScriptPath'"
+        Write-Warning "Registering the bucket module for $($ctx.SignedInUser) failed ($(Format-TaskExitCode $exit)). Run it later as that user: & '$ScriptPath'"
     }
 }
 

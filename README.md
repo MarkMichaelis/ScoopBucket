@@ -213,21 +213,24 @@ A non-interactive session, or an SSH session that is not elevated, never asks:
 it stops before installing anything and says how to run it elevated. `-DryRun`
 lists the admin packages without asking.
 
-#### Make the module available on any machine (opt-in)
+#### Make the module available on any machine
 
 The bare `Install-Package <name>` wrapper only wins the name clash with
 `PackageManagement\Install-Package` when this module is imported by your
 profile. To register it on a machine -- a junction at
 `<scoopRoot>\modules\MarkMichaelis.ScoopBucket` plus one idempotent
 profile block that imports that junction by path (through `$env:SCOOP` when
-that is the root) in your `CurrentUserAllHosts` profile -- run either:
+that is the root) in your `CurrentUserAllHosts` profile. The bootstrap
+(`install.ps1`) does this on every machine, for the signed-in user, even when
+it runs elevated as another account. To do it by hand, run either:
 
 ```powershell
 scoop install MarkMichaelis/RegisterBucketModule    # uses the bucket clone
 .\Register-BucketModule.ps1 -FromLocalRepo -WhatIf  # dev machine: preview first
 ```
 
-This is strictly opt-in (no bundle `depends` on it), idempotent, and
+No bundle `depends` on it, so a consumer of a single bundle is never forced
+to change their profile. It is idempotent and
 `SupportsShouldProcess` (`-WhatIf`/`-Confirm`). Reverse it with
 `scoop uninstall RegisterBucketModule` or
 `.\Register-BucketModule.ps1 -Remove`.
