@@ -675,6 +675,17 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Get-Content -LiteralPath $script:keys | Should -Be @($lines[0])
     }
 
+    It 'drops only the launcher''s forced command from a shared key with options set by hand (#651)' {
+        New-SharedSsh | Out-Null
+        $launcher = Join-Path $script:bin 'SshNormalSession.exe'
+        Set-Content -LiteralPath $script:keys -Value @("from=`"100.64.0.0/10`",command=`"$launcher`",no-pty $script:KeyBody MarkMichaelis-Dropbox-shared", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Get-Content -LiteralPath $script:keys | Should -Be @("from=`"100.64.0.0/10`",no-pty $script:KeyBody MarkMichaelis-Dropbox-shared") -Because 'a dead forced command would lock the owner out, and from= and no-pty were set by hand'
+    }
+
     It 'removes its record even when the key file is gone (#651)' {
         New-SharedSsh | Out-Null
         Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue

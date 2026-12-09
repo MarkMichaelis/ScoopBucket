@@ -337,8 +337,10 @@ ssh -o BatchMode=yes $env:COMPUTERNAME whoami   # prints <pc>\<account>
 
 `sudo scoop uninstall SshOwnerAccess` stops trusting the sudo key and removes
 `C:\ProgramData\ssh\bin` and the `sudo` profile block. It removes the shared
-key only when its install added that key; a shared key trusted before (by hand
-or by another script) stays trusted, as a plain key line (#651). It keeps the
+key only when a record shows its install added that key. Without that record,
+the shared key stays trusted and loses only the launcher's forced command
+(#651). An install from before #651 left no record, so remove its shared-key
+line by hand if it should go. It keeps the
 config entry, `safe.directory` and the keys in Dropbox.
 
 Top-level helpers for cross-bundle queries:

@@ -76,8 +76,9 @@
 
     Uninstall removes the sudo key's lines from administrators_authorized_keys
     (and any line with its tag), the bin folder and the profile block. It
-    removes the shared key only when the install added it (#651); a shared
-    key trusted before stays, as a plain key line. It keeps the config entry
+    removes the shared key only when a record shows the install added it
+    (#651). Without that record, the shared key stays and loses only the
+    launcher's forced command. It keeps the config entry
     (other PCs still name this one), safe.directory and the key pairs in
     Dropbox.
 
@@ -147,9 +148,9 @@ function Get-AddedSharedKeyMarkerPath {
     <#
     .SYNOPSIS
         The file that records that this package added the shared key to
-        administrators_authorized_keys itself (#651). Without it, the key was
-        trusted before -- by hand or by another script -- and uninstalling
-        leaves it trusted.
+        administrators_authorized_keys itself (#651). Without it, uninstalling
+        leaves the shared key trusted: it was added by hand, by another
+        script, or by an install from before #651.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -1189,13 +1190,14 @@ function Uninstall-SshOwnerAccess {
         MarkMichaelis-Dropbox-sudo, so a rotated or deleted key is removed too.
         The shared key's lines (its current key, or tagged
         MarkMichaelis-Dropbox-shared) go only when the install added the key
-        itself (#651). Otherwise the key was trusted before, so it stays: a
-        line with this package's forced command goes back to a plain key
-        line, and a plain line is left alone. After a failed install, no key
-        changes. Unelevated, the key file
-        cannot be read, and a failed sign-in proves nothing (sshd may only be
-        stopped), so it then needs elevation whenever there is anything to
-        remove. The sudo key pair stays in Dropbox: other PCs use it.
+        itself, as a record from that install shows (#651). Without that
+        record, the shared key stays: its line loses only the launcher's
+        forced command, and keeps any other option. An install from before
+        #651 left no record, so its shared key stays trusted; remove that line
+        by hand if it should go. After a failed install, no key changes.
+        Unelevated, the key file cannot be read, and a failed sign-in proves
+        nothing (sshd may only be stopped), so it then needs elevation
+        whenever there is anything to remove. The sudo key pair stays in Dropbox: other PCs use it.
     #>
     [CmdletBinding()]
     param()
@@ -1238,22 +1240,37 @@ function Uninstall-SshOwnerAccess {
         $addedShared = Test-Path -LiteralPath (Get-AddedSharedKeyMarkerPath) -PathType Leaf
         $lines = @(Get-AuthorizedKeyLine -Path $keysPath)
         $keptShared = $false
+        $droppedLauncher = $false
         $kept = @(foreach ($line in $lines) {
                 $body = Get-SshKeyBody $line
                 $tag = if ($body) { ($line.Trim() -split '\s+')[-1] }
                 if ($body -and (($sudoBody -and $body -ceq $sudoBody) -or $tag -ceq $script:SudoKeyTag)) { continue }
                 if ($body -and (($sharedBody -and $body -ceq $sharedBody) -or $tag -ceq $script:KeyTag)) {
                     if ($addedShared) { continue }
-                    # Trusted before this was installed, so not ours to remove;
-                    # only our forced command is, as the launcher goes (#651).
+                    # No record shows this install added the key, so it stays.
+                    # Only the launcher's forced command goes, as the launcher
+                    # goes; any other option (from=, no-pty, ...) stays (#651).
                     $keptShared = $true
-                    # Only the launcher's forced command goes; any other option
-                    # (from=, no-pty, ...) was set by hand and stays as it is.
-                    if ($line -match "^\s*command=`"[^`"]*$([regex]::Escape($script:LauncherName))") { "$body $script:KeyTag"; continue }
+                    $at = $line.IndexOf($body)
+                    if ($at -ge 0) {
+                        $options = $line.Substring(0, $at).Trim()
+                        $rest = $line.Substring($at)
+                        $launcherOption = "command=`"[^`"]*$([regex]::Escape($script:LauncherName))[^`"]*`""
+                        $left = $options -replace "^$launcherOption,?|,$launcherOption(?=,|$)", ''
+                        if ($left -cne $options) {
+                            $droppedLauncher = $true
+                            if ($left) { "$left $rest" } else { $rest }
+                            continue
+                        }
+                    }
                 }
                 $line
             })
-        $what = if ($keptShared) { 'the sudo key no longer signs in here. The shared key stays trusted, without the launcher: no record shows this install added it (#651)' } else { 'the shared and sudo keys no longer sign in here' }
+        $what = if (-not $keptShared) { 'the shared and sudo keys no longer sign in here' }
+        else {
+            $how = if ($droppedLauncher) { ', without the launcher' } else { '' }
+            "the sudo key no longer signs in here. The shared key stays trusted$($how): no record shows this install added it (#651)"
+        }
         if ($lines.Count -eq 0 -or $kept.Count -eq 0) {
             # No key left (or an empty file an interrupted install left):
             # remove the file, so a later unelevated run sees nothing to undo.
