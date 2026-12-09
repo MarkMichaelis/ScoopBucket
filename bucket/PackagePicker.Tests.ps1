@@ -613,27 +613,45 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
     }
     AfterAll { Remove-Item -LiteralPath $script:ownerBucket -Recurse -Force -ErrorAction Ignore }
 
-    It 'starts a personal item unchecked where $env:Data is not set, and checked where it is' {
+    It 'hides a personal item where $env:Data is not set (#649)' {
         $state = & $script:newOwnerState ''
-        & $script:ownerBox $state 'mine' | Should -Be '[ ]'
-        & $script:ownerBox $state 'plain' | Should -Be '[x]'
-        $state = & $script:newOwnerState 'D:\Data'
-        & $script:ownerBox $state 'mine' | Should -Be '[x]'
+        $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+        @($rows | Where-Object { $_.Node.Name -eq 'mine' }) | Should -BeNullOrEmpty -Because 'it reads from the Data folder, so it cannot work here'
+        @($rows | Where-Object { $_.Node.Name -eq 'plain' }).Count | Should -Be 1
+        $state.Leaves.Keys | Should -Not -Contain 'scoop|MarkMichaelis/Mine'
     }
 
-    It 'checks every personal item with m, and clears them with m again' {
+    It 'leaves the caller''s catalog whole when it hides a personal item (#649)' {
+        $null = & $script:newOwnerState ''
+        Find-Node -Nodes $script:ownerCatalog.Roots -Name 'mine' | Should -Not -BeNullOrEmpty
+    }
+
+    It 'shows a personal item, checked, where $env:Data is set' {
+        $state = & $script:newOwnerState 'D:\Data'
+        & $script:ownerBox $state 'mine' | Should -Be '[x]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]'
+    }
+
+    It 'checks nothing with m where $env:Data is not set (#649)' {
         $state = & $script:newOwnerState ''
         $m = [System.ConsoleKeyInfo]::new('m', [System.ConsoleKey]::M, $false, $false, $false)
         $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $m
-        & $script:ownerBox $state 'mine' | Should -Be '[x]'
-        & $script:ownerBox $state 'plain' | Should -Be '[x]' -Because 'm touches only personal items'
+        $state.Selected | Should -Not -Contain 'scoop|MarkMichaelis/Mine'
+    }
+
+    It 'clears every personal item with m, and checks them with m again' {
+        $state = & $script:newOwnerState 'D:\Data'
+        $m = [System.ConsoleKeyInfo]::new('m', [System.ConsoleKey]::M, $false, $false, $false)
         $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $m
         & $script:ownerBox $state 'mine' | Should -Be '[ ]'
+        & $script:ownerBox $state 'plain' | Should -Be '[x]' -Because 'm touches only personal items'
+        $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $m
+        & $script:ownerBox $state 'mine' | Should -Be '[x]'
         & $script:ownerBox $state 'plain' | Should -Be '[x]'
     }
 
     It 'draws a personal item''s name in its own color and names the key in that color' {
-        $state = & $script:newOwnerState ''
+        $state = & $script:newOwnerState 'D:\Data'
         $lines = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $state
         $row = @($lines | Where-Object { $_.Text -match '\] mine\b' })[0]
         $row.Segments | Where-Object { $_.Text -match '^mine' } | ForEach-Object Color | Should -Be 'Magenta'
@@ -645,7 +663,7 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
     }
 
     It 'shows the description of the row under the cursor without pressing ?' {
-        $state = & $script:newOwnerState ''
+        $state = & $script:newOwnerState 'D:\Data'
         $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
         for ($i = 0; $i -lt $rows.Count; $i++) { if ($rows[$i].Node.Name -eq 'mine') { $state.Cursor = $i } }
         $text = (& $script:M { param($s) Format-PickerScreen -State $s -Width 120 -Height 20 } $state).Text
@@ -653,7 +671,7 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
     }
 
     It 'wraps a long description onto the two bottom lines' {
-        $state = & $script:newOwnerState ''
+        $state = & $script:newOwnerState 'D:\Data'
         $mine = Find-Node -Nodes $script:ownerCatalog.Roots -Name 'mine'
         $mine.Description = ('word ' * 30).Trim()
         try {
@@ -676,6 +694,8 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
             $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'scoop|MarkMichaelis/Mine' = $true } } $script:ownerCatalog
         } finally { $env:Data = $saved }
         & $script:ownerBox $state 'mine' | Should -Be '[=]'
+        $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+        @($rows | Where-Object { $_.Node.Name -eq 'mine' }).Count | Should -Be 1 -Because 'an installed item never vanishes from the list (#649)'
     }
 
     It 'does not show a package''s maintainer notes as its description' {

@@ -398,3 +398,50 @@ Describe 'Picker sub-item behaviour (#559)' -Tag 'Light', 'Module' {
         ($lines | Where-Object { $_ -match '\] agent\b' }) | Should -Not -Match 'required'
     }
 }
+
+Describe 'A personal companion on a PC without the Data folder (#649)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        $script:pcBucket = Join-Path ([System.IO.Path]::GetTempPath()) ("ScoopBucket-personal-companion-$([guid]::NewGuid().ToString('N'))")
+        New-FixtureBundle -Dir $script:pcBucket -Bundle 'HostRoot' -PackagesText @'
+    [Package]@{ Name = 'host';      Installer = 'winget'; Id = 'Test.Host'; Companions = @('host data') }
+    [Package]@{ Name = 'host data'; Installer = 'scoop';  Id = 'MarkMichaelis/HostData' }
+'@
+        $dev = Join-Path $script:pcBucket 'dev'
+        New-Item -ItemType Directory -Path $dev | Out-Null
+        Set-Content -LiteralPath (Join-Path $dev 'HostData.json') -Encoding UTF8 -Value (@{
+                version = '1.00.000'; '##' = 'picker: personal (#649)'
+                url = @('https://example.invalid/placeholder'); installer = @{ script = @("Write-Host 'host data'") }
+            } | ConvertTo-Json -Depth 4)
+        $script:pcCatalog = & $script:M { param($b) Get-PackageCatalog -BucketPath $b } $script:pcBucket
+        $script:pcPlan = {
+            param([string]$Data)
+            $saved = $env:Data
+            try {
+                $env:Data = $Data
+                $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{} } $script:pcCatalog
+            } finally { $env:Data = $saved }
+            $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+            foreach ($r in $rows) { if ($r.Node.Name -eq 'host') { [void]$state.Expanded.Add($r.Path) } }
+            [pscustomobject]@{
+                Rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+                Plan = & $script:M { param($s) Get-PickerPlan -State $s } $state
+            }
+        }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:pcBucket -Recurse -Force -ErrorAction Ignore }
+
+    It 'hides the companion and leaves it out of its package''s install' {
+        $r = & $script:pcPlan ''
+        @($r.Rows | Where-Object { $_.Node.Name -eq 'host data' }) | Should -BeNullOrEmpty
+        $hostRoot = $r.Plan.ByBundle.Values | Where-Object Bundle -eq 'HostRoot'
+        $hostRoot.Names | Should -Contain 'host'
+        $hostRoot.Skip | Should -Contain 'host data' -Because 'installing host must not pull in an item that needs the Data folder'
+    }
+
+    It 'shows the companion and installs it with its package where Data is set' {
+        $r = & $script:pcPlan 'D:\Data'
+        @($r.Rows | Where-Object { $_.Node.Name -eq 'host data' }).Count | Should -Be 1
+        $hostRoot = $r.Plan.ByBundle.Values | Where-Object Bundle -eq 'HostRoot'
+        @($hostRoot.Skip) | Should -Not -Contain 'host data'
+    }
+}
