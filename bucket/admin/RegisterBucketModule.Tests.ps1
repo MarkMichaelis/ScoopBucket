@@ -5,7 +5,7 @@
 # resolve to OUR module. "Installing the module" is two idempotent steps:
 #   1. a junction <scoopRoot>\modules\MarkMichaelis.ScoopBucket -> the module
 #      source (bucket clone, an explicit path, or the local repo checkout);
-#   2. exactly one `Import-Module MarkMichaelis.ScoopBucket` line in $PROFILE.
+#   2. exactly one import of that junction, by full path, in $PROFILE (#638).
 # Every case runs against TestDrive via the -ScoopRoot/-ProfilePath/-ModulePath
 # seams, so the host machine is never touched. See #390 (Part C).
 # ----------------------------------------------------------------------------
@@ -28,7 +28,8 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
         function Get-ImportLineCount {
             param([string]$ProfilePath)
             if (-not (Test-Path -LiteralPath $ProfilePath)) { return 0 }
-            @(Get-Content -LiteralPath $ProfilePath | Where-Object { $_ -match '^\s*Import-Module\s+MarkMichaelis\.ScoopBucket\s*$' }).Count
+            # By name (before #638) or by the junction's path (#638).
+            @(Get-Content -LiteralPath $ProfilePath | Where-Object { $_ -match "Import-Module\s+('[^']*\\)?MarkMichaelis\.ScoopBucket'?(\s|\}|$)" }).Count
         }
         function Test-IsJunction {
             param([string]$Path)
@@ -127,6 +128,59 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
             Set-Content -LiteralPath $filePath -Value 'x' -Encoding utf8
             { & $script:Script -ModulePath $filePath -ScoopRoot $script:Scoop -ProfilePath $script:Prof } | Should -Throw -ExpectedMessage '*ModulePath not found or not a directory*'
             Test-Path -LiteralPath $script:Link | Should -BeFalse
+        }
+    }
+
+    Context 'the profile import works without <scoopRoot>\modules on PSModulePath (#638)' {
+        BeforeAll {
+            # Runs the profile in a fresh shell whose PSModulePath does not
+            # name <scoopRoot>\modules, as on a PC where scoop never installed
+            # a psmodule app. Returns the loaded version and any errors.
+            function Invoke-ProfileInFreshShell {
+                $pwsh = (Get-Process -Id $PID).Path
+                $code = ". '$($script:Prof -replace "'", "''")'; " +
+                    "'version=' + [string](Get-Module MarkMichaelis.ScoopBucket).Version; " +
+                    "'errors=' + `$Error.Count"
+                & $pwsh -NoProfile -NonInteractive -Command $code 2>&1 | ForEach-Object { "$_" }
+            }
+        }
+
+        BeforeEach {
+            $script:Root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $script:Scoop = Join-Path $script:Root 'scoop'
+            $script:Src = New-FakeModuleSource -Path (Join-Path $script:Root 'src\MarkMichaelis.ScoopBucket')
+            $script:Prof = Join-Path $script:Root 'profile\profile.ps1'
+            $script:Link = Join-Path $script:Scoop 'modules\MarkMichaelis.ScoopBucket'
+        }
+
+        It 'loads the module from the profile in a shell that cannot find it by name' {
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+            $out = Invoke-ProfileInFreshShell
+            $out | Should -Contain 'version=9.9.9'
+            $out | Should -Contain 'errors=0'
+        }
+
+        It 'repairs an existing bare-name import block in place' {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script:Prof) | Out-Null
+            $old = "# before`n# MarkMichaelis.ScoopBucket:RegisterBucketModule:BEGIN`nImport-Module MarkMichaelis.ScoopBucket`n# MarkMichaelis.ScoopBucket:RegisterBucketModule:END`n# after"
+            Set-Content -LiteralPath $script:Prof -Value $old -Encoding utf8
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+            $text = Get-Content -Raw -LiteralPath $script:Prof
+            $text | Should -Not -Match '(?m)^Import-Module MarkMichaelis\.ScoopBucket\s*$'
+            $text | Should -Match '(?s)# before.*BEGIN.*END.*# after'
+            Get-ImportLineCount -ProfilePath $script:Prof | Should -Be 1
+            Invoke-ProfileInFreshShell | Should -Contain 'version=9.9.9'
+        }
+
+        It 'keeps a synced profile quiet on a PC without the module' {
+            & $script:Script -ModulePath $script:Src.Path -ScoopRoot $script:Scoop -ProfilePath $script:Prof
+            # The profile synced to a PC where the junction does not exist.
+            $item = Get-Item -LiteralPath $script:Link -Force
+            $item.Attributes = $item.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)
+            [System.IO.Directory]::Delete($script:Link, $false)
+            $out = Invoke-ProfileInFreshShell
+            $out | Should -Contain 'errors=0'
+            $out | Should -Contain 'version='
         }
     }
 
