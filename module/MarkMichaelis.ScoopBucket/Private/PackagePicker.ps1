@@ -388,7 +388,8 @@ function Set-PickerSelection {
     $State.Selected.Clear()
     foreach ($id in $State.Leaves.Keys) {
         $on = switch ($Mode) {
-            'All'      { $true }
+            # Never an item that needs the missing Data folder (#649).
+            'All'      { $State.HasData -or -not $State.Personal.Contains($id) }
             'None'     { $false }
             # An installed config-only manifest is not re-run, matching
             # Install-Package -Name '*', which never runs manifests. A
@@ -414,8 +415,10 @@ function Set-PickerSelection {
 
 function Switch-PickerPersonal {
     # m (#628): check every personal item, or clear them all when they are
-    # all checked already. Installed ones stay installed either way.
+    # all checked already. Installed ones stay installed either way. Without
+    # $env:Data they cannot run, so m does nothing there (#649).
     param([Parameter(Mandatory)][object]$State)
+    if (-not $State.HasData) { return }
     $all = @($State.Personal)
     if ($all.Count -eq 0) { return }
     $allOn = @($all | Where-Object { -not $State.Selected.Contains($_) }).Count -eq 0
@@ -786,12 +789,17 @@ function Format-PickerScreen {
         # Both lines fit an 80-column console. The bottom line describes the
         # row under the cursor; ? hides it, showing '? details  Esc cancel'.
         # m and the word mine, in the personal color, are its legend (#628).
-        $keys = "Space check  $([char]0x2190)/$([char]0x2192) fold  / filter  d/a/n/m defaults/all/none/"
-        $keysTail = '  Enter review'
-        & $add "${keys}mine$keysTail" 'White' $false @(
-            [pscustomobject]@{ Text = $keys; Color = 'White' }
-            [pscustomobject]@{ Text = 'mine'; Color = $script:PickerPersonalColor }
-            [pscustomobject]@{ Text = $keysTail; Color = 'White' })
+        # Without $env:Data, m does nothing, so it is not offered (#649).
+        if ($State.HasData) {
+            $keys = "Space check  $([char]0x2190)/$([char]0x2192) fold  / filter  d/a/n/m defaults/all/none/"
+            $keysTail = '  Enter review'
+            & $add "${keys}mine$keysTail" 'White' $false @(
+                [pscustomobject]@{ Text = $keys; Color = 'White' }
+                [pscustomobject]@{ Text = 'mine'; Color = $script:PickerPersonalColor }
+                [pscustomobject]@{ Text = $keysTail; Color = 'White' })
+        } else {
+            & $add "Space check  $([char]0x2190)/$([char]0x2192) fold  / filter  d/a/n defaults/all/none  Enter review" 'White'
+        }
         # The legend: every box, drawn in the color its rows use.
         $check = [char]0x2713
         $legend = @(foreach ($entry in @(
