@@ -536,6 +536,102 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
         }
     }
 
+    It 'puts the predecessor back when the install under the declared engine fails (#640)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
+            param($Roots)
+            Mock Get-EngineRootMap      { $Roots }
+            Mock Get-CommandSourcePath  { 'C:\ProgramData\scoop\shims\git.exe' }
+            Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
+            Mock Install-WingetPackage  { @{ State = 'Failed'; Reason = 'winget exited with 1603' } }
+            Mock Install-ScoopPackage   { @{ State = 'Installed'; Reason = $null } }
+            Mock Test-PackageInstalled  { $true }
+            Mock Update-PathFromRegistry { }
+
+            $pkg = [Package]@{
+                Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
+                PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
+                CliCommands = @('git'); Completion = 'none'
+            }
+            $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
+
+            Should -Invoke Install-ScoopPackage -Times 1 -Exactly -ParameterFilter {
+                $Package.Id -eq 'main/mingit' -and $Package.Installer -eq 'scoop' -and $Package.Scope -eq 'global' -and -not $WhatIf
+            }
+            $r.Status | Should -Be 'Failed'
+            $r.Reason | Should -Match 'winget exited with 1603'
+            $r.Reason | Should -Match 'put back'
+        }
+    }
+
+    It 'puts the predecessor back when the install throws (#640)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
+            param($Roots)
+            Mock Get-EngineRootMap      { $Roots }
+            Mock Get-CommandSourcePath  { 'C:\ProgramData\scoop\shims\git.exe' }
+            Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
+            Mock Install-WingetPackage  { throw 'winget not found' }
+            Mock Install-ScoopPackage   { @{ State = 'Installed'; Reason = $null } }
+            Mock Update-PathFromRegistry { }
+
+            $pkg = [Package]@{
+                Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
+                PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
+                CliCommands = @('git'); Completion = 'none'
+            }
+            $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
+
+            Should -Invoke Install-ScoopPackage -Times 1 -Exactly
+            $r.Status | Should -Be 'Failed'
+            $r.Reason | Should -Match 'put back'
+        }
+    }
+
+    It 'names the command to run when putting the predecessor back fails too (#640)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
+            param($Roots)
+            Mock Get-EngineRootMap      { $Roots }
+            Mock Get-CommandSourcePath  { 'C:\ProgramData\scoop\shims\git.exe' }
+            Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
+            Mock Install-WingetPackage  { @{ State = 'Failed'; Reason = 'winget exited with 1603' } }
+            Mock Install-ScoopPackage   { @{ State = 'Failed'; Reason = 'scoop install exited with 1' } }
+            Mock Update-PathFromRegistry { }
+
+            $pkg = [Package]@{
+                Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
+                PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
+                CliCommands = @('git'); Completion = 'none'
+            }
+            $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
+
+            $r.Status | Should -Be 'Failed'
+            $r.Reason | Should -Match 'scoop install exited with 1'
+            $r.Reason | Should -Match ([regex]::Escape('scoop install -g main/mingit'))
+        }
+    }
+
+    It 'does not reinstall anything when a non-migrating install fails (#640)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
+            param($Roots)
+            Mock Get-EngineRootMap      { $Roots }
+            Mock Get-CommandSourcePath  { $null }
+            Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
+            Mock Install-WingetPackage  { @{ State = 'Failed'; Reason = 'winget exited with 1603' } }
+            Mock Install-ScoopPackage   { @{ State = 'Installed'; Reason = $null } }
+            Mock Update-PathFromRegistry { }
+
+            $pkg = [Package]@{
+                Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
+                PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
+                CliCommands = @('git'); Completion = 'none'
+            }
+            $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
+
+            Should -Invoke Uninstall-ScoopPackage -Times 0 -Exactly
+            Should -Invoke Install-ScoopPackage -Times 0 -Exactly
+            $r.Status | Should -Be 'Failed'
+        }
+    }
+
     It 'previews the migration under -WhatIf without removing anything' {
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
             param($Roots)
