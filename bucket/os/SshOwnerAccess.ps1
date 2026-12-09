@@ -74,10 +74,12 @@
     so the keys sign in as any of them, not only the account named in the
     config: treat them as administrator access to this PC.
 
-    Uninstall removes both keys' lines from administrators_authorized_keys
-    (and any line with their tags), the bin folder and the profile block. It
-    keeps the config entry (other PCs still name this one), safe.directory
-    and the key pairs in Dropbox.
+    Uninstall removes the sudo key's lines from administrators_authorized_keys
+    (and any line with its tag), the bin folder and the profile block. It
+    removes the shared key only when the install added it (#651); a shared
+    key trusted before stays, as a plain key line. It keeps the config entry
+    (other PCs still name this one), safe.directory and the key pairs in
+    Dropbox.
 
 .PARAMETER Uninstall
     Stop trusting the shared keys instead of installing.
@@ -139,6 +141,20 @@ function Get-AdministratorsAuthorizedKeysPath {
     [OutputType([string])]
     param()
     return (Join-Path $env:ProgramData 'ssh\administrators_authorized_keys')
+}
+
+function Get-AddedSharedKeyMarkerPath {
+    <#
+    .SYNOPSIS
+        The file that records that this package added the shared key to
+        administrators_authorized_keys itself (#651). Without it, the key was
+        trusted before -- by hand or by another script -- and uninstalling
+        leaves it trusted.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    return (Join-Path (Split-Path -Parent (Get-AdministratorsAuthorizedKeysPath)) 'SshOwnerAccess.added-shared-key')
 }
 
 function Get-SharedSshPath {
@@ -1096,6 +1112,7 @@ function Install-SshOwnerAccess {
             throw "SSH owner access: the sudo key is trusted in administrators_authorized_keys, but it does not open an elevated session as $account, so the shared key was left as it was. Check that sshd is running and see why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.SudoKey)`" -l $account localhost exit"
         }
         $before = @(Get-AuthorizedKeyLine -Path $keysPath)
+        $hadSharedKey = [bool](@($before | Where-Object { (Get-SshKeyBody $_) -ceq $keyBody }).Count)
         $proven = $false
         try {
             if ($changes.Contains('NormalKey')) {
@@ -1113,7 +1130,11 @@ function Install-SshOwnerAccess {
             if ($changes.Contains('NormalKey')) { $what += '; its line was put back as it was' }
             throw "SSH owner access: the shared key $what as $account. 'sudo' sign-in still works. See why with: ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=$($computer.ToLowerInvariant()) -i `"$($paths.Key)`" -l $account localhost exit"
         }
-        if ($changes.Contains('NormalKey')) { & $done 'NormalKey' }
+        if ($changes.Contains('NormalKey')) {
+            # Uninstall removes the shared key only when this added it (#651).
+            if (-not $hadSharedKey) { Set-Content -LiteralPath (Get-AddedSharedKeyMarkerPath) -Value 'The shared key was added by SshOwnerAccess; uninstalling it removes the key.' }
+            & $done 'NormalKey'
+        }
         if ($changes.Contains('KeyFileAcl')) { Set-AuthorizedKeysAcl -Path $keysPath; & $done 'KeyFileAcl' }
     }
 
@@ -1164,9 +1185,14 @@ function Uninstall-SshOwnerAccess {
         Stop trusting the shared and sudo keys, and remove the launcher and
         the sudo profile block. Idempotent.
     .DESCRIPTION
-        Removes every line holding the current shared or sudo key and every
-        line tagged MarkMichaelis-Dropbox-shared or MarkMichaelis-Dropbox-sudo,
-        so a rotated or deleted key is removed too. Unelevated, the key file
+        Removes every line holding the current sudo key or tagged
+        MarkMichaelis-Dropbox-sudo, so a rotated or deleted key is removed too.
+        The shared key's lines (its current key, or tagged
+        MarkMichaelis-Dropbox-shared) go only when the install added the key
+        itself (#651). Otherwise the key was trusted before, so it stays: a
+        line with this package's forced command goes back to a plain key
+        line, and a plain line is left alone. After a failed install, no key
+        changes. Unelevated, the key file
         cannot be read, and a failed sign-in proves nothing (sshd may only be
         stopped), so it then needs elevation whenever there is anything to
         remove. The sudo key pair stays in Dropbox: other PCs use it.
@@ -1200,29 +1226,42 @@ function Uninstall-SshOwnerAccess {
     }
 
     if ($hasKeys) {
-        $bodies = @(try {
-                $paths = Get-SharedSshPath
-                foreach ($pub in @($paths.PublicKey, $paths.SudoPublicKey)) {
-                    if (Test-Path -LiteralPath $pub -PathType Leaf) {
-                        Get-SshKeyBody (@(Get-Content -LiteralPath $pub) | Where-Object { $_.Trim() } | Select-Object -First 1)
-                    }
-                }
-            } catch { })
-        $bodies = @($bodies | Where-Object { $_ })
+        $readBody = { param($pub) if (Test-Path -LiteralPath $pub -PathType Leaf) { Get-SshKeyBody (@(Get-Content -LiteralPath $pub) | Where-Object { $_.Trim() } | Select-Object -First 1) } }
+        $sharedBody = $null
+        $sudoBody = $null
+        try {
+            $paths = Get-SharedSshPath
+            $sharedBody = & $readBody $paths.PublicKey
+            $sudoBody = & $readBody $paths.SudoPublicKey
+        } catch { }   # no Data folder: the tags still find the lines
+        $marker = Get-AddedSharedKeyMarkerPath
+        $addedShared = Test-Path -LiteralPath $marker -PathType Leaf
         $lines = @(Get-AuthorizedKeyLine -Path $keysPath)
-        $kept = @($lines | Where-Object {
-                $body = Get-SshKeyBody $_
-                -not (($body -and $bodies -ccontains $body) -or ($body -and ($_.Trim() -split '\s+')[-1] -cin @($script:KeyTag, $script:SudoKeyTag)))
+        $keptShared = $false
+        $kept = @(foreach ($line in $lines) {
+                $body = Get-SshKeyBody $line
+                $tag = if ($body) { ($line.Trim() -split '\s+')[-1] }
+                if ($body -and (($sudoBody -and $body -ceq $sudoBody) -or $tag -ceq $script:SudoKeyTag)) { continue }
+                if ($body -and (($sharedBody -and $body -ceq $sharedBody) -or $tag -ceq $script:KeyTag)) {
+                    if ($addedShared) { continue }
+                    # Trusted before this was installed, so not ours to remove;
+                    # only our forced command is, as the launcher goes (#651).
+                    $keptShared = $true
+                    if ($line.Trim() -notmatch '^(ssh-|ecdsa-|sk-)') { "$body $script:KeyTag"; continue }
+                }
+                $line
             })
+        $what = if ($keptShared) { 'the sudo key no longer signs in here; the shared key stays trusted, as it was before SshOwnerAccess was installed' } else { 'the shared and sudo keys no longer sign in here' }
         if ($lines.Count -eq 0 -or $kept.Count -eq 0) {
             # No key left (or an empty file an interrupted install left):
             # remove the file, so a later unelevated run sees nothing to undo.
             Remove-Item -LiteralPath $keysPath -Force
-            Write-Host 'SSH owner access: the shared and sudo keys no longer sign in here.'
-        } elseif ($kept.Count -ne $lines.Count) {
+            Write-Host "SSH owner access: $what."
+        } elseif (($kept -join "`n") -cne ($lines -join "`n")) {
             Write-AuthorizedKeyLine -Path $keysPath -Line $kept
-            Write-Host 'SSH owner access: the shared and sudo keys no longer sign in here.'
+            Write-Host "SSH owner access: $what."
         }
+        if ($addedShared) { Remove-Item -LiteralPath $marker -Force }
     }
     if ($hasProfile) {
         Set-SudoProfileBlock -Remove

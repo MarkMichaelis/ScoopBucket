@@ -9,7 +9,7 @@
         "'ssh <this pc>' opens a NON-elevated session, though the account is an administrator: the shared key runs every session through C:\\ProgramData\\ssh\\bin\\SshNormalSession.exe (#617). In that session, 'sudo <command>' runs one command elevated and 'sudo' alone opens an elevated shell, with no password prompt. From another PC, 'ssh -i ~/.ssh/id_ed25519_sudo <this pc>' is elevated directly.",
         "Install from an ELEVATED shell (e.g. 'sudo scoop install MarkMichaelis/SshOwnerAccess'): it writes C:\\ProgramData\\ssh\\administrators_authorized_keys, C:\\ProgramData\\ssh\\bin and the machine-wide PowerShell 7 profile. A run with nothing to change needs none.",
         "administrators_authorized_keys applies to every administrator account, so either key signs in as any of them: treat both keys as administrator access to this PC.",
-        "Uninstalling removes both keys from administrators_authorized_keys, C:\\ProgramData\\ssh\\bin, C:\\ProgramData\\ssh\\sudo and the sudo profile block; the config entry, git safe.directory and the key pairs in Dropbox stay."
+        "Uninstalling removes the sudo key from administrators_authorized_keys (and the shared key only if this install added it, #651), C:\\ProgramData\\ssh\\bin, C:\\ProgramData\\ssh\\sudo and the sudo profile block; the config entry, git safe.directory and the key pairs in Dropbox stay."
     ],
     "version": "1.28.000",
     "depends": [
