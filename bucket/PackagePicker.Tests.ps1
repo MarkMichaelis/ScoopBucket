@@ -665,11 +665,14 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
         $null = & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $mineNode
         & $script:ownerBox $state 'mine' | Should -Be '[=]'
         $group = $state.Catalog.Roots | Where-Object Name -eq 'Own Root'
-        for ($i = 0; $i -lt 4; $i++) {
+        $plainBoxes = for ($i = 0; $i -lt 4; $i++) {
             $null = & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $group
-            & $script:ownerBox $state 'mine' | Should -Be '[=]' -Because "group step $($i + 1) must not check it"
+            & $script:ownerBox $state 'mine' | Should -Be '[=]' -Because "group press $($i + 1) must not check it"
+            & $script:ownerBox $state 'plain'
         }
-        & $script:ownerBox $state 'plain' | Should -Not -BeNullOrEmpty
+        # Steps 1, 3, 4, 1: step 2 (everything, upgrades too) would change
+        # nothing but the locked item, so it is skipped rather than spent.
+        $plainBoxes | Should -Be @('[x]', '[ ]', '[ ]', '[x]')
     }
 
     It 'clears every personal item with m, and checks them with m again' {

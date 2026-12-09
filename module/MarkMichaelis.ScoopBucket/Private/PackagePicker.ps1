@@ -526,6 +526,8 @@ function Switch-PickerNode {
     #>
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][object]$Node)
     if ($Node.Kind -ne 'Group') {
+        # A locked item (#649) cannot be checked, so Space on it does nothing.
+        if (Test-PickerLocked -State $State -Identity $Node.Identity) { return }
         $on = -not $State.Selected.Contains($Node.Identity)
         if ($on) { [void]$State.Selected.Add($Node.Identity) } else { [void]$State.Selected.Remove($Node.Identity) }
         # A package's companions go with it: off with it, and back on by
