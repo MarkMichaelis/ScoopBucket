@@ -556,45 +556,55 @@ function Invoke-PredecessorRestore {
     .SYNOPSIS
         Reinstall the declared predecessor after a migration removed it and the
         install under the declared engine then failed (#640). Returns the text
-        to add to the Failed row.
+        to add to the Failed row ('' when nothing was needed).
 
     .DESCRIPTION
         Without it a failed migration leaves neither copy. For Git that is the
         worst case: the bootstrap's main/mingit is what scoop and the bucket
         update with, so a PC left without it cannot take any later fix through
-        `scoop update`. Uses the same Install-<Engine>Package drivers, and never
-        throws: the row is already Failed, and a throw would hide why.
+        `scoop update`. Nothing is put back while the declared copy is present
+        (a failed upgrade of an installed package is still Failed), which would
+        recreate the duplicate the migration removed. Uses the same
+        Install-<Engine>Package drivers, and never throws: the row is already
+        Failed, and a throw would abandon the rest of the run.
     #>
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)][object]$Package)
 
-    $previous = New-PredecessorPackage -Package $Package
-    $command = switch ($previous.Installer) {
-        'scoop'      { if ($previous.Scope -eq 'user') { "scoop install $($previous.Id)" } else { "scoop install -g $($previous.Id)" } }
-        'winget'     { "winget install --id $($previous.Id) --exact" }
-        'choco'      { "choco install $($previous.Id) -y" }
-        'npmGlobal'  { "npm install -g $($previous.Id)" }
-        'dotnetTool' { "dotnet tool install -g $($previous.Id)" }
-        default      { $null }
-    }
-    Write-UpdateStatus -Activity 'Install-Package' "  [restore] $($previous.Name): putting the $($previous.Installer) install ($($previous.Id)) back"
+    $how = ''
     try {
+        $presence = $null
+        try { $presence = Get-PackagePresence -Package $Package } catch { $presence = $null }
+        if ($presence -and $presence.Present -eq $true) { return '' }
+
+        $previous = New-PredecessorPackage -Package $Package
+        $command = switch ($previous.Installer) {
+            # --no-update-scoop: scoop cannot update itself without the git this may be putting back (#622).
+            'scoop'      { if ($previous.Scope -eq 'user') { "scoop install --no-update-scoop $($previous.Id)" } else { "scoop install -g --no-update-scoop $($previous.Id)" } }
+            'winget'     { if ($previous.Scope -eq 'user') { "winget install --id $($previous.Id) --exact --scope user" } else { "winget install --id $($previous.Id) --exact --scope machine" } }
+            'choco'      { "choco install $($previous.Id) -y" }
+            'npmGlobal'  { "npm install -g $($previous.Id)" }
+            'dotnetTool' { "dotnet tool install -g $($previous.Id)" }
+            default      { $null }
+        }
+        $how = if ($command) { " Put it back by hand: $command" } else { '' }
+        Write-UpdateStatus -Activity 'Install-Package' "  [restore] $($previous.Name): putting the $($previous.Installer) install ($($previous.Id)) back"
         $result = switch ($previous.Installer) {
             'winget'     { Install-WingetPackage     -Package $previous }
             'scoop'      { Install-ScoopPackage      -Package $previous }
             'choco'      { Install-ChocoPackage      -Package $previous }
             'npmGlobal'  { Install-NpmGlobalPackage  -Package $previous }
             'dotnetTool' { Install-DotnetToolPackage -Package $previous }
-            default      { @{ State = 'Failed'; Reason = "Unknown PreviousInstaller '$($previous.Installer)'." } }
+            default      { @{ State = 'Failed'; Reason = "unknown PreviousInstaller '$($previous.Installer)'" } }
         }
+        try { Update-PathFromRegistry } catch { Write-Verbose "PATH refresh failed: $($_.Exception.Message)" }
+        if ($result.State -in @('Installed', 'AlreadyInstalled')) {
+            return "The $($previous.Installer) install ($($previous.Id)) it replaces was put back."
+        }
+        return "Putting back the $($previous.Installer) install ($($previous.Id)) it replaces also failed: $(([string]$result.Reason).TrimEnd('.')).$how"
     } catch {
-        $result = @{ State = 'Failed'; Reason = "it threw: $($_.Exception.Message)" }
+        $what = if ($Package.PreviousInstaller) { "the $($Package.PreviousInstaller) install ($($Package.PreviousId))" } else { 'the predecessor' }
+        return "Putting back $what it replaces failed: $($_.Exception.Message).$how"
     }
-    Update-PathFromRegistry
-    if ($result.State -in @('Installed', 'AlreadyInstalled')) {
-        return "The $($previous.Installer) install ($($previous.Id)) it replaces was put back."
-    }
-    $how = if ($command) { " Put it back by hand: $command" } else { '' }
-    "Putting back the $($previous.Installer) install ($($previous.Id)) it replaces also failed: $($result.Reason).$how"
 }

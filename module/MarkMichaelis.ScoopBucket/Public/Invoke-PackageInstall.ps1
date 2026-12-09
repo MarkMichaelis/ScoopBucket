@@ -201,6 +201,8 @@ function Invoke-PackageInstall {
         # there are only two acceptable outcomes: remove the predecessor the
         # bucket declared and install, or refuse and name the command.
         $migratedFrom = $null
+        # Only a predecessor this run actually removed may be put back (#640).
+        $predecessorRemoved = $false
         $conflict = $null
         # No engine map => no gate. Skipped rather than retried per package:
         # without -EngineRoot the probe re-runs Get-EngineRootMap internally and
@@ -234,6 +236,7 @@ function Invoke-PackageInstall {
             }
             if (-not $isWhatIf) { Update-PathFromRegistry }
             $migratedFrom = $conflict.Engine
+            $predecessorRemoved = (-not $isWhatIf) -and $removal.State -eq 'Uninstalled'
         } elseif ($conflict) {
             # Undeclared. The owning engine's id is not knowable from a path,
             # so auto-removal would be a guess on a destructive operation.
@@ -309,13 +312,13 @@ function Invoke-PackageInstall {
 
             # Record the migration on the row so a reclassification is visible
             # in the summary rather than looking like an ordinary install.
-            if ($migratedFrom) {
+            if ($migratedFrom -and $state -ne 'Failed') {
                 $reason = if ($reason) { "Migrated from ${migratedFrom}: $reason" } else { "Migrated from $migratedFrom." }
             }
         } catch {
             $reason = "Install threw: $($_.Exception.Message)"
             # A migration already removed the predecessor: put it back (#640).
-            if ($migratedFrom -and -not $isWhatIf) { $reason = "$reason $(Invoke-PredecessorRestore -Package $pkg)" }
+            if ($predecessorRemoved) { $reason = "$reason $(Invoke-PredecessorRestore -Package $pkg)".TrimEnd() }
             & $failPackage $pkg $reason
             continue
         }
@@ -323,7 +326,7 @@ function Invoke-PackageInstall {
         if ($state -eq 'Failed') {
             # Engine returned a structured Failed result (e.g. winget
             # exit code mapped to State='Failed').
-            if ($migratedFrom -and -not $isWhatIf) { $reason = "$reason $(Invoke-PredecessorRestore -Package $pkg)" }
+            if ($predecessorRemoved) { $reason = "$reason $(Invoke-PredecessorRestore -Package $pkg)".TrimEnd() }
             & $failPackage $pkg $reason
             continue
         }
