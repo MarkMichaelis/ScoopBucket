@@ -544,6 +544,7 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
             Mock Install-WingetPackage  { @{ State = 'Failed'; Reason = 'winget exited with 1603' } }
             Mock Install-ScoopPackage   { @{ State = 'Installed'; Reason = $null } }
+            Mock Get-PackagePresence    { @{ Present = $false; Reason = 'winget list: not found' } }
             Mock Test-PackageInstalled  { $true }
             Mock Update-PathFromRegistry { }
 
@@ -571,6 +572,7 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
             Mock Install-WingetPackage  { throw 'winget not found' }
             Mock Install-ScoopPackage   { @{ State = 'Installed'; Reason = $null } }
+            Mock Get-PackagePresence    { @{ Present = $false; Reason = 'winget list: not found' } }
             Mock Update-PathFromRegistry { }
 
             $pkg = [Package]@{
@@ -594,6 +596,7 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
             Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
             Mock Install-WingetPackage  { @{ State = 'Failed'; Reason = 'winget exited with 1603' } }
             Mock Install-ScoopPackage   { @{ State = 'Failed'; Reason = 'scoop install exited with 1' } }
+            Mock Get-PackagePresence    { @{ Present = $false; Reason = 'winget list: not found' } }
             Mock Update-PathFromRegistry { }
 
             $pkg = [Package]@{
@@ -605,7 +608,55 @@ Describe 'Declared predecessor migrates instead of refusing' -Tag 'Light', 'Modu
 
             $r.Status | Should -Be 'Failed'
             $r.Reason | Should -Match 'scoop install exited with 1'
-            $r.Reason | Should -Match ([regex]::Escape('scoop install -g main/mingit'))
+            $r.Reason | Should -Match ([regex]::Escape('scoop install -g --no-update-scoop main/mingit'))
+        }
+    }
+
+    It 'does not put the predecessor back while the declared copy is present (#640)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
+            param($Roots)
+            Mock Get-EngineRootMap      { $Roots }
+            Mock Get-CommandSourcePath  { 'C:\ProgramData\scoop\shims\git.exe' }
+            Mock Uninstall-ScoopPackage { @{ State = 'Uninstalled'; Reason = $null } }
+            # Installed already; only the upgrade failed.
+            Mock Install-WingetPackage  { @{ State = 'AlreadyInstalled'; Reason = $null } }
+            Mock Invoke-EngineUpdate    { @{ State = 'Failed'; Reason = 'winget upgrade exited with 1' } }
+            Mock Get-PackagePresence    { @{ Present = $true; Reason = 'winget list: Git.Git' } }
+            Mock Install-ScoopPackage   { @{ State = 'Installed'; Reason = $null } }
+            Mock Update-PathFromRegistry { }
+
+            $pkg = [Package]@{
+                Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
+                PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
+                CliCommands = @('git'); Completion = 'none'
+            }
+            $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
+
+            Should -Invoke Install-ScoopPackage -Times 0 -Exactly
+            $r.Status | Should -Be 'Failed'
+        }
+    }
+
+    It 'does not install a predecessor the run did not remove (#640)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
+            param($Roots)
+            Mock Get-EngineRootMap      { $Roots }
+            Mock Get-CommandSourcePath  { 'C:\ProgramData\scoop\shims\git.exe' }
+            Mock Uninstall-ScoopPackage { @{ State = 'NotInstalled'; Reason = 'main/mingit is not installed' } }
+            Mock Install-WingetPackage  { @{ State = 'Failed'; Reason = 'winget exited with 1603' } }
+            Mock Get-PackagePresence    { @{ Present = $false; Reason = 'winget list: not found' } }
+            Mock Install-ScoopPackage   { @{ State = 'Installed'; Reason = $null } }
+            Mock Update-PathFromRegistry { }
+
+            $pkg = [Package]@{
+                Name = 'Git'; Installer = 'winget'; Id = 'Git.Git'
+                PreviousInstaller = 'scoop'; PreviousId = 'main/mingit'
+                CliCommands = @('git'); Completion = 'none'
+            }
+            $r = Invoke-PackageInstall -Packages @($pkg) -Bundle 'T' -SkipCompletion -ErrorAction SilentlyContinue
+
+            Should -Invoke Install-ScoopPackage -Times 0 -Exactly
+            $r.Status | Should -Be 'Failed'
         }
     }
 
