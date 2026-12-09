@@ -686,6 +686,30 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Get-Content -LiteralPath $script:keys | Should -Be @("from=`"100.64.0.0/10`",no-pty $script:KeyBody MarkMichaelis-Dropbox-shared") -Because 'a dead forced command would lock the owner out, and from= and no-pty were set by hand'
     }
 
+    It 'drops the launcher''s PowerShell forced command beside a hand-set option, from a hand-spaced line (#651)' {
+        New-SharedSsh | Out-Null
+        $launcher = Join-Path $script:bin 'SshNormalSession.exe'
+        $type, $key = $script:KeyBody -split ' ', 2
+        Set-Content -LiteralPath $script:keys -Value @("no-pty,command=`"& '$launcher'; exit `$LASTEXITCODE`" $type`t$key MarkMichaelis-Dropbox-shared")
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Get-Content -LiteralPath $script:keys | Should -Be @("no-pty $type`t$key MarkMichaelis-Dropbox-shared")
+        Should -Invoke Write-Host -ParameterFilter { $Object -like '*stays trusted, without the launcher*' }
+    }
+
+    It 'says nothing of the launcher when a kept shared key never had it (#651)' {
+        New-SharedSsh | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @("$script:KeyBody MarkMichaelis-Dropbox-shared", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Should -Invoke Write-Host -ParameterFilter { $Object -like '*stays trusted: no record*' }
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { $Object -like '*without the launcher*' }
+    }
+
     It 'removes its record even when the key file is gone (#651)' {
         New-SharedSsh | Out-Null
         Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue

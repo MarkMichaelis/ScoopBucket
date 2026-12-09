@@ -1197,7 +1197,8 @@ function Uninstall-SshOwnerAccess {
         by hand if it should go. After a failed install, no key changes.
         Unelevated, the key file cannot be read, and a failed sign-in proves
         nothing (sshd may only be stopped), so it then needs elevation
-        whenever there is anything to remove. The sudo key pair stays in Dropbox: other PCs use it.
+        whenever there is anything to remove. The sudo key pair stays in
+        Dropbox: other PCs use it.
     #>
     [CmdletBinding()]
     param()
@@ -1251,10 +1252,13 @@ function Uninstall-SshOwnerAccess {
                     # Only the launcher's forced command goes, as the launcher
                     # goes; any other option (from=, no-pty, ...) stays (#651).
                     $keptShared = $true
-                    $at = $line.IndexOf($body)
-                    if ($at -ge 0) {
-                        $options = $line.Substring(0, $at).Trim()
-                        $rest = $line.Substring($at)
+                    # Find the key as written: a hand-edited line may hold a tab
+                    # or several spaces between its type and its key.
+                    $type, $key = $body -split ' ', 2
+                    $found = [regex]::Match($line, "(?<=^|\s)$([regex]::Escape($type))\s+$([regex]::Escape($key))")
+                    if ($found.Success) {
+                        $options = $line.Substring(0, $found.Index).Trim()
+                        $rest = $line.Substring($found.Index)
                         $launcherOption = "command=`"[^`"]*$([regex]::Escape($script:LauncherName))[^`"]*`""
                         $left = $options -replace "^$launcherOption,?|,$launcherOption(?=,|$)", ''
                         if ($left -cne $options) {
