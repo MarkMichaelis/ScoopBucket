@@ -423,7 +423,8 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         $marker = Get-AddedSharedKeyMarkerPath
         Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
 
-        # Already trusted (a #615 PC, or a key someone else added): not ours.
+        # Already trusted before this run (by hand, another script, or an
+        # install from before #651): no record that this run added it.
         Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared")
         Install-SshOwnerAccess
         Test-Path -LiteralPath $marker | Should -BeFalse
@@ -433,7 +434,25 @@ Describe 'Install-SshOwnerAccess' -Tag 'Light' {
         Install-SshOwnerAccess
         Test-Path -LiteralPath $marker | Should -BeTrue
         Get-Content -LiteralPath $script:keys | Should -Contain $script:normalLine
+
+        # A rerun changes nothing and keeps the record.
+        Install-SshOwnerAccess
+        Test-Path -LiteralPath $marker | Should -BeTrue
         Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+    }
+
+    It 'records nothing when the shared key it added is rolled back (#651)' {
+        New-SharedSsh -Config "Host dakar DAKAR`n  User mark`n" | Out-Null
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter")
+        Mock Test-IsElevated { $true }
+        Mock Get-SshSessionElevation { if ($KeyPath -like '*_sudo') { $true } else { $null } }
+        $marker = Get-AddedSharedKeyMarkerPath
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+
+        { Install-SshOwnerAccess } | Should -Throw -ExpectedMessage '*put back*'
+
+        Test-Path -LiteralPath $marker | Should -BeFalse
+        (Get-Content -LiteralPath $script:keys) -match [regex]::Escape(($script:KeyBody -split ' ')[1]) | Should -BeNullOrEmpty
     }
 
     It 'leaves the shared key''s line alone when the sudo key does not open an elevated session' {
@@ -637,12 +656,34 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
 
     It 'keeps a shared key it did not add, dropping only its own forced command (#651)' {
         New-SharedSsh | Out-Null
-        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "command=`"x`" $script:KeyBody MarkMichaelis-Dropbox-shared", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
+        Set-Content -LiteralPath $script:keys -Value @("$script:OtherKey globetrotter", "command=`"$(Join-Path $script:bin 'SshNormalSession.exe')`" $script:KeyBody MarkMichaelis-Dropbox-shared", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
         Mock Test-IsElevated { $true }
 
         Uninstall-SshOwnerAccess
 
         Get-Content -LiteralPath $script:keys | Should -Be @("$script:OtherKey globetrotter", "$script:KeyBody MarkMichaelis-Dropbox-shared") -Because 'the launcher it ran is removed, but the owner keeps their way in'
+    }
+
+    It 'keeps a shared key''s own options, set by hand, as they are (#651)' {
+        New-SharedSsh | Out-Null
+        $lines = @("from=`"100.64.0.0/10`",no-pty $script:KeyBody support", "$script:SudoKey MarkMichaelis-Dropbox-sudo")
+        Set-Content -LiteralPath $script:keys -Value $lines
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Get-Content -LiteralPath $script:keys | Should -Be @($lines[0])
+    }
+
+    It 'removes its record even when the key file is gone (#651)' {
+        New-SharedSsh | Out-Null
+        Remove-Item -LiteralPath $script:keys -ErrorAction SilentlyContinue
+        Set-Content -LiteralPath (Get-AddedSharedKeyMarkerPath) -Value 'added'
+        Mock Test-IsElevated { $true }
+
+        Uninstall-SshOwnerAccess
+
+        Test-Path -LiteralPath (Get-AddedSharedKeyMarkerPath) | Should -BeFalse -Because 'a key added by hand later must not be taken for one this install added'
     }
 
     It 'changes no key after a failed install that added nothing (#651)' {
