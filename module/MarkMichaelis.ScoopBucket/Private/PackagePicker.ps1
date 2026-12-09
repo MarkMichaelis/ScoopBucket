@@ -77,6 +77,40 @@ function Get-PickerShownLeaves {
     $shown.ToArray()
 }
 
+function Get-PickerCatalogWithoutPersonal {
+    # The catalog without the items set up for the bucket's owner (#649), for
+    # a PC without $env:Data: they read from that folder, so they cannot work
+    # there. An installed one stays, so nothing installed vanishes from the
+    # list, and a group left empty goes too. Returns a copy; the caller's
+    # catalog is not changed.
+    param([Parameter(Mandatory)][object]$Catalog, [hashtable]$Installed = @{})
+    $copies = [System.Collections.Generic.Dictionary[object, object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    $copy = {
+        param($n)
+        if ($copies.ContainsKey($n)) { return $copies[$n] }
+        if ($n.Kind -ne 'Group' -and $n.PSObject.Properties['Personal'] -and $n.Personal -and
+            -not ($Installed.ContainsKey($n.Identity) -and $Installed[$n.Identity])) { return $null }
+        $clone = $n.PSObject.Copy()
+        $copies[$n] = $clone   # before the children, so a link cycle terminates
+        if ($n.PSObject.Properties['Children'] -and $null -ne $n.Children) {
+            $kept = [System.Collections.Generic.List[object]]::new()
+            foreach ($c in $n.Children) {
+                $cc = & $copy $c
+                if ($null -ne $cc -and -not ($cc.Kind -eq 'Group' -and $cc.Children.Count -eq 0 -and $c.Children.Count -gt 0)) { $kept.Add($cc) }
+            }
+            $clone.Children = $kept
+        }
+        $clone
+    }
+    $roots = foreach ($r in $Catalog.Roots) {
+        $rc = & $copy $r
+        if ($null -ne $rc -and -not ($rc.Kind -eq 'Group' -and $rc.Children.Count -eq 0 -and $r.Children.Count -gt 0)) { $rc }
+    }
+    $result = $Catalog.PSObject.Copy()
+    $result.Roots = @($roots)
+    $result
+}
+
 function New-PickerState {
     <#
     .SYNOPSIS
@@ -91,6 +125,18 @@ function New-PickerState {
         [hashtable]$Installed = @{},
         [bool]$Rerun = $false
     )
+
+    # Without the owner's Data folder, the owner's items are not offered (#649).
+    # A hidden item is never installed as a companion either: it counts as an
+    # unchecked companion, which installing its package leaves out (#559).
+    $hidden = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not $env:Data) {
+        $whole = $Catalog
+        $Catalog = Get-PickerCatalogWithoutPersonal -Catalog $Catalog -Installed $Installed
+        $kept = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($root in $Catalog.Roots) { foreach ($leaf in (Get-PickerLeaves -Node $root)) { [void]$kept.Add($leaf.Identity) } }
+        foreach ($root in $whole.Roots) { foreach ($leaf in (Get-PickerLeaves -Node $root)) { if (-not $kept.Contains($leaf.Identity)) { [void]$hidden.Add($leaf.Identity) } } }
+    }
 
     # One leaf per identity. A package's own node wins over a manifest node for
     # the same thing, so labels and details describe the package.
@@ -166,8 +212,9 @@ function New-PickerState {
     }
 
     # Items set up for the bucket's owner (#628): drawn in their own color,
-    # toggled together with m, and off by default where $env:Data -- the
-    # owner's synced folder they read from -- is not set.
+    # toggled together with m. Where $env:Data -- the owner's synced folder
+    # they read from -- is not set, only installed ones are left (#649), and
+    # they stay off.
     $personal = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
     foreach ($leaf in $leaves.Values) {
         if ($leaf.PSObject.Properties['Personal'] -and $leaf.Personal) { [void]$personal.Add($leaf.Identity) }
@@ -176,6 +223,7 @@ function New-PickerState {
     $state = [pscustomobject]@{
         Catalog     = $Catalog
         Personal    = $personal
+        Hidden      = $hidden
         HasData     = [bool]$env:Data
         Always      = $always
         Companions  = $companions
@@ -291,6 +339,14 @@ function Get-PickerSkippedCompanions {
         }
     }
     $names = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
+    # An item hidden from the list (#649) is never checked, so it is left out
+    # too, unless a checked package needs it through DependsOn.
+    if ($State.PSObject.Properties['Hidden']) {
+        foreach ($id in $State.Hidden) {
+            $o = $State.Owner[$id]
+            if ($o -and $o.Bundle -eq $Bundle -and -not $needed.Contains($o.Name)) { [void]$names.Add($o.Name) }
+        }
+    }
     foreach ($set in $State.Companions.Values) {
         foreach ($id in $set) {
             if ($State.Selected.Contains($id)) { continue }
