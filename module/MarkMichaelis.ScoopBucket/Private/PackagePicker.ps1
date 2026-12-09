@@ -1049,7 +1049,13 @@ function Show-PackagePicker {
     try { $cursorWasVisible = [Console]::CursorVisible; [Console]::CursorVisible = $false } catch { }
     $alternate = $false
     try { $alternate = [bool]$Host.UI.SupportsVirtualTerminal } catch { }
-    if ($alternate) { [Console]::Write((Get-PickerScreenSequence -Mode Enter)) }
+    # UTF-8 output for the arrows and checkmarks, restored on the way out;
+    # the console's default code page would mangle them.
+    $savedEncoding = $null
+    if ($alternate) {
+        try { $savedEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { $savedEncoding = $null }
+        [Console]::Write((Get-PickerScreenSequence -Mode Enter))
+    }
     try {
         Clear-Host
         while ($true) {
@@ -1057,9 +1063,11 @@ function Show-PackagePicker {
             try { $height = [Console]::WindowHeight; $width = [Console]::WindowWidth - 1 } catch { }
             $screen = @(Format-PickerScreen -State $state -Width $width -Height $height)
             if ($alternate) {
-                # The host writes Unicode; [Console]::Out would encode the
-                # arrows and checkmarks in the console's code page.
-                $Host.UI.Write((ConvertTo-PickerFrame -Lines $screen -Width $width))
+                # Straight to the console: the host would strip the color
+                # codes under NO_COLOR or PlainText rendering. The console
+                # writes UTF-8 while the picker runs (set below).
+                [Console]::Out.Write((ConvertTo-PickerFrame -Lines $screen -Width $width))
+                [Console]::Out.Flush()
             } else {
                 try { [Console]::SetCursorPosition(0, 0) } catch { Clear-Host }
                 foreach ($line in $screen) {
@@ -1096,5 +1104,6 @@ function Show-PackagePicker {
     } finally {
         try { [Console]::CursorVisible = $cursorWasVisible } catch { }
         if ($alternate) { [Console]::Write((Get-PickerScreenSequence -Mode Exit)) } else { Clear-Host }
+        if ($savedEncoding) { try { [Console]::OutputEncoding = $savedEncoding } catch { } }
     }
 }
