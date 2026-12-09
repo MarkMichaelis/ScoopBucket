@@ -926,6 +926,9 @@ Describe 'Install-Package with no arguments opens the picker (#543)' -Tag 'Light
         }
         Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-PackageInstall { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Set-PickerInstalledMarker { }
+        # An elevated window: this test is about the marker, not the admin
+        # split (#630), and must pass from a normal window too.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
 
         $null = @(Install-Package -SkipCompletion -BucketPath $script:bucket 6>$null)
 

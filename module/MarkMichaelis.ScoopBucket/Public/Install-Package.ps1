@@ -284,42 +284,54 @@ function Install-Package {
     $completionByBundle = @($byBundle.Values)
     $completionFullBundles = $fullBundles.ToArray()
     $elevation = Get-ElevationContext
-    if (-not $elevation.Elevated) {
+    $handoff = $null
+    # Rows from a child process: collect, and report a Failed one as an error
+    # without stopping (the module runs with Stop; same rule as #522).
+    $errorActionBound = $PSBoundParameters.ContainsKey('ErrorAction')
+    $addChildRow = {
+        param($row)
+        $results.Add($row)
+        if ($row.Status -eq 'Failed') {
+            $errRec = if ($row.Error) { $row.Error } else {
+                [System.Management.Automation.ErrorRecord]::new(
+                    [System.Exception]::new("$($row.Name): $($row.Reason)"), 'PackageInstallFailed',
+                    [System.Management.Automation.ErrorCategory]::NotInstalled, $row.Name)
+            }
+            $pkgErrors.Add($errRec)
+            if (-not $errorActionBound) { $ErrorActionPreference = 'Continue' }
+            $PSCmdlet.WriteError($errRec)
+        }
+    }
+    if (-not $elevation.Elevated -or $elevation.OtherAccount) {
         $split = $null
         try {
-            # A bundle file that is gone is left to the dispatch below, which
-            # reports it (#559).
-            $planEntries = @(foreach ($entry in $byBundle.Values) {
-                $pkgObjects = if (Test-Path -LiteralPath $entry.BundlePath) { @(Get-BundlePackageObjects -BundlePath $entry.BundlePath) } else { @() }
-                $entrySkip = if ($entry.PSObject.Properties['Skip'] -or ($entry -is [hashtable] -and $entry.ContainsKey('Skip'))) {
-                    @($entry.Skip | Where-Object { $_ })
-                } else {
-                    @(Get-OptionalCompanionSkip -Packages $pkgObjects -Name @($entry.Names))
-                }
-                [pscustomobject]@{ BundlePath = $entry.BundlePath; Bundle = $entry.Bundle; Names = @($entry.Names); Skip = $entrySkip; Packages = $pkgObjects }
-            }) + @(foreach ($b in $fullBundles) {
-                $pkgObjects = if (Test-Path -LiteralPath $b.BundlePath) { @(Get-BundlePackageObjects -BundlePath $b.BundlePath) } else { @() }
-                [pscustomobject]@{ BundlePath = $b.BundlePath; Bundle = $b.Bundle; Names = @($pkgObjects | ForEach-Object { $_.Name }); Skip = @(); Packages = $pkgObjects }
-            })
-            # One entry per bundle: a bundle named in full and one of its
-            # packages named too must not run twice.
-            $merged = [ordered]@{}
-            foreach ($pe in $planEntries) {
-                if ($merged.Contains($pe.BundlePath)) {
-                    $m = $merged[$pe.BundlePath]
-                    $m.Names = @(@($m.Names) + @($pe.Names) | Select-Object -Unique)
-                    $m.Skip = @($m.Skip | Where-Object { $_ -in @($pe.Skip) })
-                } else {
-                    $merged[$pe.BundlePath] = $pe
-                }
-            }
-            $split = Split-InstallPlanByElevation -Entry @($merged.Values) -Manifest @($manifestNames) -First $firstManifests
+            $split = Split-InstallPlanByElevation -Entry @(Get-ElevationPlanEntry -ByBundle @($byBundle.Values) -FullBundle $fullBundles.ToArray()) `
+                -Manifest @($manifestNames) -First $firstManifests
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {
-            Write-Warning "Install-Package: could not work out which packages need admin ($($_.Exception.Message)); installing without elevation, so admin installs may fail."
+            Write-Warning "Install-Package: could not work out which packages need admin ($($_.Exception.Message)); installing everything in this window."
         }
+    }
 
+    # A bundle whose file is gone has no packages; it stays in this window's
+    # dispatch, which reports it (#559).
+    $missingBundles = if ($split) { @($split.User.Entries | Where-Object { @($_.Packages).Count -eq 0 }) } else { @() }
+    if ($elevation.Elevated -and $elevation.OtherAccount -and $split -and
+        @($split.User.Entries | Where-Object { @($_.Packages).Count -and @($_.Names).Count }).Count -gt 0) {
+        # Elevated as another account (#630): the admin packages install here;
+        # the per-user ones install as the signed-in user, after them.
+        $userEntries = @($split.User.Entries | Where-Object { @($_.Packages).Count -and @($_.Names).Count })
+        $userLabels = @($userEntries | ForEach-Object { $_.Names } | Where-Object { $_ })
+        if ($isWhatIf) {
+            Write-Host "Install-Package: this window runs as $($elevation.CurrentUser), not the signed-in user $($elevation.SignedInUser); a real run installs these as $($elevation.SignedInUser): $($userLabels -join ', ')"
+        } else {
+            $handoff = [pscustomobject]@{ Entries = $userEntries; Labels = $userLabels }
+            $byBundle = @{}
+            foreach ($a in @($split.Admin.Entries) + $missingBundles) { $byBundle[$a.BundlePath] = $a }
+            $fullBundles = [System.Collections.Generic.List[object]]::new()
+        }
+    } elseif (-not $elevation.Elevated) {
         if ($split -and @($split.Admin.Labels).Count -gt 0) {
             if ($isWhatIf) {
                 Write-Host "Install-Package: these need admin, so a real run from this window elevates them first (one Windows prompt): $(@($split.Admin.Labels) -join ', ')"
@@ -336,20 +348,7 @@ function Install-Package {
                     foreach ($row in @(Invoke-ElevatedInstallBatch -Context $elevation -Admin $split.Admin `
                                 -BucketPath $childBucket -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion)) {
                         if ($row.Status -in 'Failed', 'Skipped') { [void]$notInstalled.Add($row.Name) }
-                        $results.Add($row)
-                        if ($row.Status -eq 'Failed') {
-                            $errRec = if ($row.Error) { $row.Error } else {
-                                [System.Management.Automation.ErrorRecord]::new(
-                                    [System.Exception]::new("$($row.Name): $($row.Reason)"), 'PackageInstallFailed',
-                                    [System.Management.Automation.ErrorCategory]::NotInstalled, $row.Name)
-                            }
-                            $pkgErrors.Add($errRec)
-                            # The module runs with Stop; without an explicit
-                            # -ErrorAction, report the failure and carry on
-                            # (the same rule as Invoke-PackageInstall, #522).
-                            if (-not $PSBoundParameters.ContainsKey('ErrorAction')) { $ErrorActionPreference = 'Continue' }
-                            $PSCmdlet.WriteError($errRec)
-                        }
+                        . $addChildRow $row
                     }
                 } else {
                     foreach ($label in @($split.Admin.Labels)) {
@@ -360,34 +359,13 @@ function Install-Package {
                 }
                 # A user package that depends on an admin package that did not
                 # install is skipped too, rather than failing on its own.
-                foreach ($u in @($split.User.Entries)) {
-                    $byName = @{}
-                    foreach ($p in @($u.Packages)) { $byName[$p.Name] = $p }
-                    $blocked = {
-                        param($n, $seen)
-                        if (-not $seen.Add($n)) { return $false }
-                        foreach ($d in @($byName[$n].DependsOn)) {
-                            if (-not $d) { continue }
-                            if ($notInstalled.Contains($d)) { return $true }
-                            if ($byName.ContainsKey($d) -and (& $blocked $d $seen)) { return $true }
-                        }
-                        return $false
-                    }
-                    $drop = @($u.Names | Where-Object { & $blocked $_ ([System.Collections.Generic.HashSet[string]]::new()) })
-                    foreach ($n in $drop) {
-                        $results.Add([PackageResult]@{ Operation = 'Install'; Status = 'Skipped'; Name = $n; Bundle = $u.Bundle; Reason = 'depends on an admin package that was not installed' })
-                    }
-                    if ($drop.Count) {
-                        $u.Names = @($u.Names | Where-Object { $_ -notin $drop })
-                        $u.Skip = @($u.Skip) + $drop
-                    }
-                }
+                foreach ($row in @(Skip-BlockedUserPackage -Entry @($split.User.Entries) -NotInstalled $notInstalled)) { $results.Add($row) }
                 if ($choice -ne 'Elevate') {
                     $completionByBundle = @($split.User.Entries | Where-Object { @($_.Names).Count })
                 }
                 # The rest of this run installs the user packages only.
                 $byBundle = @{}
-                foreach ($u in @($split.User.Entries | Where-Object { @($_.Names).Count })) { $byBundle[$u.BundlePath] = $u }
+                foreach ($u in @($split.User.Entries | Where-Object { @($_.Names).Count }) + $missingBundles) { $byBundle[$u.BundlePath] = $u }
                 $fullBundles = [System.Collections.Generic.List[object]]::new()
                 $manifestNames = New-Object System.Collections.Generic.List[string]
                 $firstManifests = @()
@@ -661,6 +639,32 @@ function Install-Package {
     }
 
     . $dispatchManifests @($manifestNames | Where-Object { $firstManifests -notcontains $_ })
+
+    # --- Per-user packages as the signed-in user (#630) -------------------
+    if ($handoff) {
+        $notInstalled = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($r in $results) { if ($r.Status -in 'Failed', 'Skipped') { [void]$notInstalled.Add($r.Name) } }
+        foreach ($row in @(Skip-BlockedUserPackage -Entry $handoff.Entries -NotInstalled $notInstalled)) { $results.Add($row) }
+        $userEntries = @($handoff.Entries | Where-Object { @($_.Names).Count })
+        if ($userEntries.Count) {
+            $childBucket = if ($effectiveBucket) { (Resolve-Path -LiteralPath $effectiveBucket).ProviderPath } else { $null }
+            $batch = [pscustomobject]@{ Entries = $userEntries; Labels = @($userEntries | ForEach-Object { $_.Names }) }
+            # The admin packages are in already: a hand-off that throws must
+            # not lose their rows, so it becomes Failed rows like any bundle.
+            $handoffRows = try {
+                @(Invoke-SignedInUserInstallBatch -Context $elevation -Batch $batch `
+                        -BucketPath $childBucket -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion)
+            } catch [System.Management.Automation.PipelineStoppedException] {
+                throw
+            } catch {
+                $why = $_.Exception.Message
+                @(foreach ($l in $batch.Labels) {
+                    New-BundleDispatchFailure -Bundle '(signed-in user)' -Name $l -Message "Not installed as $($elevation.SignedInUser): $why"
+                })
+            }
+            foreach ($row in $handoffRows) { . $addChildRow $row }
+        }
+    }
 
     # --- Post-install: register completers in the caller's session ---------
     # Register-PackageCompletion writes sentinel blocks to

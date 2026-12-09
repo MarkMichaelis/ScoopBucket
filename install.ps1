@@ -694,6 +694,69 @@ function Invoke-BootstrapPicker {
   }
 }
 
+function Get-BootstrapRegistrationArgument {
+  <#
+  .SYNOPSIS
+      The PowerShell 7 command line that registers the bucket module for the
+      signed-in user (#630).
+  .DESCRIPTION
+      Pure. Imports the module and runs its Register-BucketModuleForSignedInUser,
+      which runs Register-BucketModule.ps1 here when this window runs as the
+      signed-in user, and otherwise writes the profile import as that user.
+      Paths are quoted as in Get-BootstrapPickerArgument.
+  #>
+  [OutputType([string[]])]
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ModulePath,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ScriptPath,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ScoopRoot
+  )
+  $apostrophes = "'" + [char]0x2018 + [char]0x2019 + [char]0x201A + [char]0x201B
+  $q = { param($v) "'" + ($v -replace "([$apostrophes])", '$1$1') + "'" }
+  @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+    ("Import-Module $(& $q $ModulePath) -Force; " +
+      "& (Get-Module MarkMichaelis.ScoopBucket) { param(`$s, `$r) Register-BucketModuleForSignedInUser -ScriptPath `$s -ScoopRoot `$r } $(& $q $ScriptPath) $(& $q $ScoopRoot)"))
+}
+
+function Invoke-BootstrapModuleRegistration {
+  <#
+  .SYNOPSIS
+      Make `Install-Package` this bucket's command in the signed-in user's
+      PowerShell 7 profile, on every machine (#630, #628).
+  .DESCRIPTION
+      Runs the bucket clone's Register-BucketModule.ps1 through the module,
+      so the profile import lands in the profile of the person signed in,
+      also when this window is elevated as another account. Idempotent. A
+      failure is a warning: the bootstrap and the package list still work.
+  .PARAMETER PwshPath
+      Path to PowerShell 7, from Install-BootstrapPowerShell.
+  .PARAMETER ModulePath
+      The bucket's module, from Get-BootstrapModulePath.
+  .PARAMETER ScoopRoot
+      The scoop root, from Resolve-BootstrapScoopRoot.
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PwshPath,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ModulePath,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ScoopRoot
+  )
+  # <bucket>\module\MarkMichaelis.ScoopBucket\<psd1> -> <bucket>
+  $bucketRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $ModulePath))
+  $scriptPath = Join-Path $bucketRoot 'Register-BucketModule.ps1'
+  if (-not (Test-Path -LiteralPath $ModulePath) -or -not (Test-Path -LiteralPath $scriptPath)) {
+    Write-Warning "Could not register the bucket module: '$ModulePath' or '$scriptPath' is missing."
+    return
+  }
+  Write-Host 'Registering the bucket module in your PowerShell profile.' -ForegroundColor Cyan
+  $regArgs = Get-BootstrapRegistrationArgument -ModulePath $ModulePath -ScriptPath $scriptPath -ScoopRoot $ScoopRoot
+  & $PwshPath @regArgs
+  if ($LASTEXITCODE) {
+    Write-Warning "Registering the bucket module failed (exit code $LASTEXITCODE). Run it later from PowerShell 7: & '$scriptPath'"
+  }
+}
+
 function Add-ScoopBucket {
   <#
   .SYNOPSIS
@@ -755,4 +818,10 @@ $pwshPath = Install-BootstrapPowerShell
 
 # Choose what to install from the bucket's package list (#543). Nothing is
 # installed beyond the engines without the owner's say-so.
-Invoke-BootstrapPicker -ScoopPath $scoopPath -PwshPath $pwshPath -ModulePath (Get-BootstrapModulePath -ScoopRoot (Resolve-BootstrapScoopRoot -ScoopPath $scoopPath -Fallback $scoopRoot))
+$bootstrapScoopRoot = Resolve-BootstrapScoopRoot -ScoopPath $scoopPath -Fallback $scoopRoot
+$modulePath = Get-BootstrapModulePath -ScoopRoot $bootstrapScoopRoot
+
+# Make Install-Package this bucket's command for the signed-in user (#630).
+Invoke-BootstrapModuleRegistration -PwshPath $pwshPath -ModulePath $modulePath -ScoopRoot $bootstrapScoopRoot
+
+Invoke-BootstrapPicker -ScoopPath $scoopPath -PwshPath $pwshPath -ModulePath $modulePath

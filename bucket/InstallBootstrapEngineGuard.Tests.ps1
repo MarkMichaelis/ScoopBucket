@@ -58,6 +58,8 @@ BeforeAll {
         'Get-BootstrapPickerArgument'
         'Invoke-BootstrapPicker'
         'Resolve-BootstrapScoopRoot'
+        'Get-BootstrapRegistrationArgument'
+        'Invoke-BootstrapModuleRegistration'
     )
     foreach ($fn in $script:installFunctions) {
         if ($fn.Name -in $wanted) { . ([scriptblock]::Create($fn.Extent.Text)) }
@@ -505,7 +507,8 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
 
     It 'opens the package picker instead of installing a fixed bundle (#543)' {
         $body = Get-Content -LiteralPath $script:installPath -Raw
-        $body | Should -Match 'Invoke-BootstrapPicker -ScoopPath \$scoopPath -PwshPath \$pwshPath -ModulePath \(Get-BootstrapModulePath -ScoopRoot \(Resolve-BootstrapScoopRoot -ScoopPath \$scoopPath -Fallback \$scoopRoot\)\)'
+        $body | Should -Match '\$modulePath = Get-BootstrapModulePath -ScoopRoot \$bootstrapScoopRoot'
+        $body | Should -Match 'Invoke-BootstrapPicker -ScoopPath \$scoopPath -PwshPath \$pwshPath -ModulePath \$modulePath'
         $body | Should -Not -Match "'OSBasePackages' \| ForEach-Object"
         $body | Should -Not -Match '& \$scoopPath (install -g|update) \$(app|Name)\b' -Because 'a bundle run by scoop in this host would run under Windows PowerShell'
     }
@@ -561,6 +564,53 @@ Describe 'install.ps1 -- PowerShell 7 for bundles (issue #504)' -Tag 'Light', 'M
     It 'refuses to run <_> below PowerShell 7' -ForEach @('OSBasePackages', 'DeveloperBasePackages', 'ClientBasePackages', 'AIAgents') {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot "$_.ps1") -TotalCount 1) |
             Should -Be '#requires -Version 7.0'
+    }
+
+    It 'registers the bucket module for the signed-in user before opening the picker (#630)' {
+        $body = Get-Content -LiteralPath $script:installPath -Raw
+        $register = $body.IndexOf('Invoke-BootstrapModuleRegistration -PwshPath $pwshPath -ModulePath $modulePath -ScoopRoot $bootstrapScoopRoot')
+        $picker = $body.IndexOf('Invoke-BootstrapPicker -ScoopPath $scoopPath')
+        $register | Should -BeGreaterThan 0
+        $register | Should -BeLessThan $picker
+    }
+
+    It 'runs the registration through the module, quoting every path' {
+        $argv = @(Get-BootstrapRegistrationArgument -ModulePath "C:\it's\M.psd1" -ScriptPath 'C:\b\Register-BucketModule.ps1' -ScoopRoot 'C:\ProgramData\scoop')
+        $argv[0..3] | Should -Be @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command')
+        $argv[4] | Should -Match "Import-Module 'C:\\it''s\\M\.psd1'"
+        $argv[4] | Should -Match 'Register-BucketModuleForSignedInUser'
+        $argv[4] | Should -Match "'C:\\b\\Register-BucketModule\.ps1' 'C:\\ProgramData\\scoop'$"
+    }
+
+    Context 'Invoke-BootstrapModuleRegistration (#630)' {
+        BeforeEach {
+            $script:savedExitCode = $global:LASTEXITCODE
+            $script:pwshCalls = [System.Collections.Generic.List[string]]::new()
+            $script:fakeExitCode = 0
+            function script:Invoke-FakePwsh { $script:pwshCalls.Add($args -join ' '); $global:LASTEXITCODE = $script:fakeExitCode }
+            $bucket = Join-Path $TestDrive 'buckets\MarkMichaelis'
+            $script:regModule = (New-Item -ItemType File -Force -Path (Join-Path $bucket 'module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1')).FullName
+            $null = New-Item -ItemType File -Force -Path (Join-Path $bucket 'Register-BucketModule.ps1')
+        }
+        AfterEach { $global:LASTEXITCODE = $script:savedExitCode }
+
+        It 'runs the bucket clone''s Register-BucketModule.ps1 under PowerShell 7' {
+            Invoke-BootstrapModuleRegistration -PwshPath 'Invoke-FakePwsh' -ModulePath $script:regModule -ScoopRoot 'C:\s'
+            $script:pwshCalls | Should -HaveCount 1
+            $script:pwshCalls[0] | Should -Match 'Register-BucketModule\.ps1'
+        }
+
+        It 'warns, rather than stops, when the registration fails' {
+            $script:fakeExitCode = 1
+            Invoke-BootstrapModuleRegistration -PwshPath 'Invoke-FakePwsh' -ModulePath $script:regModule -ScoopRoot 'C:\s' -WarningVariable warned 3>$null
+            $warned | Should -Not -BeNullOrEmpty
+        }
+
+        It 'warns and skips when the script is missing' {
+            Invoke-BootstrapModuleRegistration -PwshPath 'Invoke-FakePwsh' -ModulePath (Join-Path $TestDrive 'nope\module\M\M.psd1') -ScoopRoot 'C:\s' -WarningVariable warned 3>$null
+            $warned | Should -Not -BeNullOrEmpty
+            $script:pwshCalls | Should -HaveCount 0
+        }
     }
 
     Context 'Invoke-BootstrapPicker (#543)' {
