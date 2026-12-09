@@ -1065,7 +1065,7 @@ function Show-PackagePicker {
             if ($alternate) {
                 # Straight to the console: the host would strip the color
                 # codes under NO_COLOR or PlainText rendering. The console
-                # writes UTF-8 while the picker runs (set below).
+                # writes UTF-8 while the picker runs (set above).
                 [Console]::Out.Write((ConvertTo-PickerFrame -Lines $screen -Width $width))
                 [Console]::Out.Flush()
             } else {
