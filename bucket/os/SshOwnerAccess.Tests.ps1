@@ -707,7 +707,7 @@ Describe 'Uninstall-SshOwnerAccess' -Tag 'Light' {
         Uninstall-SshOwnerAccess
 
         Should -Invoke Write-Host -ParameterFilter { $Object -like '*stays trusted: no record*' }
-        Should -Invoke Write-Host -Times 0 -ParameterFilter { $Object -like '*without the launcher*' }
+        Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { $Object -like '*without the launcher*' }
     }
 
     It 'removes its record even when the key file is gone (#651)' {
