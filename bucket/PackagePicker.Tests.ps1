@@ -691,7 +691,7 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
         $lines = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $state
         $row = @($lines | Where-Object { $_.Text -match '\] mine\b' })[0]
         $row.Segments | Where-Object { $_.Text -match '^mine' } | ForEach-Object Color | Should -Be 'Magenta'
-        $row.Segments[0].Color | Should -Be 'Gray' -Because 'the box keeps the color of what will happen'
+        $row.Segments[0].Color | Should -Be (& $script:M { Get-PickerBoxColor -Box '[x]' }) -Because 'the box keeps the color of what will happen: mine starts checked where Data is set'
         $plain = @($lines | Where-Object { $_.Text -match '\] plain\b' })[0]
         $plain.PSObject.Properties['Segments'] | Should -BeNullOrEmpty
         ($lines[0].Segments | Where-Object Text -eq 'mine').Color | Should -Be 'Magenta'
