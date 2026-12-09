@@ -875,7 +875,7 @@ function Invoke-PickerKey {
             ([ConsoleKey]::PageUp)    { $State.ReviewTop -= 10 }
             ([ConsoleKey]::PageDown)  { $State.ReviewTop += 10 }
             ([ConsoleKey]::Home)      { $State.ReviewTop = 0 }
-            ([ConsoleKey]::End)       { $State.ReviewTop = [int]::MaxValue }   # clamped when drawn
+            ([ConsoleKey]::End)       { $State.ReviewTop = 1000000 }   # clamped when drawn
         }
         if ($Key.Key -in [ConsoleKey]::Escape, [ConsoleKey]::Backspace -or $Key.KeyChar -in 'n', 'N') { $State.Mode = 'Tree' }
         return 'Continue'
@@ -1004,8 +1004,32 @@ function ConvertTo-PickerFrame {
         [void]$sb.Append("$esc[0m$esc[K")
         if ($i -lt $Lines.Count - 1) { [void]$sb.Append("`r`n") }
     }
-    [void]$sb.Append("$esc[?2026l")
+    # Clear below the last row: a window made taller keeps no stale rows.
+    [void]$sb.Append("$esc[J$esc[?2026l")
     $sb.ToString()
+}
+
+function Get-PickerInstalledMarkerPath {
+    # A file under the owner's local app data that records that the picker
+    # has installed on this machine, so the next run starts from what is
+    # installed (#645). $null when there is no local app data folder.
+    [OutputType([string])]
+    param()
+    if ($script:PickerInstalledMarkerPath) { return $script:PickerInstalledMarkerPath }   # tests
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    if ($local) { Join-Path $local 'MarkMichaelis.ScoopBucket\picker-installed' } else { $null }
+}
+
+function Set-PickerInstalledMarker {
+    # Record a picker install on this machine. A failure only means the next
+    # run starts from the default set again.
+    param()
+    $marker = Get-PickerInstalledMarkerPath
+    if (-not $marker) { return }
+    try {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
+        Set-Content -LiteralPath $marker -Value (Get-Date -Format o) -Encoding utf8
+    } catch { Write-Verbose "Could not record the picker install at ${marker}: $_" }
 }
 
 function Show-PackagePicker {
@@ -1019,11 +1043,8 @@ function Show-PackagePicker {
         [Parameter(Mandatory)][object]$Catalog,
         [hashtable]$Installed = @{}
     )
-    # A marker under the owner's local app data records that the picker has
-    # installed on this machine, so the next run starts from what is
-    # installed (#645).
-    $marker = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MarkMichaelis.ScoopBucket\picker-installed'
-    $state = New-PickerState -Catalog $Catalog -Installed $Installed -Rerun (Test-Path -LiteralPath $marker)
+    $marker = Get-PickerInstalledMarkerPath
+    $state = New-PickerState -Catalog $Catalog -Installed $Installed -Rerun ([bool]$marker -and (Test-Path -LiteralPath $marker))
     $cursorWasVisible = $true
     try { $cursorWasVisible = [Console]::CursorVisible; [Console]::CursorVisible = $false } catch { }
     $alternate = $false
@@ -1036,8 +1057,9 @@ function Show-PackagePicker {
             try { $height = [Console]::WindowHeight; $width = [Console]::WindowWidth - 1 } catch { }
             $screen = @(Format-PickerScreen -State $state -Width $width -Height $height)
             if ($alternate) {
-                [Console]::Out.Write((ConvertTo-PickerFrame -Lines $screen -Width $width))
-                [Console]::Out.Flush()
+                # The host writes Unicode; [Console]::Out would encode the
+                # arrows and checkmarks in the console's code page.
+                $Host.UI.Write((ConvertTo-PickerFrame -Lines $screen -Width $width))
             } else {
                 try { [Console]::SetCursorPosition(0, 0) } catch { Clear-Host }
                 foreach ($line in $screen) {
@@ -1067,13 +1089,7 @@ function Show-PackagePicker {
                 if (-not $wasReview -and $state.Mode -eq 'Review') { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } }
                 switch ($result) {
                     'Cancel'  { return $null }
-                    'Confirm' {
-                        try {
-                            New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
-                            Set-Content -LiteralPath $marker -Value (Get-Date -Format o) -Encoding utf8
-                        } catch { Write-Verbose "Could not record the picker run at ${marker}: $_" }
-                        return Get-PickerPlan -State $state
-                    }
+                    'Confirm' { return Get-PickerPlan -State $state }
                 }
             } while ([Console]::KeyAvailable)
         }
