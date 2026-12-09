@@ -282,10 +282,21 @@ function Test-PickerInstalledElsewhere {
     $State.Installed.ContainsKey($Identity) -and $State.Installed[$Identity] -is [string] -and $State.Installed[$Identity] -eq 'Elsewhere'
 }
 
+function Test-PickerLocked {
+    # A personal item on a PC without $env:Data (#649): it reads from that
+    # folder, so it can never be checked there. Only an installed one is in
+    # the list at all, shown as [=].
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    -not $State.HasData -and $State.Personal.Contains($Identity)
+}
+
 function Update-PickerRequired {
     # What the checked packages pull in (DependsOn / Companions), per the
     # bundle that installs each of them.
     param([Parameter(Mandatory)][object]$State)
+    # Every way of checking an item ends here, so this one guard keeps a
+    # locked item unchecked: Space on it, a group, its package, m or a (#649).
+    foreach ($id in @($State.Personal)) { if (Test-PickerLocked -State $State -Identity $id) { [void]$State.Selected.Remove($id) } }
     $State.Required.Clear()
     foreach ($id in $State.Always) { if (-not $State.Selected.Contains($id)) { [void]$State.Required.Add($id) } }
     foreach ($name in $State.Catalog.Order) {
@@ -455,6 +466,8 @@ function Get-PickerGroupTarget {
         [AllowEmptyCollection()][string[]]$Before
     )
     foreach ($id in $Ids) {
+        # Without $env:Data a personal item cannot run, so no step checks it (#649).
+        if (Test-PickerLocked -State $State -Identity $id) { continue }
         $installed = Test-PickerInstalled -State $State -Identity $id
         # An app installed another way (#625) keeps its box like an installed
         # one, but is not one this bucket can upgrade.
