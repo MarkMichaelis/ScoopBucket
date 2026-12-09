@@ -498,7 +498,7 @@ function Get-ScheduledTaskRunStatus {
     .SYNOPSIS
         One poll of a one-shot task: Done, and the exit code once done.
     .DESCRIPTION
-        Still running (Running/Queued) -> not done. Never started after the
+        Still running (Running, or Queued after a first run) -> not done. Never started after the
         start timeout -> done, exit code -1.
         Ready with a run time -> done with LastTaskResult. A result of
         0x41301 (267009, "running") read just as the task ended -> not done

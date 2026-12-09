@@ -267,6 +267,7 @@ Describe 'Install-Package elevation split' -Tag 'Light', 'Module' {
         It 'still reports a bundle whose file is gone, next to the hand-off' {
             Mock -ModuleName MarkMichaelis.ScoopBucket Test-PickerInteractive { $true }
             Mock -ModuleName MarkMichaelis.ScoopBucket Get-InstalledPackageMap { @{} }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Set-PickerInstalledMarker { }
             Mock -ModuleName MarkMichaelis.ScoopBucket Show-PackagePicker {
                 $mix = Join-Path $script:tmpBucket 'MixBundle.ps1'
                 $gone = Join-Path $TestDrive 'gone\RootC.ps1'
