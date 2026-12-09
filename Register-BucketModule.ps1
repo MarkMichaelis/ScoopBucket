@@ -190,7 +190,11 @@ function Get-BucketModuleImportBlock {
     # lookup when the profile runs, so PCs sharing a profile each find theirs.
     param([string]$Link, [string]$ScoopRoot, [string]$DefaultRoot)
     if ($DefaultRoot -and ($DefaultRoot.TrimEnd('\') -ieq $ScoopRoot.TrimEnd('\'))) {
-        $line = "& { `$m = Join-Path `$(if (`$env:SCOOP) { `$env:SCOOP } else { Join-Path `$HOME 'scoop' }) 'modules\$($script:ModuleName)'; if (Test-Path -LiteralPath `$m) { Import-Module `$m -Global } }"
+        # No script block and no variable: the manifest's ScriptsToProcess
+        # defines the module's classes in the CALLER's scope, so the import
+        # must run in the profile's own scope (#642). $( ) adds no scope.
+        $path = "(Join-Path `$(if (`$env:SCOOP) { `$env:SCOOP } else { Join-Path `$HOME 'scoop' }) 'modules\$($script:ModuleName)')"
+        $line = "if (Test-Path -LiteralPath $path) { Import-Module $path }"
     } else {
         $quoted = "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Link) + "'"
         $line = "if (Test-Path -LiteralPath $quoted) { Import-Module $quoted }"
