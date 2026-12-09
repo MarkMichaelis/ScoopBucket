@@ -21,7 +21,10 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
         function New-FakeModuleSource {
             param([Parameter(Mandatory)][string]$Path, [string]$Marker = ([guid]::NewGuid().ToString('N')))
             New-Item -ItemType Directory -Force -Path $Path | Out-Null
-            Set-Content -LiteralPath (Join-Path $Path 'MarkMichaelis.ScoopBucket.psd1') -Value "@{ ModuleVersion = '9.9.9' }" -Encoding utf8
+            # ScriptsToProcess defines a class in the importer's scope, as the
+            # real manifest does for [Package] / [PackageResult] (#642).
+            Set-Content -LiteralPath (Join-Path $Path 'Types.ps1') -Value 'class FakeScoopBucketResult { }' -Encoding utf8
+            Set-Content -LiteralPath (Join-Path $Path 'MarkMichaelis.ScoopBucket.psd1') -Value "@{ ModuleVersion = '9.9.9'; ScriptsToProcess = @('Types.ps1') }" -Encoding utf8
             Set-Content -LiteralPath (Join-Path $Path 'marker.txt') -Value $Marker -Encoding utf8
             return [pscustomobject]@{ Path = $Path; Marker = $Marker }
         }
@@ -138,9 +141,11 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
             # a psmodule app. Returns the loaded version and any errors.
             function Invoke-ProfileInFreshShell {
                 $pwsh = (Get-Process -Id $PID).Path
+                # errors= before type=: a missing type adds to $Error.
                 $code = ". '$($script:Prof -replace "'", "''")'; " +
                     "'version=' + [string](Get-Module MarkMichaelis.ScoopBucket).Version; " +
-                    "'errors=' + `$Error.Count"
+                    "'errors=' + `$Error.Count; " +
+                    "'type=' + [bool]`$(try { Invoke-Expression '[FakeScoopBucketResult]' } catch { `$null })"
                 & $pwsh -NoProfile -NonInteractive -Command $code 2>&1 | ForEach-Object { "$_" }
             }
         }
@@ -158,6 +163,7 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
             $out = Invoke-ProfileInFreshShell
             $out | Should -Contain 'version=9.9.9'
             $out | Should -Contain 'errors=0'
+            $out | Should -Contain 'type=True'
         }
 
         It 'repairs an existing bare-name import block in place' {
@@ -228,6 +234,8 @@ Describe 'Register-BucketModule' -Tag 'Light', 'Admin' {
                 $out = Invoke-ProfileInFreshShell
                 $out | Should -Contain 'version=9.9.9'
                 $out | Should -Contain 'errors=0'
+                # The module's classes reach the session, as Install-Package needs (#642).
+                $out | Should -Contain 'type=True'
                 # Another PC sharing this profile keeps scoop somewhere else.
                 $other = Join-Path $script:Root 'other-scoop'
                 $src2 = New-FakeModuleSource -Path (Join-Path $script:Root 'src2\MarkMichaelis.ScoopBucket')
