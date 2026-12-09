@@ -15,12 +15,14 @@
 
       1. Create a directory junction
              <scoopRoot>\modules\MarkMichaelis.ScoopBucket
-         pointing at the module source. Because <scoopRoot>\modules is on
-         PSModulePath, the module becomes discoverable by name.
-      2. Append exactly one `Import-Module MarkMichaelis.ScoopBucket` line to
-         the CurrentUserAllHosts profile (inside a distinctly-marked sentinel
+         pointing at the module source. Where <scoopRoot>\modules is on
+         PSModulePath, the module is also discoverable by name. Scoop adds it
+         only when it installs an app with a psmodule section (#638).
+      2. Append exactly one import of that junction, by full path, to the
+         CurrentUserAllHosts profile (inside a distinctly-marked sentinel
          block) so an interactive shell eagerly imports the module and our
-         Install-Package shadows PackageManagement's.
+         Install-Package shadows PackageManagement's. A re-run replaces an
+         older block, such as the bare-name import (#638).
 
     Both steps are idempotent (safe to re-run) and honor -WhatIf / -Confirm.
     This helper is intentionally NOT wired as a `depends` of any bundle, so
@@ -172,22 +174,40 @@ function Uninstall-BucketModuleJunction {
     }
 }
 
+function Get-BucketModuleImportBlock {
+    # The import names the junction by its full path: <scoopRoot>\modules is on
+    # PSModulePath only after scoop installs an app with a psmodule section, so
+    # a bare name fails on a fresh PC (#638). The Test-Path guard keeps a
+    # profile that syncs (e.g. through OneDrive) to a PC without the module quiet.
+    param([string]$Link)
+    $quoted = "'" + ($Link -replace "'", "''") + "'"
+    $script:BeginMarker + "`n" + "if (Test-Path -LiteralPath $quoted) { Import-Module $quoted }" + "`n" + $script:EndMarker
+}
+
 function Add-BucketModuleImport {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$ProfilePath)
+    param([string]$ProfilePath, [string]$Link)
     $current = if (Test-Path -LiteralPath $ProfilePath) { Get-Content -Raw -LiteralPath $ProfilePath } else { '' }
     if ($null -eq $current) { $current = '' }
-    if ($current -match [regex]::Escape($script:BeginMarker)) { Write-Verbose "Import block already present."; return }
+    $block = Get-BucketModuleImportBlock -Link $Link
+    $pattern = '(?s)' + [regex]::Escape($script:BeginMarker) + '.*?' + [regex]::Escape($script:EndMarker)
+    $existing = [regex]::Match($current, $pattern)
+    if ($existing.Success -and ($existing.Value -replace '\r', '') -eq $block) { Write-Verbose "Import block already current."; return }
     if (-not $PSCmdlet.ShouldProcess($ProfilePath, "Add $($script:ModuleName) import")) { return }
     $parent = Split-Path -Parent $ProfilePath
     if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    $block = $script:BeginMarker + "`n" + "Import-Module $($script:ModuleName)" + "`n" + $script:EndMarker
-    $prefix = if ($current -and -not $current.EndsWith("`n")) { "`n" } else { '' }
+    $updated = if ($existing.Success) {
+        # An older block (the bare-name import, #638) is replaced in place.
+        $current.Substring(0, $existing.Index) + $block + $current.Substring($existing.Index + $existing.Length)
+    } else {
+        $prefix = if ($current -and -not $current.EndsWith("`n")) { "`n" } else { '' }
+        $current + $prefix + $block
+    }
     # Rewrite the whole profile in one pass (mirrors Remove-BucketModuleImport) so a file
     # previously saved with a different encoding (e.g. UTF-16) is not corrupted by appending
     # UTF-8 bytes; the result is a single, consistent UTF-8 encoding. (#391 review)
-    Set-Content -LiteralPath $ProfilePath -Value ($current + $prefix + $block) -Encoding utf8
-    Write-Verbose "Added $($script:ModuleName) import block to $ProfilePath"
+    Set-Content -LiteralPath $ProfilePath -Value $updated -Encoding utf8
+    Write-Verbose "Wrote $($script:ModuleName) import block to $ProfilePath"
 }
 
 function Remove-BucketModuleImport {
@@ -217,4 +237,4 @@ if ($Remove) {
 
 $source = Resolve-ModuleSource -ModulePath $ModulePath -FromLocalRepo:$FromLocalRepo -ScoopRoot $resolvedScoop -ScriptRoot $PSScriptRoot
 Install-BucketModuleJunction -Link $link -Source $source
-Add-BucketModuleImport -ProfilePath $ProfilePath
+Add-BucketModuleImport -ProfilePath $ProfilePath -Link $link
