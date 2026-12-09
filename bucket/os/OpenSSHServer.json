@@ -11,7 +11,7 @@
         "Installing replaces an existing OpenSSH DefaultShell with PowerShell 7. The 'OpenSSH-Server-In-TCP' firewall rule keeps the network profiles Windows gives it; check them with 'Get-NetFirewallRule -Name OpenSSH-Server-In-TCP | Select-Object Profile' if a connection is refused.",
         "Uninstalling disables the firewall rule and sets sshd to Disabled, then stops sshd, which drops an SSH session it is run from. The Windows feature, host keys and sshd_config stay."
     ],
-    "version": "1.22.000",
+    "version": "1.23.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/OpenSSHServer.ps1"
     ],
