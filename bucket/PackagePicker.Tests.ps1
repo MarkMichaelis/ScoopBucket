@@ -639,6 +639,22 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
         $state.Selected | Should -Not -Contain 'scoop|MarkMichaelis/Mine'
     }
 
+    It 'leaves an installed personal item unchecked with m or a where $env:Data is not set (#649)' {
+        $saved = $env:Data
+        try {
+            $env:Data = ''
+            $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'scoop|MarkMichaelis/Mine' = $true } } $script:ownerCatalog
+        } finally { $env:Data = $saved }
+        foreach ($key in @(
+                [System.ConsoleKeyInfo]::new('m', [System.ConsoleKey]::M, $false, $false, $false),
+                [System.ConsoleKeyInfo]::new('a', [System.ConsoleKey]::A, $false, $false, $false))) {
+            $null = & $script:M { param($s, $k) Invoke-PickerKey -State $s -Key $k } $state $key
+            & $script:ownerBox $state 'mine' | Should -Be '[=]' -Because "$($key.KeyChar) must not re-run an item that needs the Data folder"
+        }
+        $lines = & $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 20 } $state
+        $lines[0].Text | Should -Not -Match '\bmine\b' -Because 'the m key is not offered where it does nothing'
+    }
+
     It 'clears every personal item with m, and checks them with m again' {
         $state = & $script:newOwnerState 'D:\Data'
         $m = [System.ConsoleKeyInfo]::new('m', [System.ConsoleKey]::M, $false, $false, $false)
