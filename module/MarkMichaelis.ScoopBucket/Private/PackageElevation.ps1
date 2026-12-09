@@ -69,8 +69,8 @@ function Get-ElevationContext {
         # a standard user who typed an admin's credentials at the Windows
         # prompt. Per-user installs must then run as the signed-in user. A
         # session that is not a window on the console (SSH, WinRM, a service
-        # or SYSTEM task) is someone else's session, so it never counts. Over
-        # RDP Win32_ComputerSystem has no UserName, so it does not apply.
+        # or SYSTEM task, an RDP session while someone else is at the
+        # console) is someone else's session, so it never counts.
         OtherAccount = [bool]($console -and $signedIn -and $current -and ($signedIn -ine $current))
     }
 }
@@ -78,14 +78,26 @@ function Get-ElevationContext {
 function Test-ConsoleSession {
     <#
     .SYNOPSIS
-        True when this process is an interactive window in a user session:
-        not a service or SYSTEM task (session 0), not a remoting session.
-        Wrapped so tests can mock it.
+        True when this process is an interactive window in the console
+        session: not a service or SYSTEM task, not a remoting session, not an
+        RDP session. Wrapped so tests can mock it.
     #>
     [OutputType([bool])]
     param()
-    [bool]([Environment]::UserInteractive -and -not $PSSenderInfo -and
-        [System.Diagnostics.Process]::GetCurrentProcess().SessionId -ne 0)
+    if (-not [Environment]::UserInteractive -or $PSSenderInfo) { return $false }
+    try {
+        if (-not ('ScoopBucket.ConsoleSession' -as [type])) {
+            Add-Type -Namespace ScoopBucket -Name ConsoleSession -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint WTSGetActiveConsoleSessionId();
+'@
+        }
+        $consoleId = [ScoopBucket.ConsoleSession]::WTSGetActiveConsoleSessionId()
+        $mine = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+        return [bool]($mine -ne 0 -and [long]$mine -eq [long]$consoleId)
+    } catch {
+        return $false
+    }
 }
 
 function Get-SignedInUser {
@@ -501,7 +513,9 @@ function Get-ScheduledTaskRunStatus {
         [switch]$TimedOut
     )
     $ran = $null -ne $LastRunTime -and $LastRunTime -ge [datetime]'2000-01-01'
-    if ($State -in 'Running', 'Queued' -or ($ran -and $LastTaskResult -eq 267009)) {
+    # Queued before a first run counts as not started, so the start timeout
+    # applies to it.
+    if ($State -eq 'Running' -or ($ran -and ($State -eq 'Queued' -or $LastTaskResult -eq 267009))) {
         if ($TimedOut) { return [pscustomobject]@{ Done = $true; ExitCode = [long]-2 } }
         return [pscustomobject]@{ Done = $false; ExitCode = $null }
     }
@@ -577,12 +591,14 @@ function Invoke-SignedInUserInstallBatch {
         [switch]$NoUpgrade,
         [switch]$SkipCompletion
     )
-    $work = Join-Path (Get-HandoffRoot) ([guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    # Only SYSTEM, Administrators and the signed-in user may touch the spec:
+    # the child loads the bundle scripts it names. The folder is created with
+    # that ACL in one step, so nobody can drop a file in first. SIDs, not
+    # names, so lookups cannot fail on the way.
+    $root = Get-HandoffRoot
+    if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Path $root -Force | Out-Null }
+    $work = Join-Path $root ([guid]::NewGuid().ToString('N'))
     try {
-        # Only SYSTEM, Administrators and the signed-in user may touch the
-        # spec: the child loads the bundle scripts it names. SIDs, not names,
-        # so lookups cannot fail on the way.
         $userSid = ([System.Security.Principal.NTAccount]$Context.SignedInUser).Translate([System.Security.Principal.SecurityIdentifier])
         $acl = [System.Security.AccessControl.DirectorySecurity]::new()
         $acl.SetAccessRuleProtection($true, $false)
@@ -594,7 +610,7 @@ function Invoke-SignedInUserInstallBatch {
             $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
                 $rule[0], [System.Security.AccessControl.FileSystemRights]$rule[1], $inherit, 'None', 'Allow'))
         }
-        Set-Acl -LiteralPath $work -AclObject $acl
+        [void][System.IO.FileSystemAclExtensions]::CreateDirectory($acl, $work)
         $specPath = Join-Path $work 'spec.xml'
         $resultPath = Join-Path $work 'result.xml'
         $logPath = Join-Path $work 'transcript.txt'

@@ -264,6 +264,27 @@ Describe 'Install-Package elevation split' -Tag 'Light', 'Module' {
             ($result | Where-Object Name -eq 'userApp').Reason | Should -Match 'no task scheduler'
         }
 
+        It 'still reports a bundle whose file is gone, next to the hand-off' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-PickerInteractive { $true }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-InstalledPackageMap { @{} }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Show-PackagePicker {
+                $mix = Join-Path $script:tmpBucket 'MixBundle.ps1'
+                $gone = Join-Path $TestDrive 'gone\RootC.ps1'
+                [pscustomobject]@{
+                    ByBundle  = @{
+                        $mix  = [pscustomobject]@{ BundlePath = $mix; Bundle = 'MixBundle'; Names = @('machineApp', 'userApp'); Skip = @() }
+                        $gone = [pscustomobject]@{ BundlePath = $gone; Bundle = 'RootC'; Names = @('app'); Skip = @() }
+                    }
+                    Manifests = @()
+                }
+            }
+            $result = @(Install-Package -SkipCompletion -IncludeUnchanged -BucketPath $script:tmpBucket `
+                    -ErrorAction SilentlyContinue -ErrorVariable errs -WarningAction SilentlyContinue)
+            ($result | Where-Object Bundle -eq 'RootC').Status | Should -Be 'Failed'
+            (($result | Where-Object Bundle -eq 'RootC').Reason + ' ' + ($errs -join ' ')) | Should -Match 'not found'
+            @($script:handoff.Labels) | Should -Be @('userApp')
+        }
+
         It 'does not hand off when nothing is per-user' {
             $null = Install-Package -Name 'machineApp' -SkipCompletion -BucketPath $script:tmpBucket -IncludeUnchanged
             Should -Invoke -ModuleName MarkMichaelis.ScoopBucket -CommandName Invoke-SignedInUserInstallBatch -Times 0 -Exactly
@@ -497,6 +518,8 @@ Describe 'Get-ScheduledTaskRunStatus' -Tag 'Light', 'Module' {
         @{ Case = 'finished with an HRESULT';          State = 'Ready';   Ran = $true;  Result = 2147942402; Elapsed = 5;   TimedOut = $false; Done = $true;  Exit = 2147942402 }
         @{ Case = 'ended but result not yet written';  State = 'Ready';   Ran = $true;  Result = 267009;     Elapsed = 5;   TimedOut = $false; Done = $false; Exit = $null }
         @{ Case = 'not started yet';                   State = 'Ready';   Ran = $false; Result = 267011;     Elapsed = 5;   TimedOut = $false; Done = $false; Exit = $null }
+        @{ Case = 'queued, never started';             State = 'Queued';  Ran = $false; Result = 267011;     Elapsed = 61;  TimedOut = $false; Done = $true;  Exit = -1 }
+        @{ Case = 'queued again after a run';          State = 'Queued';  Ran = $true;  Result = 0;          Elapsed = 61;  TimedOut = $false; Done = $false; Exit = $null }
         @{ Case = 'never started';                     State = 'Ready';   Ran = $false; Result = 267011;     Elapsed = 61;  TimedOut = $false; Done = $true;  Exit = -1 }
         @{ Case = 'timed out while running';           State = 'Running'; Ran = $true;  Result = 267009;     Elapsed = 999; TimedOut = $true;  Done = $true;  Exit = -2 }
     ) {

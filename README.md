@@ -217,7 +217,7 @@ lists the admin packages without asking.
 
 The bare `Install-Package <name>` wrapper only wins the name clash with
 `PackageManagement\Install-Package` when this module is imported by your
-profile. To register it on a machine -- a junction at
+profile. Registering it on a machine means a junction at
 `<scoopRoot>\modules\MarkMichaelis.ScoopBucket` plus one idempotent
 profile block that imports that junction by path (through `$env:SCOOP` when
 that is the root) in your `CurrentUserAllHosts` profile. The bootstrap
