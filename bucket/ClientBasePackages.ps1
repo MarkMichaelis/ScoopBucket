@@ -209,6 +209,8 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
         Notes       = 'Pushover''s desktop client is the web app at client.pushover.net; winget (default and msstore), scoop and choco carry no Pushover client, and the native ones (Pullover, Fmstrat/pushover-desktop) are unofficial and unmaintained (#654). So this adds a per-user Start Menu shortcut, Pushover.lnk, that opens the web app in its own Microsoft Edge window (msedge --app). Re-running rewrites the same shortcut. Sign in and register the browser once in that window (Pushover''s one-time desktop license covers it).'
         UpdateMode  = 'Reinstall'  # rewriting the shortcut is idempotent; it picks up a moved msedge.exe.
         CustomInstallScript = {
+            # Per-user shortcut: under SYSTEM it would land in the system profile, where nobody sees it.
+            if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { Write-Warning 'Pushover: skipped under SYSTEM; run Install-Package as the user to add the Start Menu shortcut.'; return }
             $edge = @(
                 (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Ignore).'(default)'
                 (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe')
@@ -229,7 +231,7 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
                 $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
             }
         }
-        VerifyScript = { Test-Path -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pushover.lnk') -PathType Leaf }
+        VerifyScript = { [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -or (Test-Path -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pushover.lnk') -PathType Leaf) }
         CustomUninstallScript = { Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pushover.lnk') -ErrorAction Ignore }
     }
     [Package]@{ Name = 'Signal';           Installer = 'winget'; Id = 'OpenWhisperSystems.Signal'; Scope = 'user'

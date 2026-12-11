@@ -126,6 +126,11 @@ Describe 'ClientBasePackages: Pushover desktop app (#654)' -Tag 'Light','Bundle'
 
     BeforeAll {
         $script:pushover = @($script:pkgs | Where-Object Name -EQ 'Pushover')
+        # Get-Package's view omits the scriptblocks; the install driver reads the declaration itself.
+        $script:pushoverDecl = & (Get-Module MarkMichaelis.ScoopBucket) {
+            param($BundlePath)
+            Get-BundlePackageObjects -BundlePath $BundlePath | Where-Object Name -EQ 'Pushover'
+        } (Join-Path $PSScriptRoot 'ClientBasePackages.ps1')
     }
 
     It 'declares one per-user custom Pushover entry in ClientBasePackages' {
@@ -145,7 +150,8 @@ Describe 'ClientBasePackages: Pushover desktop app (#654)' -Tag 'Light','Bundle'
         AfterAll { $env:APPDATA = $script:savedAppData }
 
         It 'creates an Edge --app shortcut to client.pushover.net, twice in a row, and removes it' -Skip:(-not $IsWindows) {
-            $p = $script:pushover[0]
+            $p = $script:pushoverDecl
+            $p | Should -Not -BeNullOrEmpty
             & $p.VerifyScript $p | Should -BeFalse
 
             & $p.CustomInstallScript $p
@@ -156,6 +162,7 @@ Describe 'ClientBasePackages: Pushover desktop app (#654)' -Tag 'Light','Bundle'
             $link = $shell.CreateShortcut($script:lnk)
             $link.TargetPath | Should -Match '\\msedge\.exe$'
             $link.Arguments  | Should -Be '--app=https://client.pushover.net/'
+            $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
             @(Get-ChildItem -LiteralPath (Split-Path $script:lnk) -Filter 'Pushover*.lnk').Count | Should -Be 1
 
             & $p.CustomUninstallScript $p
