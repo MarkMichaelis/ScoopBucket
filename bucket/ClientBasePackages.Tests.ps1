@@ -149,7 +149,7 @@ Describe 'ClientBasePackages: Pushover desktop app (#654)' -Tag 'Light','Bundle'
         }
         AfterAll { $env:APPDATA = $script:savedAppData }
 
-        It 'creates an Edge --app shortcut to client.pushover.net, twice in a row, and removes it' -Skip:(-not $IsWindows) {
+        It 'creates an Edge --app shortcut to client.pushover.net, twice in a row, and removes it' -Skip:(-not $IsWindows -or [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) {
             $p = $script:pushoverDecl
             $p | Should -Not -BeNullOrEmpty
             & $p.VerifyScript $p | Should -BeFalse
