@@ -17,6 +17,7 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 #   #465             engine-preference audit: per-entry engine rationale now lives
 #                    in each Package's Notes; notion/exiftool await an owner ruling
 #   #8/#46            Pushbullet: no maintained installer; CISkip
+#   #654             Pushover: no package anywhere; Edge --app Start Menu shortcut to client.pushover.net
 #   #9/#11/#394       Snagit / Todoist / Kindle via Microsoft Store (winget --source msstore)
 #   #13/#46           DbxCli delisted from choco; install via local bucket manifest
 #   #27               foxitreader choco package times out; use winget
@@ -200,6 +201,36 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
         Installer   = 'winget'
         Id          = 'Pushbullet.Pushbullet'
         CISkip      = 'No machine-scope installer and no maintained alternative (#8/#46).'
+    }
+    [Package]@{
+        Name        = 'Pushover'
+        Installer   = 'custom'
+        Scope       = 'user'
+        Notes       = 'Pushover''s desktop client is the web app at client.pushover.net; winget (default and msstore), scoop and choco carry no Pushover client, and the native ones (Pullover, Fmstrat/pushover-desktop) are unofficial and unmaintained (#654). So this adds a per-user Start Menu shortcut, Pushover.lnk, that opens the web app in its own Microsoft Edge window (msedge --app). Re-running rewrites the same shortcut. Sign in and register the browser once in that window (Pushover''s one-time desktop license covers it).'
+        UpdateMode  = 'Reinstall'  # rewriting the shortcut is idempotent; it picks up a moved msedge.exe.
+        CustomInstallScript = {
+            $edge = @(
+                (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Ignore).'(default)'
+                (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe')
+                (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe')
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+            if (-not $edge) { throw 'Pushover: Microsoft Edge (msedge.exe) was not found, so the Pushover app shortcut cannot be created.' }
+            $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+            $null = New-Item -ItemType Directory -Path $programs -Force
+            $shell = New-Object -ComObject WScript.Shell
+            try {
+                $link = $shell.CreateShortcut((Join-Path $programs 'Pushover.lnk'))
+                $link.TargetPath   = $edge
+                $link.Arguments    = '--app=https://client.pushover.net/'
+                $link.Description  = 'Pushover notifications (client.pushover.net)'
+                $link.IconLocation = "$edge,0"
+                $link.Save()
+            } finally {
+                $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+            }
+        }
+        VerifyScript = { Test-Path -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pushover.lnk') -PathType Leaf }
+        CustomUninstallScript = { Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pushover.lnk') -ErrorAction Ignore }
     }
     [Package]@{ Name = 'Signal';           Installer = 'winget'; Id = 'OpenWhisperSystems.Signal'; Scope = 'user'
                 Notes = 'User-scope only: current releases ship a per-user NSIS installer with no machine-applicable variant. Without Scope=user the default global maps to --scope machine, and winget walks backwards through manifest versions until it finds one that is machine-applicable -- silently landing on 6.1.0 (released 2022-12-15) and running it with /S /ALLUSERS, so Signal installed years-stale while 8.28.0 was current (#433). The historical installer ACCESS_VIOLATION crashes (#22/#65/#66/#75, all closed) likely traced to that 2022 build rather than to Signal itself; Install-WingetPackage still retries up to 3x. Deliberately NOT CISkip-ed: same nullsoft installer type as Handy, which is also not CISkip-ed, so CI already attempts a user-scope nullsoft install this way -- though no recent validate-installs run has completed green, so neither is confirmed succeeding there. Pushbullet is CISkip-ed for a user-scope installer (#8) but is a different case -- a defunct client with no alternative on any source. If Signal turns out to install unreliably under the elevated CI runner, CISkip it then rather than pre-emptively, so the first validate-installs run actually exercises this fix.' }

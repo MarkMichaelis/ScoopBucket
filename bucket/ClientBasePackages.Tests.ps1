@@ -119,3 +119,48 @@ Describe 'ClientBasePackages: Signal user-scope declaration (#433)' -Tag 'Light'
         $signal.Notes | Should -Match '#433'
     }
 }
+
+Describe 'ClientBasePackages: Pushover desktop app (#654)' -Tag 'Light','Bundle' {
+    # No package source carries a Pushover client, so the entry adds a per-user
+    # Start Menu shortcut that opens client.pushover.net in its own Edge window.
+
+    BeforeAll {
+        $script:pushover = @($script:pkgs | Where-Object Name -EQ 'Pushover')
+    }
+
+    It 'declares one per-user custom Pushover entry in ClientBasePackages' {
+        $script:pushover.Count        | Should -Be 1
+        $script:pushover[0].Installer | Should -Be 'custom'
+        $script:pushover[0].Scope     | Should -Be 'user'
+        $script:pushover[0].Bundle    | Should -Be 'ClientBasePackages'
+        $script:pushover[0].Default   | Should -BeTrue
+    }
+
+    Context 'on Windows, with the Start Menu redirected to TestDrive' {
+        BeforeAll {
+            $script:savedAppData = $env:APPDATA
+            $env:APPDATA = Join-Path $TestDrive 'AppData'
+            $script:lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pushover.lnk'
+        }
+        AfterAll { $env:APPDATA = $script:savedAppData }
+
+        It 'creates an Edge --app shortcut to client.pushover.net, twice in a row, and removes it' -Skip:(-not $IsWindows) {
+            $p = $script:pushover[0]
+            & $p.VerifyScript $p | Should -BeFalse
+
+            & $p.CustomInstallScript $p
+            & $p.CustomInstallScript $p   # twice-runnable
+
+            & $p.VerifyScript $p | Should -BeTrue
+            $shell = New-Object -ComObject WScript.Shell
+            $link = $shell.CreateShortcut($script:lnk)
+            $link.TargetPath | Should -Match '\\msedge\.exe$'
+            $link.Arguments  | Should -Be '--app=https://client.pushover.net/'
+            @(Get-ChildItem -LiteralPath (Split-Path $script:lnk) -Filter 'Pushover*.lnk').Count | Should -Be 1
+
+            & $p.CustomUninstallScript $p
+            & $p.VerifyScript $p | Should -BeFalse
+            { & $p.CustomUninstallScript $p } | Should -Not -Throw
+        }
+    }
+}

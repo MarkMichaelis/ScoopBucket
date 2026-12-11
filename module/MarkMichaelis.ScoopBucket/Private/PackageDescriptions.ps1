@@ -101,6 +101,7 @@ $script:PackageDescriptions = @{
     'Notion'                           = 'Notion''s desktop app, for notes, docs and projects.'
     'PowerToys'                        = 'Microsoft PowerToys: FancyZones, PowerRename, Color Picker and other utilities.'
     'Pushbullet'                       = 'Shows phone notifications on the PC and sends files and links between devices.'
+    'Pushover'                         = 'Pushover notifications on the desktop, in their own Edge window (client.pushover.net).'
     'Readwise Reader'                  = 'Readwise''s read-it-later app for articles, PDFs and e-books.'
     'Signal'                           = 'The Signal private messenger.'
     'SmugMug'                          = 'SmugMug''s desktop app, which uploads photos to your SmugMug site.'
