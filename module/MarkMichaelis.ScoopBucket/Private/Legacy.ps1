@@ -893,7 +893,11 @@ function Register-CliCompletion {
     $blockCode = $resolved.Code
     if ($resolved.Source -eq 'Native' -and $resolved.NativePayload) {
         $sidecarDir  = Get-PackageCompletionSidecarDirectory -ProfilePath $target -OverrideDirectory $SidecarDirectory
-        $sidecarPath = Write-PackageCompletionSidecar -Cli $Cli -Payload $resolved.NativePayload -Directory $sidecarDir
+        # Same fallback as Register-PackageCompletion (#402): beside the
+        # profile is always user-writable, and an older copy there, which the
+        # block loads first, is refreshed when the primary write succeeds (#656).
+        $sidecarFallback = Join-Path (Split-Path -Parent $target) 'completions'
+        $sidecarPath = Write-PackageCompletionSidecar -Cli $Cli -Payload $resolved.NativePayload -Directory $sidecarDir -FallbackDirectory $sidecarFallback
         $blockCode = Format-CompletionSidecarLoader -Cli $Cli -SidecarPath $sidecarPath
     }
     $newContent = Set-CompletionProfileBlock -Content $content -Cli $Cli -Block $blockCode -Force:$true
