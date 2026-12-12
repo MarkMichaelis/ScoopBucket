@@ -24,14 +24,77 @@ $script:CompletionSentinelVersion = 'v4'
 # variants. Inside a single-quoted string any of them must be doubled.
 $script:CompletionQuoteChar = "['`u{2018}`u{2019}`u{201A}`u{201B}]"
 
-# Default sidecar root for cached native completer payloads (v3+, #216).
-# Each registered CLI gets <Dir>\<cli>.ps1 holding the raw payload --
-# `.ps1` lets the payload's leading `using namespace ...` parse legally,
-# which it cannot when inlined inside an OnIdle Action scriptblock.
-$script:CompletionSidecarDirDefault = if ($env:ProgramData) {
-    Join-Path $env:ProgramData 'ScoopBucket\completions'
-} else {
-    Join-Path ([System.IO.Path]::GetTempPath()) 'ScoopBucket\completions'
+# Sidecars hold cached native completer payloads (v3+, #216). Each
+# registered CLI gets <Dir>\<cli>.ps1 holding the raw payload -- `.ps1`
+# lets the payload's leading `using namespace ...` parse legally, which it
+# cannot when inlined inside an OnIdle Action scriptblock.
+#
+# There are two standard places for one (#656), listed in the order a
+# profile block looks in them:
+#   1. Beside the profile, `<dir of $PROFILE.CurrentUserAllHosts>\completions`.
+#      Always user-writable; the fallback when ProgramData is not (#397, #402).
+#      It roams with the profile.
+#   2. `$env:ProgramData\ScoopBucket\completions`. Shared by the machine's
+#      users; the default write target. It does not roam.
+# Base is PowerShell that a profile block evaluates when it runs; Resolve
+# yields the same base for this session.
+$script:CompletionSidecarLocations = @(
+    [pscustomobject]@{
+        Base    = '(Split-Path -Parent $PROFILE.CurrentUserAllHosts)'
+        Child   = 'completions'
+        Resolve = { if ($PROFILE.CurrentUserAllHosts) { Split-Path -Parent $PROFILE.CurrentUserAllHosts } }
+    }
+    [pscustomobject]@{
+        Base    = '$env:ProgramData'
+        Child   = 'ScoopBucket\completions'
+        Resolve = { $env:ProgramData }
+    }
+)
+
+function Get-CompletionSidecarLocation {
+    <#
+    .SYNOPSIS
+        The standard sidecar locations, in lookup order, each with the
+        directory it resolves to in this session (Directory is $null when
+        the base is unset here).
+    #>
+    [OutputType([pscustomobject])]
+    [CmdletBinding()]
+    param()
+    foreach ($location in $script:CompletionSidecarLocations) {
+        $base = & $location.Resolve
+        [pscustomobject]@{
+            Base      = $location.Base
+            Child     = $location.Child
+            Directory = if ($base) { Join-Path $base $location.Child } else { $null }
+        }
+    }
+}
+
+function Get-SharedCompletionSidecarDirectory {
+    <#
+    .SYNOPSIS
+        The default sidecar directory: `$env:ProgramData\ScoopBucket\completions`,
+        or the temp folder on a host with no ProgramData. Read live, so a
+        test that points $env:ProgramData at a sandbox is honoured.
+    #>
+    [OutputType([string])]
+    [CmdletBinding()]
+    param()
+    $shared = @(Get-CompletionSidecarLocation)[-1].Directory
+    if ($shared) { return $shared }
+    return Join-Path ([System.IO.Path]::GetTempPath()) 'ScoopBucket\completions'
+}
+
+function Test-CompletionSamePath {
+    # Directory equality as Windows sees it: full path, case-insensitive,
+    # trailing separators ignored.
+    [OutputType([bool])]
+    [CmdletBinding()]
+    param([string]$Left, [string]$Right)
+    if (-not $Left -or -not $Right) { return $false }
+    $norm = { param($p) [System.IO.Path]::GetFullPath($p).TrimEnd('\', '/') }
+    return [string]::Equals((& $norm $Left), (& $norm $Right), [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Get-PackageCompletionSidecarDirectory {
@@ -46,7 +109,7 @@ function Get-PackageCompletionSidecarDirectory {
              than the real $PROFILE.CurrentUserAllHosts, use
              `<dir-of-ProfilePath>\completions`. This keeps Pester sandboxes
              self-contained without an additional explicit hook.
-          3. Otherwise return $script:CompletionSidecarDirDefault
+          3. Otherwise return Get-SharedCompletionSidecarDirectory
              ($env:ProgramData\ScoopBucket\completions).
         Creates the directory on demand. ProgramData needs admin to create,
         so when that fails (unelevated run) fall back to a directory beside
@@ -68,7 +131,7 @@ function Get-PackageCompletionSidecarDirectory {
         if ($profileDir -and $defaultDir -and $profileDir -ne $defaultDir) {
             $dir = Join-Path $profileDir 'completions'
         } else {
-            $dir = $script:CompletionSidecarDirDefault
+            $dir = Get-SharedCompletionSidecarDirectory
         }
     }
     if (-not (Test-Path $dir)) {
@@ -112,6 +175,12 @@ function Write-PackageCompletionSidecar {
         Written to when the primary directory rejects the write. Omitted for
         callers that have nowhere else to go, in which case the failure
         propagates.
+
+        When the primary write succeeds and a copy already sits in the
+        fallback directory, that copy is rewritten too (#656). Profile blocks
+        look beside the profile first, and that folder roams, so a copy left
+        there by another machine would otherwise shadow the payload just
+        written. A failure to refresh it is a warning, not an error.
     #>
     [OutputType([string])]
     [CmdletBinding()]
@@ -132,10 +201,11 @@ function Write-PackageCompletionSidecar {
         return $target
     }
 
+    $written = $null
     try {
-        return & $write $Directory
+        $written = & $write $Directory
     } catch {
-        if (-not $FallbackDirectory -or $FallbackDirectory -eq $Directory) { throw }
+        if (-not $FallbackDirectory -or (Test-CompletionSamePath $FallbackDirectory $Directory)) { throw }
 
         # Leave no half-written .tmp behind in the directory we are abandoning.
         $orphan = Join-Path $Directory ($Cli + '.ps1.tmp')
@@ -149,6 +219,16 @@ function Write-PackageCompletionSidecar {
         Write-Warning "Could not write completion payload for '$Cli' to '$Directory' ($($_.Exception.Message)). Falling back to '$FallbackDirectory'. Re-run elevated to keep payloads in the shared location."
         return & $write $FallbackDirectory
     }
+
+    if ($FallbackDirectory -and -not (Test-CompletionSamePath $FallbackDirectory $Directory) -and
+        (Test-Path -LiteralPath (Join-Path $FallbackDirectory ($Cli + '.ps1')))) {
+        try {
+            & $write $FallbackDirectory | Out-Null
+        } catch {
+            Write-Warning "Wrote the completion payload for '$Cli' to '$Directory', but could not refresh the older copy in '$FallbackDirectory', which is loaded first ($($_.Exception.Message))."
+        }
+    }
+    return $written
 }
 
 function Remove-PackageCompletionSidecar {
@@ -187,9 +267,22 @@ function Format-CompletionSidecarLoader {
         repair command. When the CLI itself is absent the block stays a
         silent no-op, as before.
 
-        Every value is emitted as a single-quoted literal, so an apostrophe
-        or `$` in the path stays inert. PowerShell treats the curly
-        apostrophes as quote characters too, so they are doubled as well.
+        A sidecar in one of the standard locations (Get-CompletionSidecarLocation)
+        is never named by its absolute path (#656). The profile commonly sits
+        in OneDrive, which lives at a different absolute path on each machine,
+        so a literal path beside the profile worked only on the machine that
+        wrote it. Instead the block works each location out when it runs and
+        loads the first that exists. The text is therefore identical whichever
+        location the payload landed in and whichever machine wrote it.
+        Re-registering on another machine leaves the roaming profile
+        unchanged. A sidecar anywhere else (a test sandbox, an override) keeps
+        its literal path.
+
+        Paths are emitted as single-quoted literals, so an apostrophe or `$`
+        in a path stays inert. PowerShell treats the curly apostrophes as
+        quote characters too, so they are doubled as well. The block sets no
+        variables: it runs in the caller's scope (dot-sourced in the OnIdle
+        drain, or at profile top level for legacy eager blocks).
     #>
     [OutputType([string])]
     [CmdletBinding()]
@@ -198,37 +291,65 @@ function Format-CompletionSidecarLoader {
         [Parameter(Mandatory)][string]$SidecarPath
     )
     $literal = { param($s) "'" + ($s -replace "($script:CompletionQuoteChar)", '$1$1') + "'" }
-    $path    = & $literal $SidecarPath
-    $missing = & $literal "ScoopBucket: tab completion for '$Cli' is not loaded because '$SidecarPath' is missing on this machine. Run Update-PackageCompletion to regenerate it."
-    $failed  = & $literal "ScoopBucket: tab completion for '$Cli' failed to load from '$SidecarPath': "
-    $repair  = & $literal ' Run Update-PackageCompletion -Force to regenerate it.'
-    return @(
-        "if (Get-Command $Cli -ErrorAction SilentlyContinue) {"
-        "    if (Test-Path -LiteralPath $path) {"
-        "        try { . $path }"
-        "        catch { Write-Warning ($failed + `$_.Exception.Message + $repair) }"
-        "    } else {"
-        "        Write-Warning $missing"
-        "    }"
-        "}"
-    ) -join "`r`n"
+    $leaf = Split-Path -Leaf $SidecarPath
+    $locations = @(Get-CompletionSidecarLocation)
+    $standard = $locations | Where-Object { Test-CompletionSamePath $_.Directory (Split-Path -Parent $SidecarPath) }
+    $candidates = @(if ($standard) {
+        $locations | ForEach-Object { "(Join-Path $($_.Base) $(& $literal "$($_.Child)\$leaf"))" }
+    } else {
+        & $literal $SidecarPath
+    })
+
+    $failed = & $literal "ScoopBucket: tab completion for '$Cli' failed to load from '"
+    $colon  = & $literal "': "
+    $repair = & $literal ' Run Update-PackageCompletion -Force to regenerate it.'
+    $missing = if ($candidates.Count -eq 1) {
+        "$(& $literal "ScoopBucket: tab completion for '$Cli' is not loaded because '") + $($candidates[0]) + $(& $literal "' is missing on this machine. Run Update-PackageCompletion to regenerate it.")"
+    } else {
+        "$(& $literal "ScoopBucket: tab completion for '$Cli' is not loaded because neither '") + " +
+            ($candidates -join " + $(& $literal "' nor '") + ") +
+            " + $(& $literal "' exists on this machine. Run Update-PackageCompletion to regenerate it.")"
+    }
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("if (Get-Command $Cli -ErrorAction SilentlyContinue) {")
+    for ($i = 0; $i -lt $candidates.Count; $i++) {
+        $c = $candidates[$i]
+        $lines.Add($(if ($i -eq 0) { "    if (Test-Path -LiteralPath $c) {" } else { "    } elseif (Test-Path -LiteralPath $c) {" }))
+        $lines.Add("        try { . $c }")
+        $lines.Add("        catch { Write-Warning ($failed + $c + $colon + `$_.Exception.Message + $repair) }")
+    }
+    $lines.Add('    } else {')
+    $lines.Add("        Write-Warning ($missing)")
+    $lines.Add('    }')
+    $lines.Add('}')
+    return $lines -join "`r`n"
 }
 
 function Get-PackageCompletionBlockState {
     <#
     .SYNOPSIS
-        Classify the profile block for $Cli: 'Absent', 'Intact', or
-        'SidecarMissing' (the block dot-sources a file that does not exist).
+        Classify the profile block for $Cli: 'Absent', 'Intact',
+        'SidecarMissing' (the block cannot find the file it dot-sources), or
+        'NotPortable' (it names this machine's profile folder by its absolute
+        path, so it loads here and nowhere else the profile roams, #656).
     .DESCRIPTION
         Lets Update-PackageCompletion's gap-fill repair a block that exists
         but cannot load, which is what the loader's warning tells the user to
-        run (#532). A block that references no sidecar (older inline
-        payloads) counts as Intact.
+        run (#532), and rewrite one that only this machine can load (#656).
+        A block that references no sidecar (older inline payloads) counts as
+        Intact.
+
+        A block written by Format-CompletionSidecarLoader for a standard
+        location lists several places and loads the first that exists; each
+        is resolved here against this session exactly as the block resolves
+        it when it runs. The block is SidecarMissing only when none exists.
 
         Presence keys on the BEGIN sentinel alone, as it did before: a block
         whose END was lost (a sync conflict, a hand edit) still counts as
         present and runs to the next block's BEGIN. Every block for the CLI
-        is checked, so a duplicate pointing at a missing file is caught.
+        is checked, so a duplicate pointing at a missing file is caught; a
+        missing file outranks a non-portable path.
     #>
     [OutputType([string])]
     [CmdletBinding()]
@@ -240,16 +361,37 @@ function Get-PackageCompletionBlockState {
     $blocks = [regex]::Matches($Content,
         "(?ms)^\# ScoopBucket:CliCompletion:$e`:BEGIN \w+.*?(?=^\# ScoopBucket:CliCompletion:$e`:END|^\# ScoopBucket:CliCompletion:[^:\r\n]+:BEGIN |\z)")
     if ($blocks.Count -eq 0) { return 'Absent' }
+
+    $locations = @(Get-CompletionSidecarLocation)
+    $besideProfile = $locations[0].Directory
     # The dot-source operator sits at the start of a line or right after `{`;
     # anchoring on that keeps the warning text's quoted path from matching.
     # Delimiters are always ASCII quotes; doubled quote characters inside are
     # escapes (see Format-CompletionSidecarLoader).
+    $quoted = "'((?:[^']|'')+)'"
+    $unquote = { param($s) $s -replace "($script:CompletionQuoteChar)\1", '$1' }
+    $notPortable = $false
     foreach ($block in $blocks) {
-        foreach ($m in [regex]::Matches($block.Value, "(?m)(?:^|\{)\s*\.\s+'((?:[^']|'')+)'")) {
-            $path = $m.Groups[1].Value -replace "($script:CompletionQuoteChar)\1", '$1'
-            if (-not (Test-Path -LiteralPath $path)) { return 'SidecarMissing' }
+        $paths = [System.Collections.Generic.List[string]]::new()
+        foreach ($m in [regex]::Matches($block.Value, "(?m)(?:^|\{)\s*\.\s+$quoted")) {
+            $path = & $unquote $m.Groups[1].Value
+            $paths.Add($path)
+            if (Test-CompletionSamePath (Split-Path -Parent $path) $besideProfile) { $notPortable = $true }
+        }
+        foreach ($location in $locations) {
+            $pattern = "(?m)(?:^|\{)\s*\.\s+\(Join-Path $([regex]::Escape($location.Base)) '$([regex]::Escape($location.Child))\\((?:[^']|'')+)'\)"
+            foreach ($m in [regex]::Matches($block.Value, $pattern)) {
+                # A base unset in this session resolves to nothing, as it
+                # would when the block runs.
+                if ($location.Directory) { $paths.Add((Join-Path $location.Directory (& $unquote $m.Groups[1].Value))) }
+                else { $paths.Add('') }
+            }
+        }
+        if ($paths.Count -gt 0 -and -not ($paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
+            return 'SidecarMissing'
         }
     }
+    if ($notPortable) { return 'NotPortable' }
     return 'Intact'
 }
 
