@@ -306,6 +306,27 @@ Describe 'The block is the same whichever machine wrote it' -Tag 'Light','Comple
         Test-Path -LiteralPath (Join-Path $script:besideProfile 'demouninstall.ps1') | Should -BeFalse
     }
 
+    It 'uninstalling still removes the copy beside the profile when the ProgramData copy cannot be deleted' {
+        script:Register-Into -Cli 'demolocked' -Directory $script:besideProfile
+        script:Register-Into -Cli 'demolocked' -Directory $script:shared
+        # An exclusive handle stands in for a file an unelevated user may not
+        # delete (see CompletionSidecarFallback.Tests for why not a Deny ACE).
+        $lock = [System.IO.File]::Open((Join-Path $script:shared 'demolocked.ps1'),
+            [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        try {
+            $warned = & $script:mod {
+                param($p)
+                Remove-PackageCompletionBlock -Cli 'demolocked' -ProfilePath $p -Confirm:$false `
+                    -WarningVariable w -WarningAction SilentlyContinue | Out-Null
+                $w
+            } $script:profilePath
+        } finally {
+            $lock.Dispose()
+        }
+        Test-Path -LiteralPath (Join-Path $script:besideProfile 'demolocked.ps1') | Should -BeFalse
+        ($warned -join "`n") | Should -Match 'failed to remove sidecar'
+    }
+
     It 'keeps a literal path for a sidecar outside both standard places' {
         $elsewhere = Join-Path $script:machine 'elsewhere'
         script:Register-Into -Cli 'demoliteral' -Directory $elsewhere

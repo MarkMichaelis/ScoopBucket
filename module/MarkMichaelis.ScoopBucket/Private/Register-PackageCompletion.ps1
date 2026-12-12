@@ -711,16 +711,22 @@ function Remove-PackageCompletionBlock {
     # don't leave orphaned cached payloads behind when a CLI is
     # uninstalled. Silent no-op if no sidecar exists (e.g. PSCompletions
     # source, or never registered under v3).
+    #
+    # The copy beside the profile (the #397/#402 fallback) is the one a block
+    # loads first (#656); with the block gone nothing loads it, and left
+    # behind it would shadow a later registration's fresh payload. It is
+    # always the user's to delete, so it goes first and on its own: a
+    # ProgramData copy an unelevated user may not delete must not stop it.
+    $besideProfile = Join-Path (Split-Path -Parent $target) 'completions'
+    $removeSidecar = {
+        param($dir)
+        try { Remove-PackageCompletionSidecar -Cli $Cli -Directory $dir | Out-Null }
+        catch { Write-Warning "Remove-PackageCompletionBlock: failed to remove sidecar for '$Cli' from '$dir': $($_.Exception.Message)" }
+    }
+    & $removeSidecar $besideProfile
     try {
         $sidecarDir = Get-PackageCompletionSidecarDirectory -ProfilePath $target -OverrideDirectory $SidecarDirectory
-        Remove-PackageCompletionSidecar -Cli $Cli -Directory $sidecarDir | Out-Null
-        # A copy beside the profile (the #397/#402 fallback) is the one a
-        # block loads first (#656). With the block gone nothing loads it, and
-        # left behind it would shadow a later registration's fresh payload.
-        $besideProfile = Join-Path (Split-Path -Parent $target) 'completions'
-        if (-not (Test-CompletionSamePath $besideProfile $sidecarDir)) {
-            Remove-PackageCompletionSidecar -Cli $Cli -Directory $besideProfile | Out-Null
-        }
+        if (-not (Test-CompletionSamePath $sidecarDir $besideProfile)) { & $removeSidecar $sidecarDir }
     } catch {
         Write-Warning "Remove-PackageCompletionBlock: failed to remove sidecar for '$Cli': $($_.Exception.Message)"
     }
