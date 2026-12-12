@@ -722,6 +722,13 @@ function Remove-PackageCompletionBlock {
     try {
         $sidecarDir = Get-PackageCompletionSidecarDirectory -ProfilePath $target -OverrideDirectory $SidecarDirectory
         Remove-PackageCompletionSidecar -Cli $Cli -Directory $sidecarDir | Out-Null
+        # A copy beside the profile (the #397/#402 fallback) is the one a
+        # block loads first (#656). With the block gone nothing loads it, and
+        # left behind it would shadow a later registration's fresh payload.
+        $besideProfile = Join-Path (Split-Path -Parent $target) 'completions'
+        if (-not (Test-CompletionSamePath $besideProfile $sidecarDir)) {
+            Remove-PackageCompletionSidecar -Cli $Cli -Directory $besideProfile | Out-Null
+        }
     } catch {
         Write-Warning "Remove-PackageCompletionBlock: failed to remove sidecar for '$Cli': $($_.Exception.Message)"
     }
