@@ -292,6 +292,20 @@ Describe 'The block is the same whichever machine wrote it' -Tag 'Light','Comple
         $r.Matches | Should -Be @('fresh') -Because "Output: $($r.Raw -join ' | ')"
     }
 
+    It 'uninstalling removes the copy beside the profile too, so it cannot shadow a later registration' {
+        script:Register-Into -Cli 'demouninstall' -Directory $script:besideProfile
+        script:Register-Into -Cli 'demouninstall' -Directory $script:shared
+        Test-Path -LiteralPath (Join-Path $script:besideProfile 'demouninstall.ps1') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:shared 'demouninstall.ps1') | Should -BeTrue
+
+        $r = & $script:mod {
+            param($p) Remove-PackageCompletionBlock -Cli 'demouninstall' -ProfilePath $p -Confirm:$false
+        } $script:profilePath
+        $r.Action | Should -Be 'Removed'
+        Test-Path -LiteralPath (Join-Path $script:shared 'demouninstall.ps1') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:besideProfile 'demouninstall.ps1') | Should -BeFalse
+    }
+
     It 'keeps a literal path for a sidecar outside both standard places' {
         $elsewhere = Join-Path $script:machine 'elsewhere'
         script:Register-Into -Cli 'demoliteral' -Directory $elsewhere
