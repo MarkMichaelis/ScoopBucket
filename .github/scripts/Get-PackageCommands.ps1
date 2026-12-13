@@ -107,7 +107,7 @@ $ExpectedCliOverrides = @{
 # Identifiers known to ship no CLI; expected CLI -> $null (Available stays
 # $false but no probe is meaningful).
 $NoCliPackages = @(
-    'Amazon.Kindle','Bitwarden.Bitwarden','Notion.Notion',
+    'Amazon.Kindle','Amazon.SendToKindle','Bitwarden.Bitwarden','Notion.Notion',
     'Pushbullet.Pushbullet','OpenWhisperSystems.Signal','TechSmith.Snagit.2024',
     'Spotify.Spotify','Doist.Todoist','Zoom.Zoom.EXE','Dropbox.Dropbox',
     'Google.Chrome','Brave.Brave','voidtools.Everything','WinDirStat.WinDirStat',
