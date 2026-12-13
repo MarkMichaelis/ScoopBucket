@@ -80,6 +80,12 @@ Describe 'ClientBasePackages: Send to Kindle (#658)' -Tag 'Light','Bundle' {
         $stk[0].Bundle    | Should -Be 'ClientBasePackages'
     }
 
+    It 'stays at machine scope (winget has no user-scope installer for it)' {
+        # winget show --id Amazon.SendToKindle --scope user: "No applicable installer found".
+        $stk = @($script:pkgs | Where-Object Name -EQ 'Send to Kindle')[0]
+        $stk.Scope | Should -Be 'global'
+    }
+
     It 'is not held back like the Epubor-coupled Kindle app' {
         $stk = @($script:pkgs | Where-Object Name -EQ 'Send to Kindle')[0]
         $stk.HoldUpgrade | Should -BeNullOrEmpty
