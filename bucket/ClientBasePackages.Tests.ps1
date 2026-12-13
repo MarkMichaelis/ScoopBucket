@@ -69,6 +69,23 @@ Describe 'ClientBasePackages: Amazon Kindle Store migration (#394)' -Tag 'Light'
     }
 }
 
+Describe 'ClientBasePackages: Send to Kindle (#658)' -Tag 'Light','Bundle' {
+
+    It 'declares Send to Kindle as a winget default-source package' {
+        $stk = @($script:pkgs | Where-Object Name -EQ 'Send to Kindle')
+        $stk.Count        | Should -Be 1
+        $stk[0].Installer | Should -Be 'winget'
+        $stk[0].Id        | Should -Be 'Amazon.SendToKindle'
+        $stk[0].Source    | Should -BeNullOrEmpty
+        $stk[0].Bundle    | Should -Be 'ClientBasePackages'
+    }
+
+    It 'is not held back like the Epubor-coupled Kindle app' {
+        $stk = @($script:pkgs | Where-Object Name -EQ 'Send to Kindle')[0]
+        $stk.HoldUpgrade | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'ClientBasePackages: Epubor manifest (#394)' -Tag 'Light','Bundle' {
 
     BeforeAll {
