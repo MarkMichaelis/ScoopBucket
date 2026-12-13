@@ -102,6 +102,7 @@ $script:PackageDescriptions = @{
     'PowerToys'                        = 'Microsoft PowerToys: FancyZones, PowerRename, Color Picker and other utilities.'
     'Pushbullet'                       = 'Shows phone notifications on the PC and sends files and links between devices.'
     'Readwise Reader'                  = 'Readwise''s read-it-later app for articles, PDFs and e-books.'
+    'Send to Kindle'                   = 'Sends documents from the PC to your Kindle library.'
     'Signal'                           = 'The Signal private messenger.'
     'SmugMug'                          = 'SmugMug''s desktop app, which uploads photos to your SmugMug site.'
     'Snagit'                           = 'TechSmith Snagit, for screenshots and screen recordings.'
