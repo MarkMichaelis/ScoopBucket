@@ -88,6 +88,7 @@ Describe 'ClientBasePackages: Send to Kindle (#658)' -Tag 'Light','Bundle' {
 
     It 'is not held back like the Epubor-coupled Kindle app' {
         $stk = @($script:pkgs | Where-Object Name -EQ 'Send to Kindle')[0]
+        $stk             | Should -Not -BeNullOrEmpty
         $stk.HoldUpgrade | Should -BeNullOrEmpty
     }
 }
