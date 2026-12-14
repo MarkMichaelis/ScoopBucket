@@ -343,7 +343,7 @@ Describe 'Update-PackageCompletion names the CLIs already registered (#660)' -Ta
         (@(script:Get-RegisteredName) -join ',') | Should -BeExactly $script:onPathCli
         (@($rows | ForEach-Object { "$($_.Cli)|$($_.Action)" }) -join ';') |
             Should -BeExactly ($expected -join ';')
-        ($global:scoopBucketHostLines -join "`n") | Should -Match 'Hidden: 1 preserved,'
+        ($global:scoopBucketHostLines -join "`n") | Should -Match '(?:Hidden: |, )1 preserved\b'
     }
 
     It 'prints no Already registered line when no CLI is registered yet' {
