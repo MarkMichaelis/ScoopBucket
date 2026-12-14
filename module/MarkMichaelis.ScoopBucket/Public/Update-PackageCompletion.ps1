@@ -60,6 +60,14 @@ function Update-PackageCompletion {
         Test hook: read/write this file instead of
         $PROFILE.CurrentUserAllHosts. Bypasses elevation check.
 
+    .PARAMETER IncludeUnchanged
+        Return every row, Preserved and Skipped included. Without it the
+        command returns only the rows that changed something (Registered,
+        Removed, WhatIf; #285) and prints two host-only lines instead: the
+        names of the CLIs whose completion was already registered (#660),
+        then the count of hidden rows by Action. Neither line is pipeline
+        output, so callers that capture the rows are unaffected.
+
     .OUTPUTS
         PSCustomObject[] — one record per (Cli, Package) candidate,
         with Cli, Package, Bundle, Mode, Action (Registered | Preserved
@@ -399,13 +407,23 @@ function Update-PackageCompletion {
     $changed = @('Registered', 'Removed', 'WhatIf')
     $shown = New-Object System.Collections.Generic.List[object]
     $suppressed = @{}
+    # Rows are per (Cli, Package), so one CLI can be preserved more than once.
+    $alreadyRegistered = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $arr) {
         if ($changed -contains $row.Action) {
             [void]$shown.Add($row)
             continue
         }
+        if ($row.Action -eq 'Preserved') { [void]$alreadyRegistered.Add("$($row.Cli)") }
         $label = "$($row.Action)".ToLowerInvariant()
         if ($suppressed.ContainsKey($label)) { $suppressed[$label]++ } else { $suppressed[$label] = 1 }
+    }
+
+    # The counts say how many CLIs already have completion, not which (#660),
+    # so name them. Only the hidden Preserved rows: a CLI registered by this
+    # run is a row in the table, and naming it again would duplicate it (#276).
+    if ($alreadyRegistered.Count -gt 0) {
+        Write-Host ("Already registered: {0}" -f (@($alreadyRegistered) -join ', ')) -ForegroundColor DarkGray
     }
 
     if ($suppressed.Count -gt 0) {

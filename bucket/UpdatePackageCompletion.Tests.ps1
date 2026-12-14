@@ -292,6 +292,99 @@ Describe 'Update-PackageCompletion changed-only output (#285)' -Tag 'Light' {
     }
 }
 
+Describe 'Update-PackageCompletion names the CLIs already registered (#660)' -Tag 'Light' {
+    # A plain run used to say only "Hidden: 61 preserved, 9 skipped", so you
+    # could not tell WHICH CLIs have completion without -IncludeUnchanged.
+    # Every run here uses -WhatIf and a sandbox profile: nothing is written.
+    BeforeEach {
+        if (Test-Path $script:profilePath) { Remove-Item -LiteralPath $script:profilePath -Force }
+        $global:scoopBucketHostLines = New-Object System.Collections.Generic.List[string]
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-Host {
+            $global:scoopBucketHostLines.Add([string]$Object)
+        }
+
+        function script:Get-RegisteredName {
+            # The names on the "Already registered:" host line; nothing when absent.
+            $line = @($global:scoopBucketHostLines | Where-Object { $_ -like 'Already registered:*' })
+            $line.Count | Should -BeLessOrEqual 1
+            if ($line) { ($line[0] -replace '^Already registered:\s*', '') -split ',\s*' }
+        }
+
+        function script:Set-ExistingBlock {
+            param([string[]]$Cli)
+            $text = foreach ($c in $Cli) {
+                "# ScoopBucket:CliCompletion:${c}:BEGIN v1`r`n# (existing)`r`n# ScoopBucket:CliCompletion:${c}:END`r`n"
+            }
+            Set-Content -Path $script:profilePath -Value ($text -join '') -Encoding UTF8
+        }
+    }
+
+    AfterEach {
+        Remove-Variable -Name scoopBucketHostLines -Scope Global -ErrorAction Ignore
+    }
+
+    It 'names an already-registered CLI on a plain run and returns the same rows as before' {
+        script:Set-ExistingBlock -Cli $script:onPathCli
+
+        # What a plain run returned before this change: only the changed rows.
+        # The command returns its rows as ONE array object, so assign first
+        # and only then enumerate.
+        $all = Update-PackageCompletion -BucketPath $script:tmpBucket `
+            -ProfilePath $script:profilePath -WhatIf -IncludeUnchanged
+        $expected = @($all | Where-Object { $_.Action -in 'Registered', 'Removed', 'WhatIf' } |
+            ForEach-Object { "$($_.Cli)|$($_.Action)" })
+        $expected | Should -Not -BeNullOrEmpty
+
+        $rows = Update-PackageCompletion -BucketPath $script:tmpBucket `
+            -ProfilePath $script:profilePath -WhatIf
+
+        # Exactly the preserved CLI, as a whole name: not its pwsh-* namesakes
+        # (shown as WhatIf rows) and not the CLI that is off PATH.
+        (@(script:Get-RegisteredName) -join ',') | Should -BeExactly $script:onPathCli
+        (@($rows | ForEach-Object { "$($_.Cli)|$($_.Action)" }) -join ';') |
+            Should -BeExactly ($expected -join ';')
+        ($global:scoopBucketHostLines -join "`n") | Should -Match 'Hidden: .*1 preserved'
+    }
+
+    It 'prints no Already registered line when no CLI is registered yet' {
+        $null = Update-PackageCompletion -BucketPath $script:tmpBucket `
+            -ProfilePath $script:profilePath -WhatIf
+
+        @(script:Get-RegisteredName) | Should -HaveCount 0
+        ($global:scoopBucketHostLines -join "`n") | Should -Match 'Hidden: .*skipped'
+    }
+
+    It 'names each CLI once, in order, when several packages declare it' {
+        # Rows are per (CLI, package), so the same CLI can be preserved twice.
+        # cmd and pwsh both resolve on every Windows host that runs these tests.
+        $fakeBundle = [pscustomobject]@{
+            Bundle   = 'Test'
+            Packages = @(
+                foreach ($pair in @(@('PwshA', 'pwsh'), @('Cmd', 'cmd'), @('PwshB', 'pwsh'))) {
+                    [pscustomobject]@{
+                        Name = $pair[0]; CliCommands = @($pair[1]); Completion = 'native'
+                        HasNativeCommandScript = $true
+                        NativeCommandOutputs = @{ $pair[1] = '# unused: the block is preserved' }
+                        NativeCommandScript = $null
+                    }
+                }
+            )
+        }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-BundlePackages { @($fakeBundle) }
+        # No CompletionCoverage.psd1 here, so only the mocked bundle is walked.
+        $emptyBucket = Join-Path $TestDrive 'empty-bucket'
+        New-Item -ItemType Directory -Path $emptyBucket -Force | Out-Null
+        script:Set-ExistingBlock -Cli 'pwsh', 'cmd'
+
+        $rows = Update-PackageCompletion -BucketPath $emptyBucket `
+            -ProfilePath $script:profilePath -WhatIf
+
+        (@(script:Get-RegisteredName) -join ',') | Should -BeExactly 'cmd,pwsh'
+        $rows | Should -HaveCount 0
+        ($global:scoopBucketHostLines -join "`n") | Should -Match 'Hidden: 3 preserved'
+    }
+}
+
 Describe 'Update-PackageCompletion quiet -WhatIf output (#287)' -Tag 'Light' {
     BeforeEach {
         if (Test-Path $script:profilePath) { Remove-Item -LiteralPath $script:profilePath -Force }
