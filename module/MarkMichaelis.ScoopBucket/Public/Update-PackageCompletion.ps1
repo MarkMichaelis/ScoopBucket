@@ -61,10 +61,15 @@ function Update-PackageCompletion {
     .PARAMETER IncludeUnchanged
         Return every row, Preserved and Skipped included. Without it the
         command returns only the rows that changed something (Registered,
-        Removed, WhatIf; #285) and prints two host-only lines instead: the
-        names of the CLIs whose completion was already registered (#660),
-        then the count of hidden rows by Action. Neither line is pipeline
-        output, so callers that capture the rows are unaffected.
+        Removed, WhatIf; #285) and, when rows were hidden, prints up to two
+        host-only lines instead:
+          Already registered: the CLIs on PATH whose block was already in
+                    the profile (#660), each named once and sorted. A CLI
+                    with a block but not on PATH counts as skipped.
+          Hidden:   the count of hidden rows by Action. Rows are per CLI
+                    and package, so it can exceed the number of names.
+        Neither line is pipeline output, so callers that capture the rows
+        are unaffected.
 
     .OUTPUTS
         PSCustomObject[] — one record per (Cli, Package) candidate,
