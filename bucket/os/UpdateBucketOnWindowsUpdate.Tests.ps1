@@ -316,6 +316,14 @@ Describe 'Invoke-BucketUpdateAfterWindowsUpdate' -Tag 'Light' {
         Should -Invoke Start-BucketUpdateLauncherWatch -Times 1 -Exactly -ParameterFilter { $Log -eq $script:tdLogFile }
     }
 
+    It 'removes the watch when the run ends, so nothing outlives it' {
+        Mock Get-WindowsUpdateInstalledEvent { }
+        Mock Get-BucketUpdateLauncherToWatch { [System.Diagnostics.Process]::GetCurrentProcess() }
+        Mock Start-BucketUpdateLauncherWatch { $script:fakeWatch = Start-ThreadJob { Start-Sleep -Seconds 600 }; $script:fakeWatch }
+        Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 0
+        Get-Job -Id $script:fakeWatch.Id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+
     It 'starts no watch for a run nothing launched through a console host (a manual run)' {
         Mock Get-WindowsUpdateInstalledEvent { }
         Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 0
@@ -427,7 +435,7 @@ Describe 'Start-BucketUpdateLauncherWatch' -Tag 'Heavy' {
         function Start-WatchedRun([string]$Launcher, [string]$Dir, [string]$Tail) {
             $script = @"
 . '$($script:RunnerPath)'
-Start-BucketUpdateLauncherWatch -Launcher $Launcher -Log '$Dir\run.log' | Out-Null
+`$watch = Start-BucketUpdateLauncherWatch -Launcher $Launcher -Log '$Dir\run.log'
 $Tail
 "@
             Set-Content -LiteralPath "$Dir\run.ps1" -Value $script
@@ -474,11 +482,17 @@ Start-Sleep -Seconds 600
     }
 
     It 'does not hold up a run that finishes normally, and keeps its exit code' {
+        # pwsh stops every job before it exits. The run must exit even when
+        # the watch is already waiting on a launcher that is still alive.
         $dir = Join-Path $TestDrive 'watch-normal'; New-Item -ItemType Directory -Path $dir | Out-Null
         $launcher = Start-HiddenPing 600
-        $run = Start-WatchedRun "(Get-Process -Id $($launcher.Id))" $dir 'exit 3'
+        $run = Start-WatchedRun "(Get-Process -Id $($launcher.Id))" $dir @"
+while (`$watch.State -ne 'Running') { Start-Sleep -Milliseconds 100 }
+Start-Sleep -Seconds 3
+exit 3
+"@
         try {
-            $run.WaitForExit(300000) | Should -BeTrue
+            $run.WaitForExit(120000) | Should -BeTrue -Because 'a watch that is waiting must not keep a finished run alive'
             $run.ExitCode | Should -Be 3
             Test-Path -LiteralPath "$dir\run.log" | Should -BeFalse -Because 'nothing went wrong, so the watch logs nothing'
         } finally {
@@ -531,6 +545,26 @@ exit (Invoke-BucketUpdateAfterWindowsUpdate -LogRoot '$dir\log' -Force)
             if (-not $conhost.HasExited) { Stop-Process -Id $conhost.Id -Force -ErrorAction SilentlyContinue }
             if ($run -and -not $run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
             if ($childId) { Stop-Process -Id $childId -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'exits on its own when a run launched through a real headless console host finishes' {
+        # The update outlasts the watch's start-up, so the watch is already
+        # waiting when the run returns -- the case that once never exited.
+        $dir = Join-Path $TestDrive 'watch-conhost-normal'; New-Item -ItemType Directory -Path $dir | Out-Null
+        $conhost = Start-HeadlessRun $dir @"
+Set-Content -LiteralPath '$dir\run.pid' -Value `$PID
+. '$($script:RunnerPath)'
+function Update-Package { param([string[]]`$Name) Start-Sleep -Seconds 15 }
+exit (Invoke-BucketUpdateAfterWindowsUpdate -LogRoot '$dir\log' -Force)
+"@
+        try {
+            $conhost.WaitForExit(240000) | Should -BeTrue -Because 'a finished run must exit, and its console host with it'
+            Get-Content -LiteralPath "$dir\log\UpdateBucketOnWindowsUpdate.log" -Raw | Should -Match 'Bucket update finished \(exit 0\)'
+            Get-Content -LiteralPath "$dir\log\UpdateBucketOnWindowsUpdate.log" -Raw | Should -Not -Match 'ERROR'
+        } finally {
+            if (-not $conhost.HasExited) { Stop-Process -Id $conhost.Id -Force -ErrorAction SilentlyContinue }
+            if (Test-Path "$dir\run.pid") { Stop-Process -Id ([int](Get-Content "$dir\run.pid" -Raw).Trim()) -Force -ErrorAction SilentlyContinue }
         }
     }
 
