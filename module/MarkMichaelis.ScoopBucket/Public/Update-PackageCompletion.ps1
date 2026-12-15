@@ -18,9 +18,11 @@ function Update-PackageCompletion {
         'pscompletions', 'native', or 'auto' (with or without a
         NativeCommandScript), confirms each CliCommand resolves via
         Get-Command, and calls Register-PackageCompletion when no block
-        exists in the profile, or when the block dot-sources a completion
+        exists in the profile, when the block dot-sources a completion
         file that is missing on this machine (#532 -- the profile roams,
-        %ProgramData% does not). Other existing sentinel blocks are
+        %ProgramData% does not), or when the block names this machine's
+        profile folder by its absolute path, which no other machine sharing
+        the profile can load (#656). Other existing sentinel blocks are
         preserved unless -Force is passed.
 
         It then removes stale copies from $PROFILE.AllUsersAllHosts: blocks
@@ -109,7 +111,12 @@ function Update-PackageCompletion {
     }
 
     $results = New-Object System.Collections.Generic.List[object]
-    $sidecarMissingNote = 'Completion file was missing on this machine; regenerated.'
+    # Only an Intact block is preserved without -Force; each other state is
+    # repaired, and its row says why.
+    $repairNotes = @{
+        SidecarMissing = 'Completion file was missing on this machine; regenerated.'
+        NotPortable    = "Block named this machine's profile folder by its full path, so no other machine sharing the profile could load it; rewritten."
+    }
 
     foreach ($b in $bundles) {
         foreach ($p in $b.Packages) {
@@ -156,10 +163,11 @@ function Update-PackageCompletion {
                     continue
                 }
 
-                # A block that dot-sources a missing sidecar is not healthy
-                # (#532): repair it even without -Force.
+                # A block that dot-sources a missing sidecar (#532), or that
+                # only this machine can load (#656), is not healthy: repair it
+                # even without -Force.
                 $blockState = Get-PackageCompletionBlockState -Content $existingContent -Cli $cli
-                $repairNote = if ($blockState -eq 'SidecarMissing') { $sidecarMissingNote } else { $null }
+                $repairNote = $repairNotes[$blockState]
                 if ($blockState -eq 'Intact' -and -not $Force) {
                     $results.Add([pscustomobject]@{
                         Cli = $cli; Package = $p.Name; Bundle = $b.Bundle
@@ -303,7 +311,7 @@ function Update-PackageCompletion {
         }
 
         $blockState = Get-PackageCompletionBlockState -Content $existingContent -Cli $def.Cli
-        $repairNote = if ($blockState -eq 'SidecarMissing') { $sidecarMissingNote } else { $null }
+        $repairNote = $repairNotes[$blockState]
         if ($blockState -eq 'Intact' -and -not $Force) {
             $results.Add([pscustomobject]@{
                 Cli = $def.Cli; Package = $def.Script; Bundle = 'procedural'

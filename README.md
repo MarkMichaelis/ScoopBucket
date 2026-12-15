@@ -906,6 +906,22 @@ Behavior:
   the shell prints a warning naming the CLI, the path and the repair
   command (`Update-PackageCompletion`, or `-Force` for a load error).
   A block for a CLI that is not installed stays silent.
+- A block loads on every machine that shares the profile (#656). When
+  ProgramData is not writable, the completion file goes beside the
+  profile (`<profile folder>\completions`) and roams with it. OneDrive
+  sits at a different absolute path on each machine, so the block never
+  names either standard place by its absolute path. It works out
+  `<folder of $PROFILE.CurrentUserAllHosts>\completions\<cli>.ps1` and
+  then `$env:ProgramData\ScoopBucket\completions\<cli>.ps1` when it runs,
+  and loads the first that exists. For blocks written from this change on,
+  the text is the same whichever machine wrote it, so registering on one
+  machine never breaks another. A registration that writes ProgramData
+  also refreshes an existing copy beside the profile, which is loaded
+  first, and uninstalling a CLI deletes both copies.
+  `Update-PackageCompletion` rewrites, without `-Force`, an older block
+  that still names this machine's profile folder by its full path. An
+  older block with a literal ProgramData path is left as it is until it
+  stops loading somewhere; the missing-file repair then rewrites it.
 - Stale machine-profile copies are cleaned up (#540). Blocks written
   before #397 live in `$PROFILE.AllUsersAllHosts` (`$PSHOME\profile.ps1`),
   which loads first. Each run removes every such block whose CLI also has
