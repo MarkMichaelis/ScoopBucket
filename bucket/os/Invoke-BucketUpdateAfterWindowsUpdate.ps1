@@ -60,7 +60,8 @@ param(
 # Note the launching process now, before the module import below, which can
 # take minutes on a loaded machine. If Task Scheduler ends the task in that
 # time, the console host is gone before the watch starts; the open handle
-# still lets the watch see that it exited (#662).
+# still lets the watch see that it exited (#662). Not covered: a task ended
+# while pwsh itself is still starting, before this line runs.
 $script:LaunchedBy = (Get-Process -Id $PID).Parent
 if ($script:LaunchedBy) {
     try { $null = $script:LaunchedBy.ProcessName, $script:LaunchedBy.Handle } catch { $script:LaunchedBy = $null }
@@ -292,6 +293,13 @@ function Invoke-BucketUpdateAfterWindowsUpdate {
 
     $log = Join-Path $LogRoot $script:LogFileName
     $launcher = Get-BucketUpdateLauncherToWatch
+    if ($launcher -and $launcher.HasExited) {
+        # Ended while pwsh was loading. Stop before recording the check, or
+        # these updates would count as handled with no update run.
+        New-Item -ItemType Directory -Path $LogRoot -Force -ErrorAction SilentlyContinue | Out-Null
+        Write-BucketUpdateLog -Path $log -Message "ERROR: the scheduled task was ended (its console host, pid $($launcher.Id), exited) before the run started; nothing was done." -ErrorAction SilentlyContinue
+        return 1
+    }
     $watch = if ($launcher) { Start-BucketUpdateLauncherWatch -Launcher $launcher -Log $log }
     try {
         Invoke-BucketUpdateRun -LogRoot $LogRoot -Log $log -ExcludeTitlePattern $ExcludeTitlePattern -MaxLogBytes $MaxLogBytes -Force:$Force
