@@ -33,16 +33,21 @@ exit 0
         $bin
     }
 
-    function Invoke-RemotesScript([string]$Root, [string]$Bin) {
-        $saved = @{ Path = $env:Path; UserProfile = $env:USERPROFILE }
+    function Invoke-RemotesScript([string]$Root, [string]$Bin, [string]$Data = $Root, [switch]$AllowPrompt) {
+        $saved = @{ Path = $env:Path; UserProfile = $env:USERPROFILE; Data = $env:Data; Claude = $env:CLAUDE_CONFIG_DIR }
         $env:Path = "$Bin;$env:Path"
         $env:USERPROFILE = Join-Path $Root 'home'
+        $env:Data = $Data
+        $env:CLAUDE_CONFIG_DIR = $null
+        $flags = if ($AllowPrompt) { @() } else { @('-NonInteractive') }
         try {
-            $out = & $script:Pwsh -NoProfile -NonInteractive -File $script:Script *>&1 | Out-String
+            $out = & $script:Pwsh -NoProfile @flags -File $script:Script *>&1 | Out-String
             [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
         } finally {
             $env:Path = $saved.Path
             $env:USERPROFILE = $saved.UserProfile
+            $env:Data = $saved.Data
+            $env:CLAUDE_CONFIG_DIR = $saved.Claude
         }
     }
 }
@@ -77,7 +82,20 @@ Describe 'Test-SignedInAccount' -Tag 'Light' {
         Test-SignedInAccount -Remote $script:Personal -AllConfig $all | Should -Match "same drive as remote 'onedrive-michaelis'"
     }
 
+    It 'ignores a remote outside this list that has the same drive' {
+        $all = @{ 'onedrive-intellitect' = @{ type = 'onedrive'; drive_type = 'personal'; drive_id = 'a' }
+                  'my-old-onedrive'      = @{ type = 'onedrive'; drive_type = 'personal'; drive_id = 'a' } }
+        Test-SignedInAccount -Remote $script:Personal -AllConfig $all | Should -BeExactly ''
+    }
+
+    It 'does not count two remotes without a drive id as the same drive' {
+        $all = @{ 'onedrive-intellitect' = @{ type = 'onedrive'; drive_type = 'personal' }
+                  'onedrive-michaelis'   = @{ type = 'onedrive'; drive_type = 'personal' } }
+        Test-SignedInAccount -Remote $script:Personal -AllConfig $all | Should -BeExactly ''
+    }
+
     It 'reports a remote rclone did not save' {
+        Test-SignedInAccount -Remote $script:Personal -AllConfig $null | Should -Match 'did not save'
         Test-SignedInAccount -Remote $script:Personal -AllConfig @{} | Should -Match 'did not save'
     }
 
@@ -108,9 +126,27 @@ Describe 'RcloneRemotes script run' -Tag 'Light' {
         $bin = New-FakeRclone -Root $script:Root -Remotes @('onedrive-michaelis')
         $r = Invoke-RemotesScript -Root $script:Root -Bin $bin
         $r.ExitCode | Should -Be 0
-        $r.Output | Should -Match 'not an interactive session'
+        $r.Output | Should -Match 'cannot show a prompt'
+        $r.Output | Should -Match ([regex]::Escape('scoop prefix RcloneRemotes'))
         $r.Output | Should -Match 'onedrive-michaelis-work, onedrive-intellitect, gdrive-michaelis, gdrive-enable'
         Get-Content (Join-Path $script:Root 'calls.txt') | Should -Not -Match 'config create'
+    }
+
+    It 'starts no sign-in when its output is captured, as Install-Package does, even without -NonInteractive' -Skip:(-not $IsWindows) {
+        $bin = New-FakeRclone -Root $script:Root -Remotes @()
+        $r = Invoke-RemotesScript -Root $script:Root -Bin $bin -AllowPrompt
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match 'cannot show a prompt'
+        Get-Content (Join-Path $script:Root 'calls.txt') | Should -Not -Match 'config create'
+    }
+
+    It 'does nothing on a PC without $env:Data (not the owner''s)' -Skip:(-not $IsWindows) {
+        $bin = New-FakeRclone -Root $script:Root -Remotes @()
+        $r = Invoke-RemotesScript -Root $script:Root -Bin $bin -Data ''
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match 'Data is not set'
+        Join-Path $script:Root 'calls.txt' | Should -Not -Exist
+        Join-Path $script:Root 'home\.claude' | Should -Not -Exist
     }
 
     It 'changes nothing when every remote exists' -Skip:(-not $IsWindows) {
