@@ -423,21 +423,34 @@ Describe 'Start-BucketUpdateLauncherWatch' -Tag 'Heavy' {
         function Start-HiddenPing([int]$Count) {
             Start-Process -FilePath "$env:SystemRoot\System32\PING.EXE" -ArgumentList '-n', $Count, '127.0.0.1' -WindowStyle Hidden -PassThru
         }
-        function Start-WatchedRun([int]$LauncherId, [string]$Dir, [string]$Tail) {
+        # $Launcher is PowerShell source that yields the Process to watch.
+        function Start-WatchedRun([string]$Launcher, [string]$Dir, [string]$Tail) {
             $script = @"
 . '$($script:RunnerPath)'
-Start-BucketUpdateLauncherWatch -Launcher (Get-Process -Id $LauncherId) -Log '$Dir\run.log' | Out-Null
+Start-BucketUpdateLauncherWatch -Launcher $Launcher -Log '$Dir\run.log' | Out-Null
 $Tail
 "@
             Set-Content -LiteralPath "$Dir\run.ps1" -Value $script
             Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$Dir\run.ps1`"" -WindowStyle Hidden -PassThru
+        }
+        # Launch $Dir\run.ps1 the way the task does: pwsh inside conhost.exe --headless.
+        function Start-HeadlessRun([string]$Dir, [string]$Body) {
+            Set-Content -LiteralPath "$Dir\run.ps1" -Value $Body
+            Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -PassThru `
+                -ArgumentList '--headless', "`"$script:pwshExe`"", '-NoProfile', '-NonInteractive', '-File', "`"$Dir\run.ps1`""
+        }
+        function Wait-RunFile([string]$Path) {
+            $deadline = (Get-Date).AddMinutes(5)
+            while (-not (Test-Path $Path) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            Test-Path $Path | Should -BeTrue -Because "the run must reach the point that writes $(Split-Path -Leaf $Path)"
+            [int](Get-Content $Path -Raw).Trim()
         }
     }
 
     It 'when the launching console host exits, logs it, stops its child processes, and exits 1' {
         $dir = Join-Path $TestDrive 'watch-killed'; New-Item -ItemType Directory -Path $dir | Out-Null
         $launcher = Start-HiddenPing 600
-        $run = Start-WatchedRun $launcher.Id $dir @"
+        $run = Start-WatchedRun "(Get-Process -Id $($launcher.Id))" $dir @"
 `$child = Start-Process -FilePath "`$env:SystemRoot\System32\PING.EXE" -ArgumentList '-n', '600', '127.0.0.1' -WindowStyle Hidden -PassThru
 Set-Content -LiteralPath '$dir\child.pid' -Value `$child.Id
 Start-Sleep -Seconds 600
@@ -463,13 +476,89 @@ Start-Sleep -Seconds 600
     It 'does not hold up a run that finishes normally, and keeps its exit code' {
         $dir = Join-Path $TestDrive 'watch-normal'; New-Item -ItemType Directory -Path $dir | Out-Null
         $launcher = Start-HiddenPing 600
-        $run = Start-WatchedRun $launcher.Id $dir 'exit 3'
+        $run = Start-WatchedRun "(Get-Process -Id $($launcher.Id))" $dir 'exit 3'
         try {
             $run.WaitForExit(300000) | Should -BeTrue
             $run.ExitCode | Should -Be 3
             Test-Path -LiteralPath "$dir\run.log" | Should -BeFalse -Because 'nothing went wrong, so the watch logs nothing'
         } finally {
             foreach ($p in $launcher, $run) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+        }
+    }
+
+    It 'does not end a healthy run when it cannot wait on the launcher' {
+        # WaitForExit() throws for a Process that was never started. A watch
+        # that carried on after that would log a false "task was ended" line
+        # and kill a healthy run with exit 1.
+        $dir = Join-Path $TestDrive 'watch-wait-fails'; New-Item -ItemType Directory -Path $dir | Out-Null
+        $run = Start-WatchedRun '([System.Diagnostics.Process]::new())' $dir "Start-Sleep -Seconds 20`nexit 3"
+        try {
+            $run.WaitForExit(300000) | Should -BeTrue
+            $run.ExitCode | Should -Be 3
+            Test-Path -LiteralPath "$dir\run.log" | Should -BeFalse
+        } finally {
+            if (-not $run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'ends the whole run when the real headless console host that launched it is killed' {
+        # End-to-end through conhost.exe --headless, as the task launches it:
+        # the runner's own parent detection must find the console host.
+        $dir = Join-Path $TestDrive 'watch-conhost'; New-Item -ItemType Directory -Path $dir | Out-Null
+        $conhost = Start-HeadlessRun $dir @"
+Set-Content -LiteralPath '$dir\run.pid' -Value `$PID
+. '$($script:RunnerPath)'
+function Update-Package {
+    param([string[]]`$Name)
+    `$child = Start-Process -FilePath "`$env:SystemRoot\System32\PING.EXE" -ArgumentList '-n', '600', '127.0.0.1' -WindowStyle Hidden -PassThru
+    Set-Content -LiteralPath '$dir\child.pid' -Value `$child.Id
+    Start-Sleep -Seconds 600
+}
+exit (Invoke-BucketUpdateAfterWindowsUpdate -LogRoot '$dir\log' -Force)
+"@
+        try {
+            $childId = Wait-RunFile "$dir\child.pid"
+            $run = Get-Process -Id (Wait-RunFile "$dir\run.pid")
+            $null = $run.Handle   # open it now, so its exit code is readable after it exits
+
+            Stop-Process -Id $conhost.Id -Force
+            $run.WaitForExit(120000) | Should -BeTrue -Because 'the run must end once its console host is gone'
+            $run.ExitCode | Should -Be 1
+            Start-Sleep -Seconds 1
+            Get-Process -Id $childId -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+            (Get-Content -LiteralPath "$dir\log\UpdateBucketOnWindowsUpdate.log" -Raw) | Should -Match 'ERROR: .*console host.*exited'
+        } finally {
+            if (-not $conhost.HasExited) { Stop-Process -Id $conhost.Id -Force -ErrorAction SilentlyContinue }
+            if ($run -and -not $run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
+            if ($childId) { Stop-Process -Id $childId -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'still ends the run when the console host is killed before the watch starts' {
+        # The runner imports the bucket module before it reaches the watch,
+        # which took about 14 minutes on a loaded machine. A task ended in that
+        # window has no console host left to find as the parent.
+        $dir = Join-Path $TestDrive 'watch-conhost-early'; New-Item -ItemType Directory -Path $dir | Out-Null
+        $conhost = Start-HeadlessRun $dir @"
+. '$($script:RunnerPath)'
+Set-Content -LiteralPath '$dir\loaded.pid' -Value `$PID
+while (-not (Test-Path -LiteralPath '$dir\go')) { Start-Sleep -Milliseconds 200 }
+function Update-Package { param([string[]]`$Name) Start-Sleep -Seconds 600 }
+exit (Invoke-BucketUpdateAfterWindowsUpdate -LogRoot '$dir\log' -Force)
+"@
+        try {
+            $run = Get-Process -Id (Wait-RunFile "$dir\loaded.pid")
+            $null = $run.Handle
+            Stop-Process -Id $conhost.Id -Force
+            $conhost.WaitForExit(30000) | Should -BeTrue
+            Set-Content -LiteralPath "$dir\go" -Value ''
+
+            $run.WaitForExit(120000) | Should -BeTrue -Because 'a run whose console host is already gone must still end'
+            $run.ExitCode | Should -Be 1
+            (Get-Content -LiteralPath "$dir\log\UpdateBucketOnWindowsUpdate.log" -Raw) | Should -Match 'ERROR: .*console host.*exited'
+        } finally {
+            if (-not $conhost.HasExited) { Stop-Process -Id $conhost.Id -Force -ErrorAction SilentlyContinue }
+            if ($run -and -not $run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
         }
     }
 }
