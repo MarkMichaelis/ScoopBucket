@@ -34,6 +34,12 @@ $script:remotes = @(
 # skipped them counts as installed, so installing again would do nothing.
 $script:SignInCommand = '& "$(scoop prefix RcloneRemotes)\RcloneRemotes.ps1"'
 
+function Write-Notice([string]$Message) {
+    # stderr: Install-Package captures a scoop install's stdout (Write-Host
+    # included), so a line the owner must act on goes where it still shows.
+    [Console]::Error.WriteLine($Message)
+}
+
 function Write-AgentNote {
     # Claude Code reads every file in its user rules folder in every project,
     # so this note reaches all its sessions. The file is ours alone: rewritten
@@ -58,7 +64,7 @@ $rows
 - Copy: ``rclone copy <source> <destination>``. Check: ``rclone check``.
 - Ask the user before ``sync``, ``move``, ``delete``, ``purge`` or ``dedupe``: they change or remove files.
 - Never print rclone.conf or ``rclone config show`` / ``config dump``: they hold the sign-in tokens.
-- A remote that is missing: ask the user to run this in a normal PowerShell window, which opens a browser sign-in for each missing remote: ``$($script:SignInCommand)``. A remote whose sign-in expired: ``rclone config reconnect <remote>:``.
+- A remote that is missing: ask the user to run this in a PowerShell 7 (pwsh) window, which opens a browser sign-in for each missing remote: ``$($script:SignInCommand)``. A remote whose sign-in expired: ``rclone config reconnect <remote>:``.
 "@
     $text = $text -replace "`r`n", "`n"
     if ((Test-Path -LiteralPath $path) -and ((Get-Content -Raw -LiteralPath $path) -replace "`r`n", "`n") -ceq $text) { return }
@@ -123,7 +129,7 @@ function Test-SignedInAccount($Remote, $AllConfig) {
 
 function Invoke-RcloneRemotes {
     if (-not $env:Data) {
-        Write-Host '  rclone remotes: $env:Data is not set, so this is not the owner''s PC set up yet. Nothing to do.'
+        Write-Notice "  rclone remotes: `$env:Data is not set, so this is not the owner's PC (or it is not set up yet). Nothing to do. Once Data is set, run this in a PowerShell 7 (pwsh) window to sign in: $($script:SignInCommand)"
         return
     }
 
@@ -145,7 +151,7 @@ function Invoke-RcloneRemotes {
         return
     }
     if (-not (Test-Interactive)) {
-        Write-Host "  rclone remotes: no browser sign-in started, because this run cannot show a prompt. Not signed in yet: $($missing.Name -join ', '). To sign in, run this in a normal PowerShell window: $($script:SignInCommand)"
+        Write-Notice "  rclone remotes: no browser sign-in started, because this run cannot show a prompt. Not signed in yet: $($missing.Name -join ', '). To sign in, run this in a PowerShell 7 (pwsh) window: $($script:SignInCommand)"
         return
     }
 
@@ -186,8 +192,10 @@ function Invoke-RcloneRemotes {
         rclone about "$($remote.Name):"
     }
 
+    # A warning, not a throw: a throw would leave scoop's install unfinished,
+    # and then the retry command below could not find the script.
     if ($failed) {
-        throw "rclone remotes: not signed in: $($failed -join ', '). To retry, run this in a normal PowerShell window: $($script:SignInCommand)"
+        Write-Warning "rclone remotes: not signed in: $($failed -join ', '). To retry, run this in a PowerShell 7 (pwsh) window: $($script:SignInCommand)"
     }
 }
 
