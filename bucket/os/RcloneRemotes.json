@@ -1,0 +1,20 @@
+{
+    "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+    "homepage": "https://github.com/MarkMichaelis/ScoopBucket",
+    "description": "Signs rclone in to the owner's OneDrive and Google Drive accounts (one browser sign-in each) and tells Claude Code agents about the remotes.",
+    "##": "picker: personal (set up for the bucket's owner; see #628)",
+    "notes": [
+        "Remotes: onedrive-michaelis, onedrive-michaelis-work, onedrive-intellitect, gdrive-michaelis, gdrive-enable.",
+        "Free space: rclone about <remote>:",
+        "Does nothing until $env:Data is set (the owner's PCs only).",
+        "Install-Package cannot show the sign-in prompts, so it skips them. To sign in, run this in a PowerShell 7 (pwsh) window: & \"$(scoop prefix RcloneRemotes)\\RcloneRemotes.ps1\"",
+        "A remote that already exists is left as it is."
+    ],
+    "version": "1.02.000",
+    "url": [
+        "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/RcloneRemotes.ps1"
+    ],
+    "installer": {
+        "script": "& \"$dir\\RcloneRemotes.ps1\""
+    }
+}
