@@ -1,13 +1,20 @@
+#requires -Version 7.0
 # rclone remotes for the owner's cloud drives (#665): signs rclone in to each
 # OneDrive and Google Drive account below, one browser sign-in per account,
 # and tells Claude Code agents which remotes exist.
 #
+# Owner only: does nothing until $env:Data (the owner's synced folder) is set,
+# like the other personal items, so another person's PC never gets the
+# owner's accounts.
+#
 # Twice-runnable: a remote that already exists is left as it is, so a second
 # run asks for no sign-in. To redo one, delete it (rclone config delete
-# <name>) and install this again.
+# <name>) and run this script again.
 #
-# Never blocks: in a non-interactive run (scheduled task, CI, redirected
-# input, pwsh -NonInteractive) every sign-in is skipped with a message.
+# Never blocks: when it cannot prompt (Install-Package captures a scoop
+# install's output, a scheduled task, CI, redirected input or output,
+# pwsh -NonInteractive) every sign-in is skipped with a message that names
+# the command to run instead.
 #
 # Tokens stay in this PC's own rclone.conf (%APPDATA%\rclone): OneDrive
 # rotates its refresh token on use, so one config shared through Dropbox
@@ -23,19 +30,24 @@ $script:remotes = @(
     [pscustomobject]@{ Name = 'gdrive-enable';           Type = 'drive';    Account = 'mark@enable.org';      Kind = '';         Label = 'Google Drive' }
 )
 
+# The command that signs in the remotes still missing. A scoop install that
+# skipped them counts as installed, so installing again would do nothing.
+$script:SignInCommand = '& "$(scoop prefix RcloneRemotes)\RcloneRemotes.ps1"'
+
 function Write-AgentNote {
-    # Claude Code reads every file in ~/.claude/rules in every project, so
-    # this note reaches all its sessions. The file is ours alone: rewritten
+    # Claude Code reads every file in its user rules folder in every project,
+    # so this note reaches all its sessions. The file is ours alone: rewritten
     # only when its text changes.
-    $rulesDir = Join-Path $env:USERPROFILE '.claude\rules'
+    $claudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
+    $rulesDir = Join-Path $claudeHome 'rules'
     $path = Join-Path $rulesDir 'rclone-remotes.md'
     $rows = ($script:remotes | ForEach-Object { "| ``$($_.Name):`` | $($_.Account) | $($_.Label) |" }) -join "`n"
     $text = @"
 # Cloud drives through rclone
 
-rclone is signed in to the owner's cloud drives. Use it for any OneDrive or
-Google Drive question or file task. Run ``rclone listremotes`` to see which
-remotes are signed in on this PC.
+rclone is set up for the owner's cloud drives. Use it for any OneDrive or
+Google Drive question or file task. Run ``rclone listremotes`` first: only
+the remotes listed there are signed in on this PC.
 
 | Remote | Account | Drive |
 |---|---|---|
@@ -45,8 +57,8 @@ $rows
 - List: ``rclone lsf <remote>:<folder>``, or ``rclone lsjson`` for details. Search: ``rclone lsf -R --include "*name*" <remote>:``.
 - Copy: ``rclone copy <source> <destination>``. Check: ``rclone check``.
 - Ask the user before ``sync``, ``move``, ``delete``, ``purge`` or ``dedupe``: they change or remove files.
-- Never print rclone.conf or ``rclone config show``: it holds the sign-in tokens.
-- A remote that is missing or fails to sign in: the user re-installs the RcloneRemotes package (``scoop install RcloneRemotes``), which opens the browser sign-in.
+- Never print rclone.conf or ``rclone config show`` / ``config dump``: they hold the sign-in tokens.
+- A remote that is missing: ask the user to run this in a normal PowerShell window, which opens a browser sign-in for each missing remote: ``$($script:SignInCommand)``. A remote whose sign-in expired: ``rclone config reconnect <remote>:``.
 "@
     $text = $text -replace "`r`n", "`n"
     if ((Test-Path -LiteralPath $path) -and ((Get-Content -Raw -LiteralPath $path) -replace "`r`n", "`n") -ceq $text) { return }
@@ -56,26 +68,43 @@ $rows
 }
 
 function Test-Interactive {
+    # A prompt is only seen when both input and output are the console:
+    # Install-Package captures a scoop install's output, so a prompt there
+    # would be invisible and the install would look hung.
     try {
-        [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and
+        [Environment]::UserInteractive -and
+            -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected -and
             $Host.Name -eq 'ConsoleHost' -and
             -not ($env:CI -and $env:CI -notin 'false', '0') -and
-            -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni(nteractive)?$' })
+            -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni' })
     } catch { $false }
 }
 
+function Get-AuthUrl($Remote) {
+    # Names the account on the sign-in page, so the browser does not just
+    # reuse whichever account it is already signed in to. Go's oauth2 appends
+    # its own parameters with '&' when the URL already has a '?'.
+    $hint = [uri]::EscapeDataString($Remote.Account)
+    if ($Remote.Type -eq 'onedrive') { "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?prompt=select_account&login_hint=$hint" }
+    else { "https://accounts.google.com/o/oauth2/auth?login_hint=$hint" }
+}
+
 function Test-SignedInAccount($Remote, $AllConfig) {
-    # Returns '' when the new remote is the account it should be; otherwise
-    # why not. The browser may reuse an account it is already signed in to.
-    $config = $AllConfig[$Remote.Name]
+    # Returns '' when the new remote looks like the account it should be;
+    # otherwise why not. For OneDrive the address itself cannot be read with
+    # rclone's permissions, so it checks the drive type and that no other of
+    # these remotes already has the same drive.
+    $config = if ($AllConfig) { $AllConfig[$Remote.Name] }
     if (-not $config) { return 'rclone did not save the remote.' }
     if ($Remote.Type -eq 'onedrive') {
         if ($config.drive_type -ne $Remote.Kind) {
             return "it is a $($config.drive_type) OneDrive, not $($Remote.Kind). Sign in with the $($Remote.Label) account."
         }
-        foreach ($other in $AllConfig.Keys) {
-            if ($other -ne $Remote.Name -and $AllConfig[$other].type -eq 'onedrive' -and $AllConfig[$other].drive_id -eq $config.drive_id) {
-                return "it is the same drive as remote '$other', so the browser used that account."
+        if ($config.drive_id) {
+            foreach ($other in $script:remotes.Name) {
+                if ($other -ne $Remote.Name -and $AllConfig[$other] -and $AllConfig[$other].drive_id -eq $config.drive_id) {
+                    return "it is the same drive as remote '$other', so the browser used that account."
+                }
             }
         }
         return ''
@@ -93,8 +122,15 @@ function Test-SignedInAccount($Remote, $AllConfig) {
 }
 
 function Invoke-RcloneRemotes {
+    if (-not $env:Data) {
+        Write-Host '  rclone remotes: $env:Data is not set, so this is not the owner''s PC set up yet. Nothing to do.'
+        return
+    }
+
     # A PATH from before rclone was installed (same session) does not have it yet.
-    $env:Path = @($env:Path, [Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';'
+    if (-not (Get-Command rclone -CommandType Application -ErrorAction SilentlyContinue)) {
+        $env:Path = @($env:Path, [Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';'
+    }
     if (-not (Get-Command rclone -CommandType Application -ErrorAction SilentlyContinue)) {
         throw 'rclone remotes: rclone is not on PATH. Install rclone first (Install-Package -Name rclone).'
     }
@@ -109,7 +145,7 @@ function Invoke-RcloneRemotes {
         return
     }
     if (-not (Test-Interactive)) {
-        Write-Host "  rclone remotes: not an interactive session, so no browser sign-in was started. Not signed in yet: $($missing.Name -join ', '). Install RcloneRemotes again from a normal PowerShell window to sign in."
+        Write-Host "  rclone remotes: no browser sign-in started, because this run cannot show a prompt. Not signed in yet: $($missing.Name -join ', '). To sign in, run this in a normal PowerShell window: $($script:SignInCommand)"
         return
     }
 
@@ -120,12 +156,15 @@ function Invoke-RcloneRemotes {
         if ($remote.Type -eq 'onedrive' -and $remote.Account -eq 'mark@michaelis.net') {
             Write-Host '  This address has both a personal and a work account. When Microsoft asks, pick the one named above.'
         }
-        Write-Host '  If the browser picks another account on its own, use "Sign in with another account".'
+        Write-Host '  rclone waits until the browser sign-in finishes. If you close the tab, press Ctrl+C.'
         $answer = Read-Host '  Press Enter to sign in, or type s to skip this one'
         if ($answer -match '^\s*s') { Write-Host "  Skipped '$($remote.Name)'."; continue }
 
-        if ($remote.Type -eq 'drive') { rclone config create $remote.Name drive scope=drive }
-        else { rclone config create $remote.Name onedrive }
+        # stdout is dropped: after a sign-in rclone prints the saved section,
+        # tokens included. Its browser instructions go to stderr and still show.
+        $authUrl = "auth_url=$(Get-AuthUrl $remote)"
+        if ($remote.Type -eq 'drive') { rclone config create $remote.Name drive scope=drive $authUrl | Out-Null }
+        else { rclone config create $remote.Name onedrive $authUrl | Out-Null }
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "  rclone remotes: sign-in for '$($remote.Name)' failed (exit $LASTEXITCODE)."
             rclone config delete $remote.Name 2>$null | Out-Null
@@ -133,20 +172,22 @@ function Invoke-RcloneRemotes {
             continue
         }
 
-        $all = rclone config dump 2>$null | Out-String | ConvertFrom-Json -AsHashtable
+        $dump = rclone config dump 2>$null | Out-String
+        $all = if ($LASTEXITCODE -eq 0 -and $dump.Trim()) { $dump | ConvertFrom-Json -AsHashtable }
         $problem = Test-SignedInAccount -Remote $remote -AllConfig $all
         if ($problem) {
-            Write-Warning "  rclone remotes: '$($remote.Name)' is the wrong account: $problem Removed it; install RcloneRemotes again to retry."
-            rclone config delete $remote.Name | Out-Null
+            Write-Warning "  rclone remotes: '$($remote.Name)' is the wrong account: $problem Removed it."
+            rclone config delete $remote.Name 2>$null | Out-Null
             $failed += $remote.Name
             continue
         }
-        Write-Host "  rclone remotes: '$($remote.Name)' is signed in. Space:"
+        $checked = if ($remote.Type -eq 'onedrive') { ' (drive type checked; OneDrive does not let rclone read the address)' } else { " (account $($remote.Account) checked)" }
+        Write-Host "  rclone remotes: '$($remote.Name)' is signed in$checked. Space:"
         rclone about "$($remote.Name):"
     }
 
     if ($failed) {
-        throw "rclone remotes: not signed in: $($failed -join ', '). Install RcloneRemotes again to retry those."
+        throw "rclone remotes: not signed in: $($failed -join ', '). To retry, run this in a normal PowerShell window: $($script:SignInCommand)"
     }
 }
 
