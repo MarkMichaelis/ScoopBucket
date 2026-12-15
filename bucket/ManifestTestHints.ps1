@@ -113,4 +113,6 @@
     PoshGit                    = @{ Verify = 'Custom'; Script = { [bool](Get-Module -ListAvailable -Name posh-git) } }
     GitLinkSshToData           = @{ Verify = 'Scoop'; Manual = $true
                                     Reason = "Links ~\.ssh to the synced Data folder when ~\.ssh does not exist yet; run it only on a machine meant to share its SSH keys." }
+    RcloneRemotes              = @{ Verify = 'Scoop'; Manual = $true
+                                    Reason = "Each new rclone remote opens a browser sign-in to one of the owner's cloud accounts; only the owner can complete it (#665)." }
 }
