@@ -39,7 +39,11 @@ exit 0
         $env:USERPROFILE = Join-Path $Root 'home'
         $env:Data = $Data
         $env:CLAUDE_CONFIG_DIR = $null
-        $flags = if ($AllowPrompt) { @() } else { @('-NonInteractive') }
+        $flags = @(if (-not $AllowPrompt) { '-NonInteractive' })
+        # CI alone makes the script non-interactive; clear it so the
+        # captured-output check is what the -AllowPrompt case tests.
+        $saved.CI = $env:CI
+        if ($AllowPrompt) { $env:CI = $null }
         try {
             $out = & $script:Pwsh -NoProfile @flags -File $script:Script *>&1 | Out-String
             [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
@@ -48,6 +52,7 @@ exit 0
             $env:USERPROFILE = $saved.UserProfile
             $env:Data = $saved.Data
             $env:CLAUDE_CONFIG_DIR = $saved.Claude
+            $env:CI = $saved.CI
         }
     }
 }

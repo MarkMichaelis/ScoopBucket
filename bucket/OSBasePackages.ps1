@@ -283,8 +283,10 @@ Register-ArgumentCompleter -Native -CommandName ffmpeg -ScriptBlock {
         # picker shows it only for the owner (see its manifest).
         Companions  = @('rclone remotes')
     }
-    # Per-user (the sign-ins and the agent note live in the owner's profile).
-    # Does nothing without $env:Data, so another person's PC is untouched.
+    # A per-user scoop app: the sign-ins and the agent note live in the
+    # owner's profile. Does nothing without $env:Data, so another person's PC
+    # is untouched. Sign-ins need a direct run in pwsh: Install-Package
+    # captures the output, so the script skips them and says how.
     [Package]@{ Name = 'rclone remotes'; Installer = 'scoop'; Id = 'MarkMichaelis/RcloneRemotes'; Scope = 'user' }
     [Package]@{
         Name        = 'Sysinternals Suite'
