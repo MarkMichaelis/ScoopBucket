@@ -305,6 +305,21 @@ Describe 'Invoke-BucketUpdateAfterWindowsUpdate' -Tag 'Light' {
         $script:tdLog = Join-Path $TestDrive ("run-" + [guid]::NewGuid())
         $script:tdLogFile = Join-Path $script:tdLog 'UpdateBucketOnWindowsUpdate.log'
         Mock Update-Package { }
+        Mock Get-BucketUpdateLauncherToWatch { }
+        Mock Start-BucketUpdateLauncherWatch { }
+    }
+
+    It 'watches the console host that launched it, so ending the task ends the run (#662)' {
+        Mock Get-WindowsUpdateInstalledEvent { }
+        Mock Get-BucketUpdateLauncherToWatch { [System.Diagnostics.Process]::GetCurrentProcess() }
+        Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 0
+        Should -Invoke Start-BucketUpdateLauncherWatch -Times 1 -Exactly -ParameterFilter { $Log -eq $script:tdLogFile }
+    }
+
+    It 'starts no watch for a run nothing launched through a console host (a manual run)' {
+        Mock Get-WindowsUpdateInstalledEvent { }
+        Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 0
+        Should -Invoke Start-BucketUpdateLauncherWatch -Times 0 -Exactly
     }
 
     It 'skips the update (exit 0) when only excluded updates were installed, and records the check' {
@@ -384,6 +399,78 @@ Describe 'Invoke-BucketUpdateAfterWindowsUpdate' -Tag 'Light' {
         Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 0
         Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 0
         Should -Invoke Update-Package -Times 1 -Exactly
+    }
+}
+
+Describe 'Get-BucketUpdateLauncherToWatch' -Tag 'Light' {
+    # Task Scheduler ends a task (End, or the time limit) by killing the
+    # task's own process -- now conhost.exe --headless, not pwsh (#662).
+    It 'returns the parent when it is the console host that launched the run' {
+        $conhost = [pscustomobject]@{ ProcessName = 'conhost'; Id = 4242 }
+        (Get-BucketUpdateLauncherToWatch -Parent $conhost).Id | Should -Be 4242
+    }
+
+    It 'returns nothing for any other parent, so a manual run is never tied to its shell' {
+        Get-BucketUpdateLauncherToWatch -Parent ([pscustomobject]@{ ProcessName = 'svchost'; Id = 1 }) | Should -BeNullOrEmpty
+        Get-BucketUpdateLauncherToWatch -Parent ([pscustomobject]@{ ProcessName = 'pwsh'; Id = 2 }) | Should -BeNullOrEmpty
+        Get-BucketUpdateLauncherToWatch -Parent $null | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Start-BucketUpdateLauncherWatch' -Tag 'Heavy' {
+    BeforeAll {
+        $script:pwshExe = (Get-Process -Id $PID).Path
+        function Start-HiddenPing([int]$Count) {
+            Start-Process -FilePath "$env:SystemRoot\System32\PING.EXE" -ArgumentList '-n', $Count, '127.0.0.1' -WindowStyle Hidden -PassThru
+        }
+        function Start-WatchedRun([int]$LauncherId, [string]$Dir, [string]$Tail) {
+            $script = @"
+. '$($script:RunnerPath)'
+Start-BucketUpdateLauncherWatch -Launcher (Get-Process -Id $LauncherId) -Log '$Dir\run.log' | Out-Null
+$Tail
+"@
+            Set-Content -LiteralPath "$Dir\run.ps1" -Value $script
+            Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$Dir\run.ps1`"" -WindowStyle Hidden -PassThru
+        }
+    }
+
+    It 'when the launching console host exits, logs it, stops its child processes, and exits 1' {
+        $dir = Join-Path $TestDrive 'watch-killed'; New-Item -ItemType Directory -Path $dir | Out-Null
+        $launcher = Start-HiddenPing 600
+        $run = Start-WatchedRun $launcher.Id $dir @"
+`$child = Start-Process -FilePath "`$env:SystemRoot\System32\PING.EXE" -ArgumentList '-n', '600', '127.0.0.1' -WindowStyle Hidden -PassThru
+Set-Content -LiteralPath '$dir\child.pid' -Value `$child.Id
+Start-Sleep -Seconds 600
+"@
+        try {
+            $deadline = (Get-Date).AddMinutes(5)
+            while (-not (Test-Path "$dir\child.pid") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            Test-Path "$dir\child.pid" | Should -BeTrue -Because 'the watched run must start its child before the launcher is killed'
+            $childId = [int](Get-Content "$dir\child.pid" -Raw).Trim()
+
+            Stop-Process -Id $launcher.Id -Force
+            $run.WaitForExit(120000) | Should -BeTrue -Because 'the run must end once its launcher is gone'
+            $run.ExitCode | Should -Be 1
+            Start-Sleep -Seconds 1
+            Get-Process -Id $childId -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+            (Get-Content -LiteralPath "$dir\run.log" -Raw) | Should -Match 'ERROR: .*console host.*exited'
+        } finally {
+            foreach ($p in $launcher, $run) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+            if ($childId) { Stop-Process -Id $childId -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'does not hold up a run that finishes normally, and keeps its exit code' {
+        $dir = Join-Path $TestDrive 'watch-normal'; New-Item -ItemType Directory -Path $dir | Out-Null
+        $launcher = Start-HiddenPing 600
+        $run = Start-WatchedRun $launcher.Id $dir 'exit 3'
+        try {
+            $run.WaitForExit(300000) | Should -BeTrue
+            $run.ExitCode | Should -Be 3
+            Test-Path -LiteralPath "$dir\run.log" | Should -BeFalse -Because 'nothing went wrong, so the watch logs nothing'
+        } finally {
+            foreach ($p in $launcher, $run) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+        }
     }
 }
 
