@@ -21,7 +21,9 @@
        Otherwise runs the bucket-scoped `Update-Package '*'` (NOT
        -MachineWide), appending every output stream to the log.
     5. Exits 1 when the update throws or any package reports Status
-       'Failed', so Task Scheduler's Last Run Result shows the failure.
+       'Failed', and logs "Bucket update finished (exit 1)". A manual run sees
+       the exit code; the scheduled task does not, because it runs pwsh inside
+       conhost.exe --headless, which always exits 0, so the log is the record.
 
     Non-interactive: Update-Package's ShouldProcess impact (Medium) is below
     the default ConfirmPreference (High), and it never prompts.

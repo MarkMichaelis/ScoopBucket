@@ -61,11 +61,27 @@ Describe 'Resolve-TaskPwshPath' -Tag 'Light' {
 
 Describe 'New-WindowsUpdateTaskDefinition' -Tag 'Light' {
     BeforeAll {
-        $script:def = New-WindowsUpdateTaskDefinition -RunnerPath 'C:\Runner Dir\runner.ps1' -LogRoot 'C:\Log Dir' -PwshPath 'C:\pwsh\pwsh.exe' -UserId 'DOMAIN\someone'
+        $script:def = New-WindowsUpdateTaskDefinition -RunnerPath 'C:\Runner Dir\runner.ps1' -LogRoot 'C:\Log Dir' -PwshPath 'C:\pwsh\pwsh.exe' -ConsoleHostPath 'C:\Windows\System32\conhost.exe' -UserId 'DOMAIN\someone'
+    }
+
+    It 'launches pwsh inside a headless console host, so no console window ever appears (#662)' {
+        # -WindowStyle Hidden alone hides the console only after Windows has
+        # shown it (or handed it to Windows Terminal): a visible flash.
+        $def.Action.Execute | Should -Be 'C:\Windows\System32\conhost.exe'
+        $def.Action.Arguments | Should -BeLike '--headless "C:\pwsh\pwsh.exe" *'
+    }
+
+    It 'defaults the console host to System32 conhost.exe by full path, never a PATH lookup' {
+        $default = New-WindowsUpdateTaskDefinition -RunnerPath 'C:\Runner Dir\runner.ps1' -LogRoot 'C:\Log Dir' -PwshPath 'C:\pwsh\pwsh.exe' -UserId 'DOMAIN\someone'
+        $default.Action.Execute | Should -Be (Join-Path $env:SystemRoot 'System32\conhost.exe')
+    }
+
+    It 'quotes a bare pwsh.exe fallback too, so the console host still finds it on PATH' {
+        $bare = New-WindowsUpdateTaskDefinition -RunnerPath 'C:\Runner Dir\runner.ps1' -LogRoot 'C:\Log Dir' -PwshPath 'pwsh.exe' -ConsoleHostPath 'C:\Windows\System32\conhost.exe' -UserId 'DOMAIN\someone'
+        $bare.Action.Arguments | Should -BeLike '--headless "pwsh.exe" -NoProfile *'
     }
 
     It 'runs pwsh non-interactively, without a profile, against the runner, passing the log root' {
-        $def.Action.Execute | Should -Be 'C:\pwsh\pwsh.exe'
         $arguments = $def.Action.Arguments
         $arguments | Should -Match '-NoProfile'
         $arguments | Should -Match '-NonInteractive'
@@ -134,6 +150,8 @@ Describe 'Install-UpdateBucketOnWindowsUpdate' -Tag 'Light' {
         Should -Invoke Set-RunnerFolderAcl -Times 1 -Exactly -ParameterFilter { $Path -eq $script:tdInstall }
         Should -Invoke Register-ScheduledTask -Times 1 -Exactly -ParameterFilter {
             $TaskName -eq 'T1' -and $TaskPath -eq '\P1\' -and $Force -and
+            $Action.Execute -eq (Join-Path $env:SystemRoot 'System32\conhost.exe') -and
+            $Action.Arguments -like '--headless *' -and
             $Action.Arguments -match ([regex]::Escape($staged)) -and
             $Action.Arguments -match ([regex]::Escape($script:tdLog))
         }
@@ -405,6 +423,9 @@ Describe 'UpdateBucketOnWindowsUpdate registers a real task (throwaway name)' -T
         $task.Triggers[0].Delay | Should -Be 'PT10M'
         $task.Principal.RunLevel | Should -Be 'Highest'
         $task.Settings.MultipleInstances | Should -Be 'IgnoreNew'
+        $task.Principal.LogonType | Should -Be 'Interactive'
+        $task.Actions[0].Execute | Should -Be (Join-Path $env:SystemRoot 'System32\conhost.exe')
+        $task.Actions[0].Arguments | Should -BeLike '--headless "*pwsh.exe" *'
         $task.Actions[0].Arguments | Should -Match ([regex]::Escape($script:tdInstall))
     }
 

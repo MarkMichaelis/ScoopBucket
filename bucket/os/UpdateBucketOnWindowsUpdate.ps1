@@ -19,11 +19,19 @@
     XPath cannot filter on title substrings, so the runner skips (exit 0) when
     every update since its last check matches its exclusion list.
 
-    Action: pwsh -NoProfile -NonInteractive runs
-    Invoke-BucketUpdateAfterWindowsUpdate.ps1, which imports
+    Action: conhost.exe --headless starts pwsh -NoProfile -NonInteractive,
+    which runs Invoke-BucketUpdateAfterWindowsUpdate.ps1. The runner imports
     MarkMichaelis.ScoopBucket from the scoop bucket clone and runs the
     bucket-scoped `Update-Package '*'` (NOT -MachineWide). Output is appended
     to a size-capped log under %LOCALAPPDATA%.
+
+    No window: the headless console host gives pwsh (and every console
+    program it starts) a console without a window, so a run never flashes a
+    console or a Windows Terminal window. Started directly, pwsh's console is
+    shown before -WindowStyle Hidden can hide it (#662). Trade-off:
+    conhost.exe always exits 0, so Task Scheduler's Last Run Result shows 0
+    even when the update fails; the log records each run's outcome
+    ("Bucket update finished (exit N)", or an ERROR line).
 
     The runner is copied to an admin-owned folder under %ProgramData% rather
     than run from the scoop app dir or %LOCALAPPDATA%: the task runs with
@@ -149,6 +157,7 @@ function New-WindowsUpdateTaskDefinition {
         [Parameter(Mandatory)][string]$RunnerPath,
         [Parameter(Mandatory)][string]$LogRoot,
         [string]$PwshPath = (Resolve-TaskPwshPath),
+        [string]$ConsoleHostPath = (Join-Path $env:SystemRoot 'System32\conhost.exe'),
         [string]$UserId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     )
 
@@ -156,8 +165,15 @@ function New-WindowsUpdateTaskDefinition {
     # quote under Windows command-line parsing, so trim trailing separators.
     $RunnerPath = [IO.Path]::TrimEndingDirectorySeparator($RunnerPath)
     $LogRoot = [IO.Path]::TrimEndingDirectorySeparator($LogRoot)
-    $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$RunnerPath`" -LogRoot `"$LogRoot`""
-    $action = New-ScheduledTaskAction -Execute $PwshPath -Argument $arguments
+    # pwsh.exe is a console program: started directly, Windows creates and
+    # shows its console (or hands it to Windows Terminal) before pwsh can hide
+    # it, so -WindowStyle Hidden still flashes a window (#662). conhost.exe
+    # --headless gives pwsh a console that never has a window; child console
+    # programs (git, scoop) inherit it. Trade-off: conhost always exits 0, so
+    # Task Scheduler's Last Run Result no longer carries the runner's exit
+    # code -- the log records it.
+    $pwshArguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$RunnerPath`" -LogRoot `"$LogRoot`""
+    $action = New-ScheduledTaskAction -Execute $ConsoleHostPath -Argument "--headless `"$PwshPath`" $pwshArguments"
 
     # New-ScheduledTaskTrigger has no event-subscription form; build the CIM
     # trigger directly.
