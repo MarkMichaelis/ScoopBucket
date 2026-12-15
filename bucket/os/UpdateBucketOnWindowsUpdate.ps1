@@ -30,8 +30,10 @@
     console or a Windows Terminal window. Started directly, pwsh's console is
     shown before -WindowStyle Hidden can hide it (#662). Trade-off:
     conhost.exe always exits 0, so Task Scheduler's Last Run Result shows 0
-    even when the update fails; the log records each run's outcome
-    ("Bucket update finished (exit N)", or an ERROR line).
+    even when the update fails. The log records the outcome of every run
+    that starts ("Bucket update finished (exit N)", a skip, or an ERROR
+    line); a Windows update with no new log line means the task itself did
+    not start (pwsh or the staged runner missing).
 
     The runner is copied to an admin-owned folder under %ProgramData% rather
     than run from the scoop app dir or %LOCALAPPDATA%: the task runs with

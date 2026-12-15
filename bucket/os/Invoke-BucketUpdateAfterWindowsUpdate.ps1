@@ -21,9 +21,12 @@
        Otherwise runs the bucket-scoped `Update-Package '*'` (NOT
        -MachineWide), appending every output stream to the log.
     5. Exits 1 when the update throws or any package reports Status
-       'Failed', and logs "Bucket update finished (exit 1)". A manual run sees
-       the exit code; the scheduled task does not, because it runs pwsh inside
-       conhost.exe --headless, which always exits 0, so the log is the record.
+       'Failed', and logs "Bucket update finished (exit 1)". Any other error
+       is logged as "ERROR: the run failed: ..." and also exits 1. A manual
+       run sees the exit code; the scheduled task does not, because it runs
+       pwsh inside conhost.exe --headless, which always exits 0, so the log is
+       the record. Every run that starts writes at least one log line; a
+       Windows update with no new line means the task did not start.
 
     Non-interactive: Update-Package's ShouldProcess impact (Medium) is below
     the default ConfirmPreference (High), and it never prompts.
@@ -226,10 +229,37 @@ function Invoke-BucketUpdateAfterWindowsUpdate {
         [switch]$Force
     )
 
+    $log = Join-Path $LogRoot $script:LogFileName
+    try {
+        Invoke-BucketUpdateRun -LogRoot $LogRoot -Log $log -ExcludeTitlePattern $ExcludeTitlePattern -MaxLogBytes $MaxLogBytes -Force:$Force
+    } catch {
+        # The scheduled task cannot see this function's exit code
+        # (conhost.exe --headless always exits 0), so an error the inner
+        # handlers miss must still reach the log.
+        Write-BucketUpdateLog -Path $log -Message "ERROR: the run failed: $($_.Exception.Message)" -ErrorAction SilentlyContinue
+        return 1
+    }
+}
+
+function Invoke-BucketUpdateRun {
+    <#
+    .SYNOPSIS
+        The body of Invoke-BucketUpdateAfterWindowsUpdate, which wraps it so
+        an uncaught error is logged. Returns the process exit code.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][string]$LogRoot,
+        [Parameter(Mandatory)][string]$Log,
+        [AllowEmptyCollection()][string[]]$ExcludeTitlePattern,
+        [long]$MaxLogBytes,
+        [switch]$Force
+    )
+
     if (-not (Test-Path -LiteralPath $LogRoot)) {
         New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
     }
-    $log = Join-Path $LogRoot $script:LogFileName
     $marker = Join-Path $LogRoot $script:MarkerFileName
     Limit-BucketUpdateLog -Path $log -MaxBytes $MaxLogBytes
 
