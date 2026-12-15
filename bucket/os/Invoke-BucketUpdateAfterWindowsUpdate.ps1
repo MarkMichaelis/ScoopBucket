@@ -214,6 +214,52 @@ function ConvertTo-BucketUpdateLogText {
     }
 }
 
+function Get-BucketUpdateLauncherToWatch {
+    <#
+    .SYNOPSIS
+        The console host (conhost.exe --headless) that launched this run, or
+        nothing when another process did (a manual run from a shell).
+    .DESCRIPTION
+        Task Scheduler ends a task -- End, or the ExecutionTimeLimit -- by
+        killing the task's own process. That process is the console host, not
+        pwsh, so without a watch the run would keep going after the task shows
+        as ended, and IgnoreNew would let a second run overlap it (#662).
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][object]$Parent = (Get-Process -Id $PID).Parent)
+    if ($Parent -and $Parent.ProcessName -eq 'conhost') { return $Parent }
+}
+
+function Start-BucketUpdateLauncherWatch {
+    <#
+    .SYNOPSIS
+        When the launcher exits, log it, stop this process's child processes
+        (the update's scoop, git and installers), and end this process with
+        exit code 1. Runs on a background thread; returns the thread job.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Diagnostics.Process]$Launcher,
+        [Parameter(Mandatory)][string]$Log,
+        [int]$ProcessId = $PID
+    )
+    Start-ThreadJob -ArgumentList $Launcher, $Log, $ProcessId -ScriptBlock {
+        param($Launcher, $Log, $ProcessId)
+        $Launcher.WaitForExit()
+        $byParent = @{}
+        foreach ($p in Get-Process) {
+            $parentId = $p.Parent.Id
+            if ($parentId) { if (-not $byParent[$parentId]) { $byParent[$parentId] = @() }; $byParent[$parentId] += $p }
+        }
+        $descendants = @(); $queue = [Collections.Generic.Queue[int]]::new(); $queue.Enqueue($ProcessId)
+        while ($queue.Count) { foreach ($child in $byParent[$queue.Dequeue()]) { $descendants += $child; $queue.Enqueue($child.Id) } }
+        $line = '{0:yyyy-MM-dd HH:mm:ss} ERROR: the scheduled task was ended (its console host, pid {1}, exited); stopping this run and {2} child process(es).' -f (Get-Date), $Launcher.Id, $descendants.Count
+        Add-Content -LiteralPath $Log -Value $line -ErrorAction SilentlyContinue
+        $descendants | Stop-Process -Force -ErrorAction SilentlyContinue
+        [Environment]::Exit(1)
+    }
+}
+
 function Invoke-BucketUpdateAfterWindowsUpdate {
     <#
     .SYNOPSIS
@@ -230,6 +276,8 @@ function Invoke-BucketUpdateAfterWindowsUpdate {
     )
 
     $log = Join-Path $LogRoot $script:LogFileName
+    $launcher = Get-BucketUpdateLauncherToWatch
+    if ($launcher) { Start-BucketUpdateLauncherWatch -Launcher $launcher -Log $log | Out-Null }
     try {
         Invoke-BucketUpdateRun -LogRoot $LogRoot -Log $log -ExcludeTitlePattern $ExcludeTitlePattern -MaxLogBytes $MaxLogBytes -Force:$Force
     } catch {
