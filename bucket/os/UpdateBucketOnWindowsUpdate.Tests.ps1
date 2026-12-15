@@ -316,6 +316,19 @@ Describe 'Invoke-BucketUpdateAfterWindowsUpdate' -Tag 'Light' {
         Should -Invoke Start-BucketUpdateLauncherWatch -Times 1 -Exactly -ParameterFilter { $Log -eq $script:tdLogFile }
     }
 
+    It 'does nothing, and leaves the marker alone, when the task was ended while pwsh was loading' {
+        # Recording the check would mark these updates handled with no update run.
+        Mock Get-WindowsUpdateInstalledEvent { }
+        Mock Set-BucketUpdateLastRun { }
+        $script:endedLauncher = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c', 'exit' -WindowStyle Hidden -PassThru
+        $script:endedLauncher.WaitForExit()
+        Mock Get-BucketUpdateLauncherToWatch { $script:endedLauncher }
+        Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 1
+        Should -Invoke Set-BucketUpdateLastRun -Times 0 -Exactly
+        Should -Invoke Start-BucketUpdateLauncherWatch -Times 0 -Exactly
+        Get-Content -LiteralPath $script:tdLogFile -Raw | Should -Match "ERROR: .*console host, pid $($script:endedLauncher.Id), exited.*before the run started"
+    }
+
     It 'removes the watch when the run ends, so nothing outlives it' {
         Mock Get-WindowsUpdateInstalledEvent { }
         Mock Get-BucketUpdateLauncherToWatch { [System.Diagnostics.Process]::GetCurrentProcess() }
@@ -487,7 +500,8 @@ Start-Sleep -Seconds 600
         $dir = Join-Path $TestDrive 'watch-normal'; New-Item -ItemType Directory -Path $dir | Out-Null
         $launcher = Start-HiddenPing 600
         $run = Start-WatchedRun "(Get-Process -Id $($launcher.Id))" $dir @"
-while (`$watch.State -ne 'Running') { Start-Sleep -Milliseconds 100 }
+`$deadline = (Get-Date).AddMinutes(1)
+while (`$watch.State -ne 'Running' -and (Get-Date) -lt `$deadline) { Start-Sleep -Milliseconds 100 }
 Start-Sleep -Seconds 3
 exit 3
 "@
@@ -590,6 +604,7 @@ exit (Invoke-BucketUpdateAfterWindowsUpdate -LogRoot '$dir\log' -Force)
             $run.WaitForExit(120000) | Should -BeTrue -Because 'a run whose console host is already gone must still end'
             $run.ExitCode | Should -Be 1
             (Get-Content -LiteralPath "$dir\log\UpdateBucketOnWindowsUpdate.log" -Raw) | Should -Match 'ERROR: .*console host.*exited'
+            Test-Path -LiteralPath "$dir\log\last-run.txt" | Should -BeFalse -Because 'an ended run must not record the check'
         } finally {
             if (-not $conhost.HasExited) { Stop-Process -Id $conhost.Id -Force -ErrorAction SilentlyContinue }
             if ($run -and -not $run.HasExited) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
