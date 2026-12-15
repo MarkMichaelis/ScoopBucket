@@ -256,9 +256,11 @@ function Start-BucketUpdateLauncherWatch {
     )
     Start-ThreadJob -ArgumentList $Launcher, $Log, $ProcessId -ScriptBlock {
         param($Launcher, $Log, $ProcessId)
-        # If the wait itself fails, the launcher's state is unknown: leave
-        # the run alone rather than end a healthy one.
-        try { $Launcher.WaitForExit() } catch { return }
+        # Poll, never block: pwsh stops every job before it exits, and a job
+        # blocked inside WaitForExit() cannot be stopped, so a finished run
+        # would never exit. If the wait itself fails, the launcher's state is
+        # unknown: leave the run alone rather than end a healthy one.
+        try { while (-not $Launcher.WaitForExit(1000)) { } } catch { return }
         $byParent = @{}
         foreach ($p in Get-Process) {
             $parentId = $p.Parent.Id
@@ -290,7 +292,7 @@ function Invoke-BucketUpdateAfterWindowsUpdate {
 
     $log = Join-Path $LogRoot $script:LogFileName
     $launcher = Get-BucketUpdateLauncherToWatch
-    if ($launcher) { Start-BucketUpdateLauncherWatch -Launcher $launcher -Log $log | Out-Null }
+    $watch = if ($launcher) { Start-BucketUpdateLauncherWatch -Launcher $launcher -Log $log }
     try {
         Invoke-BucketUpdateRun -LogRoot $LogRoot -Log $log -ExcludeTitlePattern $ExcludeTitlePattern -MaxLogBytes $MaxLogBytes -Force:$Force
     } catch {
@@ -299,6 +301,9 @@ function Invoke-BucketUpdateAfterWindowsUpdate {
         # handlers miss must still reach the log.
         Write-BucketUpdateLog -Path $log -Message "ERROR: the run failed: $($_.Exception.Message)" -ErrorAction SilentlyContinue
         return 1
+    } finally {
+        # The run is over: the watch must not outlive it.
+        if ($watch) { $watch | Remove-Job -Force -ErrorAction SilentlyContinue }
     }
 }
 
