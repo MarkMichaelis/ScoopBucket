@@ -30,10 +30,12 @@
     console or a Windows Terminal window. Started directly, pwsh's console is
     shown before -WindowStyle Hidden can hide it (#662). Trade-off:
     conhost.exe always exits 0, so Task Scheduler's Last Run Result shows 0
-    even when the update fails. The log records the outcome of every run
-    that starts ("Bucket update finished (exit N)", a skip, or an ERROR
-    line); a Windows update with no new log line means the task itself did
-    not start (pwsh or the staged runner missing). Ending the task (End, or
+    even when the update fails. Every run that starts writes at least one
+    log line ("Bucket update finished (exit N)", a skip, or an ERROR line;
+    a reboot or logoff mid-run leaves only the starting line). A Windows
+    update with no new log line means the task did not start (pwsh or the
+    staged runner missing) or IgnoreNew dropped the trigger because a
+    previous run was still going. Ending the task (End, or
     the 2-hour limit) kills only conhost.exe, so the runner watches its
     console host and, when it exits, logs that, stops its child processes
     and exits; IgnoreNew and the time limit keep their meaning.

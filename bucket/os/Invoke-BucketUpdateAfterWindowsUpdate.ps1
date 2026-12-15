@@ -26,7 +26,8 @@
        run sees the exit code; the scheduled task does not, because it runs
        pwsh inside conhost.exe --headless, which always exits 0, so the log is
        the record. Every run that starts writes at least one log line; a
-       Windows update with no new line means the task did not start.
+       Windows update with no new line means the task did not start, or its
+       trigger was dropped because a previous run was still going.
 
     Non-interactive: Update-Package's ShouldProcess impact (Medium) is below
     the default ConfirmPreference (High), and it never prompts.
@@ -55,6 +56,15 @@ param(
     [long]$MaxLogBytes = 1MB,
     [switch]$Force
 )
+
+# Note the launching process now, before the module import below, which can
+# take minutes on a loaded machine. If Task Scheduler ends the task in that
+# time, the console host is gone before the watch starts; the open handle
+# still lets the watch see that it exited (#662).
+$script:LaunchedBy = (Get-Process -Id $PID).Parent
+if ($script:LaunchedBy) {
+    try { $null = $script:LaunchedBy.ProcessName, $script:LaunchedBy.Handle } catch { $script:LaunchedBy = $null }
+}
 
 #region MarkMichaelis.ScoopBucket bundle module import (scoop-portable; see README)
 $scoopBucketModule = 'MarkMichaelis.ScoopBucket'
@@ -224,9 +234,10 @@ function Get-BucketUpdateLauncherToWatch {
         killing the task's own process. That process is the console host, not
         pwsh, so without a watch the run would keep going after the task shows
         as ended, and IgnoreNew would let a second run overlap it (#662).
+        The parent defaults to the one noted when the script started.
     #>
     [CmdletBinding()]
-    param([AllowNull()][object]$Parent = (Get-Process -Id $PID).Parent)
+    param([AllowNull()][object]$Parent = $script:LaunchedBy)
     if ($Parent -and $Parent.ProcessName -eq 'conhost') { return $Parent }
 }
 
@@ -245,7 +256,9 @@ function Start-BucketUpdateLauncherWatch {
     )
     Start-ThreadJob -ArgumentList $Launcher, $Log, $ProcessId -ScriptBlock {
         param($Launcher, $Log, $ProcessId)
-        $Launcher.WaitForExit()
+        # If the wait itself fails, the launcher's state is unknown: leave
+        # the run alone rather than end a healthy one.
+        try { $Launcher.WaitForExit() } catch { return }
         $byParent = @{}
         foreach ($p in Get-Process) {
             $parentId = $p.Parent.Id
