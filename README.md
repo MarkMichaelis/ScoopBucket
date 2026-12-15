@@ -247,7 +247,10 @@ sudo scoop install MarkMichaelis/UpdateBucketOnWindowsUpdate
 Get-Content "$env:LOCALAPPDATA\MarkMichaelis.ScoopBucket\UpdateBucketOnWindowsUpdate\UpdateBucketOnWindowsUpdate.log" -Tail 50
 ```
 
-A failed run exits 1 and is not retried until the next qualifying Windows
+The task starts pwsh inside `conhost.exe --headless`, so a run never flashes
+a console or Windows Terminal window. The headless console host always exits
+0, so Task Scheduler's Last Run Result shows 0 even after a failure; read the
+log instead. A failed run is not retried until the next qualifying Windows
 update; retry it immediately by running the staged
 `%ProgramData%\MarkMichaelis.ScoopBucket\UpdateBucketOnWindowsUpdate\Invoke-BucketUpdateAfterWindowsUpdate.ps1 -Force`.
 Like `RegisterBucketModule`, no bundle depends on it. Reverse it with
