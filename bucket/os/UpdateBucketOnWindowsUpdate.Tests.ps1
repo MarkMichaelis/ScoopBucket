@@ -76,6 +76,11 @@ Describe 'New-WindowsUpdateTaskDefinition' -Tag 'Light' {
         $default.Action.Execute | Should -Be (Join-Path $env:SystemRoot 'System32\conhost.exe')
     }
 
+    It 'quotes a pwsh path that contains spaces (the Program Files default)' {
+        $spaced = New-WindowsUpdateTaskDefinition -RunnerPath 'C:\Runner Dir\runner.ps1' -LogRoot 'C:\Log Dir' -PwshPath 'C:\Program Files\PowerShell\7\pwsh.exe' -ConsoleHostPath 'C:\Windows\System32\conhost.exe' -UserId 'DOMAIN\someone'
+        $spaced.Action.Arguments | Should -BeLike '--headless "C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile *'
+    }
+
     It 'quotes a bare pwsh.exe fallback too, so the console host still finds it on PATH' {
         $bare = New-WindowsUpdateTaskDefinition -RunnerPath 'C:\Runner Dir\runner.ps1' -LogRoot 'C:\Log Dir' -PwshPath 'pwsh.exe' -ConsoleHostPath 'C:\Windows\System32\conhost.exe' -UserId 'DOMAIN\someone'
         $bare.Action.Arguments | Should -BeLike '--headless "pwsh.exe" -NoProfile *'
@@ -363,6 +368,14 @@ Describe 'Invoke-BucketUpdateAfterWindowsUpdate' -Tag 'Light' {
         Should -Invoke Update-Package -Times 0 -Exactly
         Test-Path -LiteralPath (Join-Path $script:tdLog 'last-run.txt') | Should -BeFalse
         (Get-Content -LiteralPath $script:tdLogFile -Raw) | Should -Match 'event log unavailable'
+    }
+
+    It 'logs and exits 1 on an error no inner handler catches, because the task cannot see exit codes (#662)' {
+        Mock Get-WindowsUpdateInstalledEvent { [pscustomobject]@{ TimeCreated = (Get-Date); Title = 'Some Driver Update' } }
+        Mock Set-BucketUpdateLastRun { throw 'marker locked' }
+        Invoke-BucketUpdateAfterWindowsUpdate -LogRoot $script:tdLog | Should -Be 1
+        Should -Invoke Update-Package -Times 0 -Exactly
+        (Get-Content -LiteralPath $script:tdLogFile -Raw) | Should -Match 'ERROR: .*marker locked'
     }
 
     It 'is twice-runnable: the second check sees no new events since the first' {

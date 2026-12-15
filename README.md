@@ -250,7 +250,10 @@ Get-Content "$env:LOCALAPPDATA\MarkMichaelis.ScoopBucket\UpdateBucketOnWindowsUp
 The task starts pwsh inside `conhost.exe --headless`, so a run never flashes
 a console or Windows Terminal window. The headless console host always exits
 0, so Task Scheduler's Last Run Result shows 0 even after a failure; read the
-log instead. A failed run is not retried until the next qualifying Windows
+log instead. Every run that starts writes at least one log line, so a Windows
+update installed while you are logged on, with no new line 10 minutes later,
+means the task did not start. A failed run is not
+retried until the next qualifying Windows
 update; retry it immediately by running the staged
 `%ProgramData%\MarkMichaelis.ScoopBucket\UpdateBucketOnWindowsUpdate\Invoke-BucketUpdateAfterWindowsUpdate.ps1 -Force`.
 Like `RegisterBucketModule`, no bundle depends on it. Reverse it with
