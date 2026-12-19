@@ -72,6 +72,10 @@ function Resolve-PackageOrder {
     # Selective install: compute transitive closure of -Name across BOTH
     # DependsOn (needed prerequisites) and Companions (always-with).
     if ($Name) {
+        # A skipped companion is not expanded either: what only it needs
+        # stays out (#663: an unchecked Claude add-in must not pull in Office
+        # through Claude Desktop).
+        $skipped = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Skip | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
         $wanted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $queue = [System.Collections.Generic.Queue[string]]::new()
         foreach ($n in $Name) {
@@ -87,6 +91,7 @@ function Resolve-PackageOrder {
                 [void]$queue.Enqueue($dep)
             }
             foreach ($comp in $byName[$cur].Companions) {
+                if ($skipped.Contains($comp)) { continue }
                 [void]$queue.Enqueue($comp)
             }
         }
