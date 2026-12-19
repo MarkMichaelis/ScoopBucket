@@ -224,7 +224,7 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
         Id          = 'Anthropic.ClaudeForMicrosoft365'
         DependsOn   = @('Microsoft 365 Apps for Enterprise')
         UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
-        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Microsoft 365", asset id WA200010725), one listing for Excel, PowerPoint and Word. No winget/choco/msstore path exists; install is one "Get it now" click in the browser. The page opens once per PC and user (marker ClaudeForMicrosoft365.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection: Office''s per-user add-in cache (%LOCALAPPDATA%\Microsoft\Office\16.0\Wef) holds a cached manifest naming the add-in''s app domain pivot.claude.ai, and an AppCommands file per Office app whose name carries the add-in id and the app (Excel, Word, PowerPoint). The WEF registry holds only ids, never "Claude" or "Anthropic". Verified only when all three apps have it.'
+        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Microsoft 365", asset id WA200010725), one listing for Excel, PowerPoint and Word. No winget/choco/msstore path exists; install is one "Get it now" click in the browser. The page opens once per PC and user (marker ClaudeForMicrosoft365.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection: Office''s per-user add-in cache (%LOCALAPPDATA%\Microsoft\Office\16.0\Wef) holds an AppCommands file per Office app whose name carries the add-in id and the app (Excel, Word, PowerPoint) and whose contents name the add-in''s app domain pivot.claude.ai; a cached manifest naming that domain also marks the id as Claude''s (real ExtendedManifest files can be stubs without it). The WEF registry holds only ids, never "Claude" or "Anthropic". Verified only when all three apps have it.'
         CustomInstallScript = {
             param($pkg)
             $listing = 'https://marketplace.microsoft.com/en-us/product/office/WA200010725'
@@ -285,19 +285,24 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
                 } catch { '' }
             }
             # Ids (GUID or lower-case AppSource asset id) of cached add-in
-            # manifests that name Claude's app domain.
+            # manifests that name Claude's app domain. Real ExtendedManifest
+            # files can be tiny stubs without the domain (seen on a real PC),
+            # so this is only one of two signals.
             $claudeIds = @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
                 Where-Object { $_.Directory.Name -in @('ExtendedManifest', 'Manifests') -and $_.Length -lt 5MB } |
                 Where-Object { (& $readText $_.FullName) -match 'pivot\.claude\.ai' } |
                 ForEach-Object { ($_.Name -split '_')[0] } | Sort-Object -Unique)
-            if ($claudeIds.Count -eq 0) { return $false }
-            # AppCommands file names are <id>18.0<App><locale>, one per app.
+            # AppCommands file names are <id>18.0<App><locale>, one per app;
+            # the file itself holds the add-in's commands, which name the app
+            # domain. A file counts when its id has a Claude manifest or its
+            # own contents name the domain.
             $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
-                ForEach-Object Name)
+                Where-Object { $_.Length -lt 5MB })
             foreach ($app in $officeApps) {
                 $found = $false
-                foreach ($id in $claudeIds) {
-                    if ($commandFiles | Where-Object { $_ -like "$id*$app*" }) { $found = $true; break }
+                foreach ($file in @($commandFiles | Where-Object { $_.Name -match "^(.+?)18\.0$app" })) {
+                    $id = ($file.Name -split '18\.0')[0]
+                    if ($claudeIds -contains $id -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { $found = $true; break }
                 }
                 if (-not $found) { return $false }
             }
@@ -313,7 +318,7 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
         Installer   = 'custom'
         Id          = 'Anthropic.ClaudeForOutlook'
         UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
-        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Outlook", asset id WA200010724, public beta). It is installed into the Exchange Online mailbox, so one "Get it now" click covers every PC and Outlook on the web. No registry sideload exists for Outlook. The page opens once per PC and user (marker ClaudeForOutlook.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection is local and best-effort: a Claude manifest (app domain pivot.claude.ai) cached by classic Outlook in %LOCALAPPDATA%\Microsoft\Office\16.0\Wef that names the Mailbox host or has an Outlook AppCommands file, or the app domain in a small file of new Outlook''s local cache. A PC that has not opened Outlook since the install, or that uses only Outlook on the web, shows as not installed.'
+        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Outlook", asset id WA200010724, public beta). It is installed into the Exchange Online mailbox, so one "Get it now" click covers every PC and Outlook on the web. No registry sideload exists for Outlook. The page opens once per PC and user (marker ClaudeForOutlook.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection is local and best-effort: a Claude manifest (app domain pivot.claude.ai) cached by classic Outlook in %LOCALAPPDATA%\Microsoft\Office\16.0\Wef that names the Mailbox host, an Outlook AppCommands file that names that domain or belongs to such a manifest, or the app domain in a small file of new Outlook''s local cache. A PC that has not opened Outlook since the install, or that uses only Outlook on the web, shows as not installed.'
         CustomInstallScript = {
             param($pkg)
             $listing = 'https://marketplace.microsoft.com/en-us/product/office/WA200010724'
@@ -380,12 +385,13 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
                     if ($text -match '\bMailbox\b') { return $true }
                     $claudeIds.Add(($file.Name -split '_')[0])
                 }
-                if ($claudeIds.Count -gt 0) {
-                    $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
-                        ForEach-Object Name)
-                    foreach ($id in $claudeIds) {
-                        if ($commandFiles | Where-Object { $_ -like "$id*Outlook*" }) { return $true }
-                    }
+                # Outlook AppCommands files (<id>18.0Outlook<locale>) count when
+                # the id has a Claude manifest or the file names the app domain:
+                # real ExtendedManifest files can be stubs without it.
+                foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Length -lt 5MB -and $_.Name -match '^(.+?)18\.0Outlook' })) {
+                    $id = ($file.Name -split '18\.0')[0]
+                    if ($claudeIds -contains $id -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { return $true }
                 }
             }
             # New Outlook: small JSON/extensionless files in its package's

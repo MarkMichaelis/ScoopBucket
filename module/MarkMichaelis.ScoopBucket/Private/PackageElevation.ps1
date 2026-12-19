@@ -84,7 +84,10 @@ function Split-InstallPlanByElevation {
         Each bundle entry's dependency closure (Resolve-PackageOrder) is
         classified with Test-PackageNeedsAdmin. A user package that an admin
         package depends on joins the admin batch, so the elevated child never
-        waits on the second batch. Bare manifests always go to the admin
+        waits on the second batch. A companion does not: it installs after its
+        owner, so it is classified on its own and a per-user companion (such
+        as an add-in that opens a browser and reads the user's profile) stays
+        in this window (#663). Bare manifests always go to the admin
         batch: they are scripts that commonly change machine state, and the
         bucket's own notes say to install them elevated.
 
@@ -134,7 +137,7 @@ function Split-InstallPlanByElevation {
         while ($queue.Count -gt 0) {
             $cur = $queue.Dequeue()
             if (-not $admin.Add($cur)) { continue }
-            foreach ($dep in @($byName[$cur].DependsOn) + @($byName[$cur].Companions)) {
+            foreach ($dep in @($byName[$cur].DependsOn)) {
                 if ($dep -and $byName.ContainsKey($dep)) { $queue.Enqueue($dep) }
             }
         }

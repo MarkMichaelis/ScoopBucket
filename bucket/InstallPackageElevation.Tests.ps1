@@ -293,6 +293,19 @@ Describe 'Split-InstallPlanByElevation' -Tag 'Light', 'Module' {
             $split.Total | Should -Be 2
         }
     }
+
+    It 'keeps a per-user companion of an admin package out of the admin batch (#663)' {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            $pkgs = @(
+                [Package]@{ Name = 'suite'; Installer = 'choco'; Id = 'Test.Suite'; Companions = @('addin') }
+                [Package]@{ Name = 'addin'; Installer = 'custom'; DependsOn = @('suite'); CustomInstallScript = { } }
+            )
+            $entry = [pscustomobject]@{ BundlePath = 'x'; Bundle = 'B'; Names = @('suite'); Skip = @(); Packages = $pkgs }
+            $split = Split-InstallPlanByElevation -Entry @($entry)
+            @($split.Admin.Labels) | Should -Be @('suite')
+            @($split.User.Entries[0].Names) | Should -Be @('addin')
+        }
+    }
 }
 
 Describe 'Invoke-InstallSpec (the elevated child)' -Tag 'Light', 'Module' {
