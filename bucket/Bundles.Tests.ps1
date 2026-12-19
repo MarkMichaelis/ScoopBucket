@@ -268,10 +268,11 @@ Describe 'Specific cross-bundle placement contracts' -Tag 'Light','Bundle' {
         }
     }
 
-    It 'Claude for Excel is owned by the MicrosoftOffice365 bundle' {
-        $script:byBundle.MicrosoftOffice365.Name | Should -Contain 'Claude for Excel'
-        $script:byBundle.AIAgents.Name           | Should -Not -Contain 'Claude for Excel'
-        $script:byBundle.ClientBasePackages.Name | Should -Not -Contain 'Claude for Excel'
+    It 'The Claude Office add-ins are owned by the MicrosoftOffice365 bundle' {
+        $script:byBundle.MicrosoftOffice365.Name | Should -Contain 'Claude for Excel, PowerPoint and Word'
+        $script:byBundle.AIAgents.Name           | Should -Not -Contain 'Claude for Excel, PowerPoint and Word'
+        $script:byBundle.ClientBasePackages.Name | Should -Not -Contain 'Claude for Excel, PowerPoint and Word'
+        $script:byBundle.MicrosoftOffice365.Name | Should -Contain 'Claude for Outlook'
     }
 
     It 'Microsoft OneDrive (machine-wide) is owned by the MicrosoftOffice365 bundle' {

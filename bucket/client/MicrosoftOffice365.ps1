@@ -10,9 +10,9 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 #endregion MarkMichaelis.ScoopBucket bundle module import
 
 # Microsoft 365 baseline: Office ProPlus + Teams + any Office Web Add-ins.
-# Claude for Excel lives here (not AIAgents) because it is delivered through
-# Microsoft AppSource as an Excel-only Office Web Add-in: removing Office
-# from the box also removes the add-in, so its lifecycle is tied to Office
+# The Claude Office add-ins live here (not AIAgents) because they are
+# delivered through Microsoft AppSource as Office Web Add-ins: removing Office
+# from the box also removes the add-ins, so their lifecycle is tied to Office
 # rather than to the agent surface.
 
 $Packages = [Package[]]@(
@@ -209,71 +209,147 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
         }
     }
     [Package]@{
-        Name        = 'Claude for Excel'
+        # Claude for Microsoft 365: ONE AppSource listing (WA200010725) adds
+        # Claude to Excel, PowerPoint and Word. It replaced the Excel-only
+        # 'Claude for Excel' entry (#663), whose listing was Excel-only.
+        Name        = 'Claude for Excel, PowerPoint and Word'
         Installer   = 'custom'
         DependsOn   = @('Microsoft 365 Apps for Enterprise')
         UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
-        Notes       = 'Office Web Add-in distributed exclusively via Microsoft AppSource (asset id WA200010001). No winget/choco/msstore path exists; install requires a one-time browser click. Detection scans HKCU\Software\Microsoft\Office\16.0\WEF\* for the Anthropic publisher.'
+        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Microsoft 365", asset id WA200010725), one listing for Excel, PowerPoint and Word. No winget/choco/msstore path exists; install is one "Get it now" click in the browser. Detection: Office''s per-user add-in cache (%LOCALAPPDATA%\Microsoft\Office\16.0\Wef) holds an ExtendedManifest naming the add-in''s app domain pivot.claude.ai, and an AppCommands file per Office app whose name carries the add-in id and the app (Excel, Word, PowerPoint). The WEF registry holds only ids, never "Claude" or "Anthropic". Verified only when all three apps have it.'
         CustomInstallScript = {
             param($pkg)
-            $landing  = 'https://claude.com/claude-for-excel'
-            $wefRoot  = 'HKCU:\Software\Microsoft\Office\16.0\WEF'
+            $listing = 'https://marketplace.microsoft.com/en-us/product/office/WA200010725'
+            $verify  = { try { [bool](& $pkg.VerifyScript $pkg) } catch { $false } }
 
-            function Test-ClaudeExcelInstalled {
-                if (-not (Test-Path $wefRoot)) { return $false }
-                $needles = @('Claude for Excel','Anthropic')
-                $hit = Get-ChildItem -Path $wefRoot -Recurse -ErrorAction SilentlyContinue |
-                    ForEach-Object {
-                        $key = $_
-                        try { $props = Get-ItemProperty -Path $key.PSPath -ErrorAction Stop } catch { return }
-                        foreach ($prop in $props.PSObject.Properties) {
-                            if ($prop.Name -like 'PS*') { continue }
-                            $val = [string]$prop.Value
-                            foreach ($n in $needles) {
-                                if ($val -like "*$n*" -or $key.Name -like "*$n*") { return $true }
-                            }
-                        }
-                    } | Where-Object { $_ }
-                return [bool]$hit
+            if (& $verify) {
+                Write-Host "  $($pkg.Name): the Claude add-in is already in Excel, PowerPoint and Word; skipping."
+                return
             }
-
-            if (Test-ClaudeExcelInstalled) {
-                Write-Host '  Claude for Excel already registered in the Office WEF registry; skipping.'
+            # Never block on input that cannot come: no browser click is
+            # possible in CI or a non-interactive session.
+            $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or
+                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
+            if ($nonInteractive) {
+                Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
                 return
             }
 
-            Write-Host '  Opening AppSource landing page; complete the "Get it now" flow in Excel.'
-            try { Start-Process $landing | Out-Null } catch {
-                Write-Warning "  Could not auto-open the browser: $($_.Exception.Message). Visit $landing manually."
+            Write-Host "  Opening the Claude for Microsoft 365 page on Microsoft AppSource. Select 'Get it now', then open Excel, PowerPoint or Word."
+            try { Start-Process $listing | Out-Null } catch {
+                Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
             }
-
             $deadline = (Get-Date).AddSeconds(300)
             while ((Get-Date) -lt $deadline) {
-                if (Test-ClaudeExcelInstalled) {
-                    Write-Host '  Claude for Excel detected in the Office WEF registry.'
-                    return
-                }
+                if (& $verify) { Write-Host "  $($pkg.Name): detected in Excel, PowerPoint and Word."; return }
                 Start-Sleep -Seconds 5
             }
-            Write-Warning "  Claude for Excel not detected within 5 minutes. A fresh Excel launch may be required for the registry to update."
+            Write-Warning "  $($pkg.Name): not detected in all three apps within 5 minutes. Office records the add-in the first time each app starts after the install, so open Excel, PowerPoint and Word once."
         }
         VerifyScript = {
-            $wefRoot = 'HKCU:\Software\Microsoft\Office\16.0\WEF'
-            if (-not (Test-Path $wefRoot)) { return $false }
-            $needles = @('Claude for Excel','Anthropic')
-            $hit = Get-ChildItem -Path $wefRoot -Recurse -ErrorAction SilentlyContinue |
-                ForEach-Object {
-                    $key = $_
-                    try { $props = Get-ItemProperty -Path $key.PSPath -ErrorAction Stop } catch { return }
-                    foreach ($prop in $props.PSObject.Properties) {
-                        if ($prop.Name -like 'PS*') { continue }
-                        $val = [string]$prop.Value
-                        foreach ($n in $needles) {
-                            if ($val -like "*$n*" -or $key.Name -like "*$n*") { return $true }
-                        }
+            param($pkg)
+            # Each Office app this entry covers must have the Claude add-in.
+            $officeApps = @('Excel', 'Word', 'PowerPoint')
+            $wef = Join-Path $env:LOCALAPPDATA 'Microsoft\Office\16.0\Wef'
+            if (-not (Test-Path -LiteralPath $wef)) { return $false }
+            # Ids (GUID or lower-case AppSource asset id) of cached add-in
+            # manifests that name Claude's app domain. Cache files are binary
+            # or UTF-16, so search both decodings.
+            $claudeIds = @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Directory.Name -eq 'ExtendedManifest' -and $_.Length -lt 5MB } |
+                Where-Object {
+                    $bytes = [IO.File]::ReadAllBytes($_.FullName)
+                    ([Text.Encoding]::UTF8.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes)) -match 'pivot\.claude\.ai'
+                } |
+                ForEach-Object { ($_.Name -split '_')[0] } | Sort-Object -Unique)
+            if ($claudeIds.Count -eq 0) { return $false }
+            # AppCommands file names are <id>18.0<App><locale>, one per app.
+            $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
+                ForEach-Object Name)
+            foreach ($app in $officeApps) {
+                $found = $false
+                foreach ($id in $claudeIds) {
+                    if ($commandFiles | Where-Object { $_ -like "$id*$app*" }) { $found = $true; break }
+                }
+                if (-not $found) { return $false }
+            }
+            return $true
+        }
+    }
+    [Package]@{
+        # Outlook add-ins are installed into the MAILBOX, not the PC: one
+        # install covers Outlook on the web, new Outlook and classic Outlook
+        # on every PC that opens that mailbox. AppSource listing WA200010724
+        # (public beta as of 2026-12).
+        Name        = 'Claude for Outlook'
+        Installer   = 'custom'
+        UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
+        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Outlook", asset id WA200010724, public beta). It is installed into the Exchange Online mailbox, so one "Get it now" click covers every PC and Outlook on the web. No registry sideload exists for Outlook. Detection is local and best-effort: a Claude manifest (app domain pivot.claude.ai) cached by classic Outlook in %LOCALAPPDATA%\Microsoft\Office\16.0\Wef that names the Mailbox host or has an Outlook AppCommands file, or the app domain in new Outlook''s local cache. A PC that has never opened Outlook since the install shows as not installed.'
+        CustomInstallScript = {
+            param($pkg)
+            $listing = 'https://marketplace.microsoft.com/en-us/product/office/WA200010724'
+            $verify  = { try { [bool](& $pkg.VerifyScript $pkg) } catch { $false } }
+
+            if (& $verify) {
+                Write-Host "  $($pkg.Name): the Claude add-in is already in Outlook; skipping."
+                return
+            }
+            # Never block on input that cannot come: no browser click is
+            # possible in CI or a non-interactive session.
+            $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or
+                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
+            if ($nonInteractive) {
+                Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
+                return
+            }
+
+            Write-Host "  Opening the Claude for Outlook page on Microsoft AppSource. Select 'Get it now'. It installs into your mailbox, so Outlook on every PC gets it."
+            try { Start-Process $listing | Out-Null } catch {
+                Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
+            }
+            $deadline = (Get-Date).AddSeconds(300)
+            while ((Get-Date) -lt $deadline) {
+                if (& $verify) { Write-Host "  $($pkg.Name): detected in Outlook."; return }
+                Start-Sleep -Seconds 5
+            }
+            Write-Warning "  $($pkg.Name): not detected on this PC within 5 minutes. Outlook caches the add-in only after it starts, so open Outlook, then open any email and select the Claude button."
+        }
+        VerifyScript = {
+            param($pkg)
+            $hasClaude = {
+                param([IO.FileInfo]$file)
+                $bytes = [IO.File]::ReadAllBytes($file.FullName)
+                $text  = [Text.Encoding]::UTF8.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes)
+                if ($text -match 'pivot\.claude\.ai') { $text } else { $null }
+            }
+            # Classic Outlook: the Office add-in cache.
+            $wef = Join-Path $env:LOCALAPPDATA 'Microsoft\Office\16.0\Wef'
+            if (Test-Path -LiteralPath $wef) {
+                $claudeIds = [System.Collections.Generic.List[string]]::new()
+                foreach ($file in @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Directory.Name -eq 'ExtendedManifest' -and $_.Length -lt 5MB })) {
+                    $text = & $hasClaude $file
+                    if (-not $text) { continue }
+                    if ($text -match 'Mailbox') { return $true }
+                    $claudeIds.Add(($file.Name -split '_')[0])
+                }
+                if ($claudeIds.Count -gt 0) {
+                    $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
+                        ForEach-Object Name)
+                    foreach ($id in $claudeIds) {
+                        if ($commandFiles | Where-Object { $_ -like "$id*Outlook*" }) { return $true }
                     }
-                } | Where-Object { $_ }
-            return [bool]$hit
+                }
+            }
+            # New Outlook: its package's local cache.
+            $newOutlook = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.OutlookForWindows_8wekyb3d8bbwe'
+            if (Test-Path -LiteralPath $newOutlook) {
+                foreach ($file in @(Get-ChildItem -LiteralPath $newOutlook -Recurse -File -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Length -lt 5MB -and $_.Extension -in @('', '.json', '.xml', '.txt', '.ldb', '.log') })) {
+                    if (& $hasClaude $file) { return $true }
+                }
+            }
+            return $false
         }
     }
     [Package]@{
@@ -317,8 +393,7 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
             # client already on disk and silently downgrades it. Delegating
             # to VerifyScript keeps the skip condition and the verification
             # condition from drifting apart. Same "detect, then early-return"
-            # shape as the 'Claude for Excel' entry above, though that one
-            # duplicates its detection inline rather than reusing VerifyScript.
+            # shape as the Claude add-in entries above.
             #
             # A throwing VerifyScript means "not verified", not "fail the
             # package" -- matching how Test-PackageInstalled treats it
