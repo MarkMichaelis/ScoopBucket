@@ -23,6 +23,11 @@
       - ExtendedManifest\<id>_<version>_<locale>: names the app domain
         pivot.claude.ai (binary / UTF-16 content).
       - AppCommands\18.0\<id>18.0<App><locale>: one file per Office app.
+        Its contents name pivot.claude.ai too.
+
+    A second DAKAR run (2026-12-19) showed the ExtendedManifest files can be
+    253-byte stubs that do NOT name the domain, while the AppCommands files
+    do. The -StubManifest cases pin that real layout.
 
     These tests build that cache layout in TestDrive, point LOCALAPPDATA at
     it, and run the real VerifyScript.
@@ -51,7 +56,10 @@ BeforeAll {
             [string[]]$Apps,
             [string]$AppDomain = 'https://pivot.claude.ai',
             [string]$ManifestHost = 'Workbook',
-            [string]$ManifestFolder = 'ExtendedManifest'
+            [string]$ManifestFolder = 'ExtendedManifest',
+            # A stub manifest without the app domain, as seen on DAKAR; the
+            # AppCommands files then carry the domain instead.
+            [switch]$StubManifest
         )
         $wef = Join-Path $Root 'Microsoft\Office\16.0\Wef'
         $manifestDir = Join-Path $wef "{1E5551C8-7902-47DA-9E85-4589DDFB27CE}\abc==\$ManifestFolder"
@@ -60,9 +68,11 @@ BeforeAll {
         # UTF-16, as the real cache files are.
         $manifest = Join-Path $manifestDir "$($Id)_1.0.0.8_en-US"
         $script:lastManifest = $manifest
-        [IO.File]::WriteAllText($manifest, "{`"AppDomains`":[`"$AppDomain`"],`"Hosts`":[`"$ManifestHost`"]}", [Text.Encoding]::Unicode)
+        $manifestText = if ($StubManifest) { '{"DisplayName":"Claude"}' } else { "{`"AppDomains`":[`"$AppDomain`"],`"Hosts`":[`"$ManifestHost`"]}" }
+        [IO.File]::WriteAllText($manifest, $manifestText, [Text.Encoding]::Unicode)
+        $commandText = if ($StubManifest) { "{`"SourceLocation`":`"$AppDomain/taskpane`"}" } else { 'x' }
         foreach ($app in $Apps) {
-            Set-Content -LiteralPath (Join-Path $commandsDir "$($Id)18.0$($app)en-US") -Value 'x'
+            [IO.File]::WriteAllText((Join-Path $commandsDir "$($Id)18.0$($app)en-US"), $commandText, [Text.Encoding]::Unicode)
         }
     }
 }
@@ -140,6 +150,28 @@ Describe 'Claude for Excel, PowerPoint and Word: detection' -Tag 'Light','Bundle
         New-FakeWef -Root $script:root -Id 'some-other-addin' -Apps 'Excel','Word','PowerPoint' -AppDomain 'https://example.com'
         & $script:m365.VerifyScript $script:m365 | Should -BeFalse
     }
+
+    It 'is installed when the manifests are stubs and the AppCommands files name the app domain (the real DAKAR layout)' {
+        New-FakeWef -Root $script:root -Id 'wa200010725' -Apps 'Excel','Word','PowerPoint' -StubManifest
+        & $script:m365.VerifyScript $script:m365 | Should -BeTrue
+    }
+
+    It 'is not installed when, with stub manifests, only Excel has it' {
+        New-FakeWef -Root $script:root -Id 'wa200009404' -Apps 'Excel' -StubManifest
+        & $script:m365.VerifyScript $script:m365 | Should -BeFalse
+    }
+
+    It 'ignores another add-in''s AppCommands files when the manifests are stubs' {
+        New-FakeWef -Root $script:root -Id 'some-other-addin' -Apps 'Excel','Word','PowerPoint' -AppDomain 'https://example.com' -StubManifest
+        & $script:m365.VerifyScript $script:m365 | Should -BeFalse
+    }
+
+    It 'does not count an app''s shared ribbon cache file as that app having the add-in' {
+        New-FakeWef -Root $script:root -Id 'wa200010725' -Apps 'Excel','Word' -StubManifest
+        $commandsDir = Join-Path $script:root 'Microsoft\Office\16.0\Wef\AppCommands\18.0'
+        Set-Content -LiteralPath (Join-Path $commandsDir 'PowerPoint.RibbonCache') -Value 'https://pivot.claude.ai'
+        & $script:m365.VerifyScript $script:m365 | Should -BeFalse
+    }
 }
 
 Describe 'Claude for Outlook: detection' -Tag 'Light','Bundle' {
@@ -169,6 +201,16 @@ Describe 'Claude for Outlook: detection' -Tag 'Light','Bundle' {
     It 'is installed when classic Outlook has a Claude AppCommands file' {
         New-FakeWef -Root $script:root -Id $script:claudeGuid -Apps 'Outlook'
         & $script:outlook.VerifyScript $script:outlook | Should -BeTrue
+    }
+
+    It 'is installed when the manifest is a stub and the Outlook AppCommands file names the app domain' {
+        New-FakeWef -Root $script:root -Id 'wa200010724' -Apps 'Outlook' -StubManifest
+        & $script:outlook.VerifyScript $script:outlook | Should -BeTrue
+    }
+
+    It 'is not installed when, with a stub manifest, only Excel has a Claude AppCommands file' {
+        New-FakeWef -Root $script:root -Id 'wa200009404' -Apps 'Excel' -StubManifest
+        & $script:outlook.VerifyScript $script:outlook | Should -BeFalse
     }
 
     It 'is installed when new Outlook cached the Claude app domain' {
