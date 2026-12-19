@@ -120,11 +120,11 @@ Describe 'MicrosoftOffice365: Teams must not drag Office into the install set' -
 
     It 'never schedules Office for any package that is not Office itself or an Office add-on' {
         # Generalized guard so the same shape cannot reappear on a sibling.
-        # The Office CLI shims and Claude for Excel genuinely require Office
-        # (the shims wrap Office16 binaries; the add-in is hosted inside
-        # Excel), so they are the legitimate exceptions.
+        # The Office CLI shims and the Claude add-ins genuinely require Office
+        # (the shims wrap Office16 binaries; the add-ins are hosted inside
+        # the Office apps), so they are the legitimate exceptions.
         $office = 'Microsoft 365 Apps for Enterprise'
-        $legitimate = @($office, 'Microsoft Office CLI shims', 'Claude for Excel')
+        $legitimate = @($office, 'Microsoft Office CLI shims', 'Claude for Excel, PowerPoint and Word')
 
         $offenders = @(foreach ($p in $script:office) {
             if ($p.Name -in $legitimate) { continue }
