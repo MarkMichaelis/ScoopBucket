@@ -50,6 +50,12 @@ $Packages = [Package[]]@(
     # and the npm package alone ships no browser binaries.
     & "$PSScriptRoot\SharedPackages.ps1" -Name 'Playwright'
 
+    # Office and the Claude Office add-ins, declared once in SharedPackages.ps1
+    # (#663). The add-ins are Claude Desktop's companions; Office is the
+    # Excel/PowerPoint/Word add-in's dependency, so choosing it here installs
+    # Office. MicrosoftOffice365 owns Office as an item of its own.
+    & "$PSScriptRoot\SharedPackages.ps1" -Name 'Microsoft 365 Apps'
+
     # Agent apps.
     [Package]@{
         Name        = 'Claude Desktop'
@@ -64,6 +70,8 @@ $Packages = [Package[]]@(
         # which is also Anthropic's actual deployment model (per-user app under
         # %LOCALAPPDATA%\AnthropicClaude). See #85.
         Scope       = 'user'
+        # The Claude Office add-ins, shown under Claude Desktop too (#663).
+        Companions  = @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook')
         Notes       = 'MCP-capable desktop client. This declarative entry is the only home for the package; the old Claude.json manifest that duplicated it was retired (#550).'
     }
     [Package]@{
