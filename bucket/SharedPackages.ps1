@@ -222,6 +222,10 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
         # An Id makes the twin declarations one package to the picker (one
         # checkbox under Office and under Claude Desktop).
         Id          = 'Anthropic.ClaudeForMicrosoft365'
+        # Per-user: it opens a browser, writes a marker under %LOCALAPPDATA%
+        # and reads the user's Office cache, so it must not join Office's
+        # elevated batch (#663).
+        Scope       = 'user'
         DependsOn   = @('Microsoft 365 Apps for Enterprise')
         UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
         Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Microsoft 365", asset id WA200010725), one listing for Excel, PowerPoint and Word. No winget/choco/msstore path exists; install is one "Get it now" click in the browser. The page opens once per PC and user (marker ClaudeForMicrosoft365.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection: Office''s per-user add-in cache (%LOCALAPPDATA%\Microsoft\Office\16.0\Wef) holds an AppCommands file per Office app whose name carries the add-in id and the app (Excel, Word, PowerPoint) and whose contents name the add-in''s app domain pivot.claude.ai; a cached manifest naming that domain also marks the id as Claude''s (real ExtendedManifest files can be stubs without it). The WEF registry holds only ids, never "Claude" or "Anthropic". Verified only when all three apps have it.'
@@ -300,8 +304,10 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
                 Where-Object { $_.Length -lt 5MB })
             foreach ($app in $officeApps) {
                 $found = $false
-                foreach ($file in @($commandFiles | Where-Object { $_.Name -match "^(.+?)18\.0$app" })) {
-                    $id = ($file.Name -split '18\.0')[0]
+                foreach ($file in $commandFiles) {
+                    # The version part (18.0 today) is matched loosely.
+                    if ($file.Name -notmatch "^(.+?)\d+\.\d+$app") { continue }
+                    $id = $Matches[1].Trim()
                     if ($claudeIds -contains $id -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { $found = $true; break }
                 }
                 if (-not $found) { return $false }
@@ -317,6 +323,7 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
         Name        = 'Claude for Outlook'
         Installer   = 'custom'
         Id          = 'Anthropic.ClaudeForOutlook'
+        Scope       = 'user'  # Per-user, like the entry above (#663).
         UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
         Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Outlook", asset id WA200010724, public beta). It is installed into the Exchange Online mailbox, so one "Get it now" click covers every PC and Outlook on the web. No registry sideload exists for Outlook. The page opens once per PC and user (marker ClaudeForOutlook.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection is local and best-effort: a Claude manifest (app domain pivot.claude.ai) cached by classic Outlook in %LOCALAPPDATA%\Microsoft\Office\16.0\Wef that names the Mailbox host, an Outlook AppCommands file that names that domain or belongs to such a manifest, or the app domain in a small file of new Outlook''s local cache. A PC that has not opened Outlook since the install, or that uses only Outlook on the web, shows as not installed.'
         CustomInstallScript = {
@@ -389,8 +396,9 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
                 # the id has a Claude manifest or the file names the app domain:
                 # real ExtendedManifest files can be stubs without it.
                 foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
-                        Where-Object { $_.Length -lt 5MB -and $_.Name -match '^(.+?)18\.0Outlook' })) {
-                    $id = ($file.Name -split '18\.0')[0]
+                        Where-Object { $_.Length -lt 5MB })) {
+                    if ($file.Name -notmatch '^(.+?)\d+\.\d+Outlook') { continue }
+                    $id = $Matches[1].Trim()
                     if ($claudeIds -contains $id -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { return $true }
                 }
             }
