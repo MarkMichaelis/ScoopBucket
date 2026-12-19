@@ -50,14 +50,16 @@ BeforeAll {
             [string]$Id,
             [string[]]$Apps,
             [string]$AppDomain = 'https://pivot.claude.ai',
-            [string]$ManifestHost = 'Workbook'
+            [string]$ManifestHost = 'Workbook',
+            [string]$ManifestFolder = 'ExtendedManifest'
         )
         $wef = Join-Path $Root 'Microsoft\Office\16.0\Wef'
-        $manifestDir = Join-Path $wef '{1E5551C8-7902-47DA-9E85-4589DDFB27CE}\abc==\ExtendedManifest'
+        $manifestDir = Join-Path $wef "{1E5551C8-7902-47DA-9E85-4589DDFB27CE}\abc==\$ManifestFolder"
         $commandsDir = Join-Path $wef 'AppCommands\18.0'
         New-Item -ItemType Directory -Path $manifestDir, $commandsDir -Force | Out-Null
         # UTF-16, as the real cache files are.
         $manifest = Join-Path $manifestDir "$($Id)_1.0.0.8_en-US"
+        $script:lastManifest = $manifest
         [IO.File]::WriteAllText($manifest, "{`"AppDomains`":[`"$AppDomain`"],`"Hosts`":[`"$ManifestHost`"]}", [Text.Encoding]::Unicode)
         foreach ($app in $Apps) {
             Set-Content -LiteralPath (Join-Path $commandsDir "$($Id)18.0$($app)en-US") -Value 'x'
@@ -113,6 +115,25 @@ Describe 'Claude for Excel, PowerPoint and Word: detection' -Tag 'Light','Bundle
     It 'matches by app domain, not by a known id (AppSource asset ids differ per listing)' {
         New-FakeWef -Root $script:root -Id 'wa200010725' -Apps 'Excel','Word','PowerPoint'
         & $script:m365.VerifyScript $script:m365 | Should -BeTrue
+    }
+
+    It 'finds the manifest in a classic "Manifests" cache folder too' {
+        New-FakeWef -Root $script:root -Id $script:claudeGuid -Apps 'Excel','Word','PowerPoint' -ManifestFolder 'Manifests'
+        & $script:m365.VerifyScript $script:m365 | Should -BeTrue
+    }
+
+    It 'reads a manifest that a running Office app holds open for writing' {
+        New-FakeWef -Root $script:root -Id $script:claudeGuid -Apps 'Excel','Word','PowerPoint'
+        $held = [IO.File]::Open($script:lastManifest, 'Open', 'ReadWrite', 'Read')
+        try { & $script:m365.VerifyScript $script:m365 | Should -BeTrue }
+        finally { $held.Dispose() }
+    }
+
+    It 'does not throw on a cache file it cannot open' {
+        New-FakeWef -Root $script:root -Id $script:claudeGuid -Apps 'Excel','Word','PowerPoint'
+        $held = [IO.File]::Open($script:lastManifest, 'Open', 'ReadWrite', 'None')
+        try { { & $script:m365.VerifyScript $script:m365 } | Should -Not -Throw }
+        finally { $held.Dispose() }
     }
 
     It 'ignores another add-in in all three apps' {
@@ -196,12 +217,15 @@ Describe 'Claude add-ins: the browser step' -Tag 'Light','Bundle' {
         @{ Name = 'Claude for Excel, PowerPoint and Word'; Marker = 'ClaudeForMicrosoft365.opened' }
         @{ Name = 'Claude for Outlook';                    Marker = 'ClaudeForOutlook.opened' }
     ) {
-        $env:CI = $null
+        # The marker branch runs before the non-interactive guard, so it is
+        # reachable in CI; its warning text tells the two apart.
+        $env:CI = 'true'
         $markerDir = Join-Path $script:root 'MarkMichaelis.ScoopBucket'
         New-Item -ItemType Directory -Path $markerDir -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $markerDir $Marker) -Value 'opened'
         $pkg = $script:officePkgs | Where-Object Name -EQ $Name
-        & $pkg.CustomInstallScript $pkg 3>$null
+        $warned = & $pkg.CustomInstallScript $pkg 3>&1 | Out-String
+        $warned | Should -Match 'not detected'
         Should -Invoke Start-Process -Times 0 -Exactly
         Should -Invoke Start-Sleep -Times 0 -Exactly
     }
