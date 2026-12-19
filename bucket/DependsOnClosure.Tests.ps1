@@ -93,3 +93,25 @@ Describe 'DependsOn closure — a small tool must not drag in an IDE' -Tag 'Ligh
         $offenders | Should -BeNullOrEmpty -Because "these CLI packages drag the IDE in via DependsOn: $($offenders -join ', ')"
     }
 }
+
+Describe 'A skipped companion is not expanded (#663)' -Tag 'Light', 'Bundle' {
+    It 'leaves out what only the skipped companion needs' {
+        $pkgs = @(
+            [Package]@{ Name = 'app';    Installer = 'winget'; Id = 'T.App';    Companions = @('addin') }
+            [Package]@{ Name = 'addin';  Installer = 'winget'; Id = 'T.Addin';  DependsOn = @('suite') }
+            [Package]@{ Name = 'suite';  Installer = 'winget'; Id = 'T.Suite' }
+        )
+        $ordered = Resolve-PackageOrder -Packages $pkgs -Name 'app' -Skip 'addin'
+        @($ordered | ForEach-Object Name) -join ',' | Should -Be 'app'
+    }
+
+    It 'still installs the companion and what it needs when it is not skipped' {
+        $pkgs = @(
+            [Package]@{ Name = 'app';    Installer = 'winget'; Id = 'T.App';    Companions = @('addin') }
+            [Package]@{ Name = 'addin';  Installer = 'winget'; Id = 'T.Addin';  DependsOn = @('suite') }
+            [Package]@{ Name = 'suite';  Installer = 'winget'; Id = 'T.Suite' }
+        )
+        $ordered = Resolve-PackageOrder -Packages $pkgs -Name 'app'
+        @($ordered | ForEach-Object Name | Sort-Object) -join ',' | Should -Be 'addin,app,suite'
+    }
+}

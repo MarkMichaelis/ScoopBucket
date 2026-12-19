@@ -319,6 +319,16 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         foreach ($name in $names) { $skip | Should -Contain $name }
     }
 
+    It 'does not install Office for Claude Desktop when the add-ins and Office are unchecked' {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
+        $officeId = $script:office.Identity
+        $shims = @(Find-Node 'Microsoft Office CLI shims') | Select-Object -First 1
+        foreach ($id in @($officeId, $shims.Identity) + @(Get-SubNodes $script:office | ForEach-Object Identity)) { [void]$state.Selected.Remove($id) }
+        $state.Selected.Contains($script:claude.Identity) | Should -BeTrue
+        & $script:M { param($s) Update-PickerRequired -State $s } $state
+        $state.Required.Contains($officeId) | Should -BeFalse
+    }
+
     It 'does not list the add-ins as top-level items of a group' {
         foreach ($name in 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook') {
             foreach ($n in (Find-Node $name)) { $n.Role | Should -Not -BeNullOrEmpty -Because "$name is only ever a sub-item" }
