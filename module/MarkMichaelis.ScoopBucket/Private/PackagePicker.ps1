@@ -358,11 +358,22 @@ function Get-PickerSkippedCompanions {
             if ($o -and $o.Bundle -eq $Bundle -and -not $needed.Contains($o.Name)) { [void]$names.Add($o.Name) }
         }
     }
+    # A companion this bundle declares is skipped here even when another
+    # bundle owns it: a shared package (SharedPackages.ps1) can be reached in
+    # this bundle too, e.g. through a DependsOn on its parent (#663).
+    $ownName = @{}
+    if ($info) {
+        foreach ($p in $info.Packages) {
+            $pkgId = Get-PickerIdentity -Package $p -Bundle $Bundle
+            if (-not $ownName.ContainsKey($pkgId)) { $ownName[$pkgId] = $p.Name }
+        }
+    }
     foreach ($set in $State.Companions.Values) {
         foreach ($id in $set) {
             if ($State.Selected.Contains($id)) { continue }
             $o = $State.Owner[$id]
-            if ($o -and $o.Bundle -eq $Bundle -and -not $needed.Contains($o.Name)) { [void]$names.Add($o.Name) }
+            $name = if ($o -and $o.Bundle -eq $Bundle) { $o.Name } elseif ($ownName.ContainsKey($id)) { $ownName[$id] }
+            if ($name -and -not $needed.Contains($name)) { [void]$names.Add($name) }
         }
     }
     @($names)

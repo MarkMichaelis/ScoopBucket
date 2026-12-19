@@ -301,6 +301,24 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         $dep.Identity | Should -Be $script:office.Identity
     }
 
+    It 'lists Office as an item of its own in the Office group, not in AI Agents' {
+        $aiAgents = @(Find-Node 'AI Agents') | Where-Object Kind -EQ 'Group' | Select-Object -First 1
+        $aiAgents | Should -Not -BeNullOrEmpty
+        @($aiAgents.Children).Name | Should -Not -Contain 'Microsoft 365 Apps for Enterprise'
+        @(Find-Node 'Microsoft 365 Apps for Enterprise' | Where-Object { -not $_.Role }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'leaves unchecked add-ins out of the Office install even when the Office CLI shims need Office' {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
+        $names = 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook'
+        foreach ($name in $names) {
+            $node = @(Get-SubNodes $script:office) | Where-Object Name -EQ $name
+            [void]$state.Selected.Remove($node.Identity)
+        }
+        $skip = @(& $script:M { param($s) Get-PickerSkippedCompanions -State $s -Bundle 'MicrosoftOffice365' } $state)
+        foreach ($name in $names) { $skip | Should -Contain $name }
+    }
+
     It 'does not list the add-ins as top-level items of a group' {
         foreach ($name in 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook') {
             foreach ($n in (Find-Node $name)) { $n.Role | Should -Not -BeNullOrEmpty -Because "$name is only ever a sub-item" }
