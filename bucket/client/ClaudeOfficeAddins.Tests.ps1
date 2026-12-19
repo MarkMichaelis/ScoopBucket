@@ -34,6 +34,7 @@ BeforeAll {
     $script:moduleRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..\module\MarkMichaelis.ScoopBucket')
     $script:psd1       = Join-Path $script:moduleRoot 'MarkMichaelis.ScoopBucket.psd1'
     if (Test-Path $script:psd1) { Import-Module $script:psd1 -Force } else { Import-Module MarkMichaelis.ScoopBucket -Force }
+    . (Join-Path $script:moduleRoot 'Classes\Package.ps1')
     . (Join-Path $script:moduleRoot 'Private\Get-BundlePackageObjects.ps1')
 
     $script:officePkgs = @(Get-BundlePackageObjects -BundlePath (Join-Path $PSScriptRoot 'MicrosoftOffice365.ps1'))
@@ -161,5 +162,47 @@ Describe 'Claude for Outlook: detection' -Tag 'Light','Bundle' {
         New-Item -ItemType Directory -Path $cache -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $cache 'addins.json') -Value '{"url":"https://example.com/addin"}'
         & $script:outlook.VerifyScript $script:outlook | Should -BeFalse
+    }
+}
+
+Describe 'Claude add-ins: the browser step' -Tag 'Light','Bundle' {
+
+    BeforeEach {
+        $script:savedLocalAppData = $env:LOCALAPPDATA
+        $script:savedCI = $env:CI
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:root | Out-Null
+        $env:LOCALAPPDATA = $script:root
+        Mock Start-Process {}
+        Mock Start-Sleep {}
+    }
+    AfterEach {
+        $env:LOCALAPPDATA = $script:savedLocalAppData
+        $env:CI = $script:savedCI
+    }
+
+    It '<Name> never opens a browser or waits in a non-interactive run' -ForEach @(
+        @{ Name = 'Claude for Excel, PowerPoint and Word' }
+        @{ Name = 'Claude for Outlook' }
+    ) {
+        $env:CI = 'true'
+        $pkg = $script:officePkgs | Where-Object Name -EQ $Name
+        & $pkg.CustomInstallScript $pkg 3>$null
+        Should -Invoke Start-Process -Times 0 -Exactly
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+    }
+
+    It '<Name> does not open the page again once it was opened on this PC' -ForEach @(
+        @{ Name = 'Claude for Excel, PowerPoint and Word'; Marker = 'ClaudeForMicrosoft365.opened' }
+        @{ Name = 'Claude for Outlook';                    Marker = 'ClaudeForOutlook.opened' }
+    ) {
+        $env:CI = $null
+        $markerDir = Join-Path $script:root 'MarkMichaelis.ScoopBucket'
+        New-Item -ItemType Directory -Path $markerDir -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $markerDir $Marker) -Value 'opened'
+        $pkg = $script:officePkgs | Where-Object Name -EQ $Name
+        & $pkg.CustomInstallScript $pkg 3>$null
+        Should -Invoke Start-Process -Times 0 -Exactly
+        Should -Invoke Start-Sleep -Times 0 -Exactly
     }
 }
