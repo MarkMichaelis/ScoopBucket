@@ -227,6 +227,11 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
                 Write-Host "  $($pkg.Name): the Claude add-in is already in Excel, PowerPoint and Word; skipping."
                 return
             }
+            # Open the page once per PC and user; never nag on every sweep.
+            if (Test-Path -LiteralPath $marker) {
+                Write-Warning "  $($pkg.Name): not detected in all of Excel, PowerPoint and Word. If you have not installed it yet, open $listing and select 'Get it now', then open each app once."
+                return
+            }
             # Never block on input that cannot come: no browser click is
             # possible in CI, a non-interactive session or over SSH.
             $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
@@ -235,18 +240,16 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
                 Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
                 return
             }
-            # Open the page once per PC and user; never nag on every sweep.
-            if (Test-Path -LiteralPath $marker) {
-                Write-Warning "  $($pkg.Name): not detected in all of Excel, PowerPoint and Word. If you have not installed it yet, open $listing and select 'Get it now', then open each app once."
-                return
-            }
 
             Write-Host "  Opening the Claude for Microsoft 365 page on Microsoft AppSource. Select 'Get it now', then open Excel, PowerPoint and Word once each."
-            try { Start-Process $listing | Out-Null } catch {
+            try {
+                Start-Process $listing | Out-Null
+                New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
+                Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
+            } catch {
                 Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
+                return
             }
-            New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
-            Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
             $deadline = (Get-Date).AddSeconds(180)
             while ((Get-Date) -lt $deadline) {
                 Start-Sleep -Seconds 10
@@ -267,18 +270,17 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
                 param([string]$path)
                 try {
                     $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
-                    try {
-                        $bytes = [byte[]]::new($stream.Length)
-                        $null = $stream.Read($bytes, 0, $bytes.Length)
-                    } finally { $stream.Dispose() }
-                    [Text.Encoding]::Latin1.GetString($bytes) -replace "`0", ''
+                    $buffer = [IO.MemoryStream]::new()
+                    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+                    # Code page 28591 is Latin-1 on every .NET version.
+                    [Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -replace "`0", ''
                 } catch { '' }
             }
             # Ids (GUID or lower-case AppSource asset id) of cached add-in
             # manifests that name Claude's app domain.
             $claudeIds = @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
                 Where-Object { $_.Directory.Name -in @('ExtendedManifest', 'Manifests') -and $_.Length -lt 5MB } |
-                Where-Object { (& $readText $_.FullName).Contains('pivot.claude.ai') } |
+                Where-Object { (& $readText $_.FullName) -match 'pivot\.claude\.ai' } |
                 ForEach-Object { ($_.Name -split '_')[0] } | Sort-Object -Unique)
             if ($claudeIds.Count -eq 0) { return $false }
             # AppCommands file names are <id>18.0<App><locale>, one per app.
@@ -313,6 +315,11 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
                 Write-Host "  $($pkg.Name): the Claude add-in is already in Outlook; skipping."
                 return
             }
+            # Open the page once per PC and user; never nag on every sweep.
+            if (Test-Path -LiteralPath $marker) {
+                Write-Warning "  $($pkg.Name): not detected on this PC. If you have not installed it yet, open $listing and select 'Get it now'. It installs into your mailbox, so every PC gets it."
+                return
+            }
             # Never block on input that cannot come: no browser click is
             # possible in CI, a non-interactive session or over SSH.
             $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
@@ -321,18 +328,16 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
                 Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
                 return
             }
-            # Open the page once per PC and user; never nag on every sweep.
-            if (Test-Path -LiteralPath $marker) {
-                Write-Warning "  $($pkg.Name): not detected on this PC. If you have not installed it yet, open $listing and select 'Get it now'. It installs into your mailbox, so every PC gets it."
-                return
-            }
 
             Write-Host "  Opening the Claude for Outlook page on Microsoft AppSource. Select 'Get it now'. It installs into your mailbox, so Outlook on every PC gets it."
-            try { Start-Process $listing | Out-Null } catch {
+            try {
+                Start-Process $listing | Out-Null
+                New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
+                Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
+            } catch {
                 Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
+                return
             }
-            New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
-            Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
             $deadline = (Get-Date).AddSeconds(180)
             while ((Get-Date) -lt $deadline) {
                 Start-Sleep -Seconds 15
@@ -349,11 +354,10 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
                 param([string]$path)
                 try {
                     $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
-                    try {
-                        $bytes = [byte[]]::new($stream.Length)
-                        $null = $stream.Read($bytes, 0, $bytes.Length)
-                    } finally { $stream.Dispose() }
-                    [Text.Encoding]::Latin1.GetString($bytes) -replace "`0", ''
+                    $buffer = [IO.MemoryStream]::new()
+                    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+                    # Code page 28591 is Latin-1 on every .NET version.
+                    [Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -replace "`0", ''
                 } catch { '' }
             }
             # Classic Outlook: the Office add-in cache.
@@ -363,7 +367,7 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
                 foreach ($file in @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
                         Where-Object { $_.Directory.Name -in @('ExtendedManifest', 'Manifests') -and $_.Length -lt 5MB })) {
                     $text = & $readText $file.FullName
-                    if (-not $text.Contains('pivot.claude.ai')) { continue }
+                    if ($text -notmatch 'pivot\.claude\.ai') { continue }
                     if ($text -match '\bMailbox\b') { return $true }
                     $claudeIds.Add(($file.Name -split '_')[0])
                 }
@@ -381,7 +385,7 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
             if (Test-Path -LiteralPath $newOutlook) {
                 foreach ($file in @(Get-ChildItem -LiteralPath $newOutlook -Recurse -File -ErrorAction SilentlyContinue |
                         Where-Object { $_.Length -lt 1MB -and $_.Extension -in @('', '.json', '.xml', '.ldb', '.log') })) {
-                    if ((& $readText $file.FullName).Contains('pivot.claude.ai')) { return $true }
+                    if ((& $readText $file.FullName) -match 'pivot\.claude\.ai') { return $true }
                 }
             }
             return $false
