@@ -61,6 +61,8 @@ class Package {
     # admin). Bundles only specify Scope explicitly to opt into 'user' for
     # the rare per-user-only package. ('machine' is a legacy alias for
     # 'global' kept so existing winget-only entries keep parsing.)
+    # On a custom package, 'user' also keeps it out of an admin owner's
+    # elevated batch when it is that owner's companion (#663).
     [ValidateSet('machine', 'global', 'user')]
     [string]   $Scope = 'global'
 
