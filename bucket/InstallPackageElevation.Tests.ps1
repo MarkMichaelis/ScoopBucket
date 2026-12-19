@@ -298,12 +298,47 @@ Describe 'Split-InstallPlanByElevation' -Tag 'Light', 'Module' {
         InModuleScope MarkMichaelis.ScoopBucket {
             $pkgs = @(
                 [Package]@{ Name = 'suite'; Installer = 'choco'; Id = 'Test.Suite'; Companions = @('addin') }
-                [Package]@{ Name = 'addin'; Installer = 'custom'; DependsOn = @('suite'); CustomInstallScript = { } }
+                [Package]@{ Name = 'addin'; Installer = 'custom'; Scope = 'user'; DependsOn = @('suite'); CustomInstallScript = { } }
             )
             $entry = [pscustomobject]@{ BundlePath = 'x'; Bundle = 'B'; Names = @('suite'); Skip = @(); Packages = $pkgs }
             $split = Split-InstallPlanByElevation -Entry @($entry)
             @($split.Admin.Labels) | Should -Be @('suite')
             @($split.User.Entries[0].Names) | Should -Be @('addin')
+        }
+    }
+
+    It 'still elevates a custom companion of an admin package that does not declare Scope user (the Az module)' {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            $pkgs = @(
+                [Package]@{ Name = 'shell'; Installer = 'scoop'; Id = 'main/shell'; Companions = @('module') }
+                [Package]@{ Name = 'module'; Installer = 'custom'; CustomInstallScript = { } }
+            )
+            $entry = [pscustomobject]@{ BundlePath = 'x'; Bundle = 'B'; Names = @('shell'); Skip = @(); Packages = $pkgs }
+            $split = Split-InstallPlanByElevation -Entry @($entry)
+            @($split.Admin.Labels) | Sort-Object | Should -Be @('module', 'shell')
+            @($split.User.Entries) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'keeps the real Claude add-ins out of the admin batch and Office in it (#663)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Bundle = (Join-Path $script:repoRoot 'bucket\client\MicrosoftOffice365.ps1') } {
+            param($Bundle)
+            $pkgs = @(Get-BundlePackageObjects -BundlePath $Bundle)
+            $entry = [pscustomobject]@{ BundlePath = $Bundle; Bundle = 'MicrosoftOffice365'; Skip = @(); Packages = $pkgs
+                Names = @('Microsoft 365 Apps for Enterprise') }
+            $split = Split-InstallPlanByElevation -Entry @($entry)
+            @($split.Admin.Labels) | Should -Be @('Microsoft 365 Apps for Enterprise')
+            @($split.User.Entries[0].Names) | Sort-Object | Should -Be @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook')
+        }
+    }
+
+    It 'keeps the real Az module companion in the admin batch' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Bundle = (Join-Path $script:repoRoot 'bucket\os\PowerShell.ps1') } {
+            param($Bundle)
+            $pkgs = @(Get-BundlePackageObjects -BundlePath $Bundle)
+            $entry = [pscustomobject]@{ BundlePath = $Bundle; Bundle = 'PowerShell'; Skip = @(); Packages = $pkgs; Names = @() }
+            $split = Split-InstallPlanByElevation -Entry @($entry)
+            @($split.Admin.Labels) | Should -Contain 'Az PowerShell module'
         }
     }
 }
