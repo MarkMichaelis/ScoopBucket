@@ -336,7 +336,7 @@ Describe 'Split-InstallPlanByElevation' -Tag 'Light', 'Module' {
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Bundle = (Join-Path $script:repoRoot 'bucket\os\PowerShell.ps1') } {
             param($Bundle)
             $pkgs = @(Get-BundlePackageObjects -BundlePath $Bundle)
-            $entry = [pscustomobject]@{ BundlePath = $Bundle; Bundle = 'PowerShell'; Skip = @(); Packages = $pkgs; Names = @() }
+            $entry = [pscustomobject]@{ BundlePath = $Bundle; Bundle = 'PowerShell'; Skip = @(); Packages = $pkgs; Names = @('PowerShellCore') }
             $split = Split-InstallPlanByElevation -Entry @($entry)
             @($split.Admin.Labels) | Should -Contain 'Az PowerShell module'
         }

@@ -306,9 +306,12 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
                 $found = $false
                 foreach ($file in $commandFiles) {
                     # The version part (18.0 today) is matched loosely.
-                    if ($file.Name -notmatch "^(.+?)\d+\.\d+$app") { continue }
-                    $id = $Matches[1].Trim()
-                    if ($claudeIds -contains $id -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { $found = $true; break }
+                    if ($file.Name -notmatch "\d+\.\d+$app") { continue }
+                    # Ids can end in digits, so test known ids as a prefix
+                    # rather than parse the id out of the name.
+                    $name = $file.Name
+                    $idMatch = @($claudeIds | Where-Object { $name -match ('^' + [regex]::Escape($_) + "\d+\.\d+$app") }).Count -gt 0
+                    if ($idMatch -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { $found = $true; break }
                 }
                 if (-not $found) { return $false }
             }
@@ -397,9 +400,11 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
                 # real ExtendedManifest files can be stubs without it.
                 foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
                         Where-Object { $_.Length -lt 5MB })) {
-                    if ($file.Name -notmatch '^(.+?)\d+\.\d+Outlook') { continue }
-                    $id = $Matches[1].Trim()
-                    if ($claudeIds -contains $id -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { return $true }
+                    if ($file.Name -notmatch '\d+\.\d+Outlook') { continue }
+                    # Ids can end in digits: test known ids as a prefix.
+                    $name = $file.Name
+                    $idMatch = @($claudeIds | Where-Object { $name -match ('^' + [regex]::Escape($_) + '\d+\.\d+Outlook') }).Count -gt 0
+                    if ($idMatch -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { return $true }
                 }
             }
             # New Outlook: small JSON/extensionless files in its package's

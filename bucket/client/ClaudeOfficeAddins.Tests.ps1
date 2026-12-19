@@ -151,6 +151,11 @@ Describe 'Claude for Excel, PowerPoint and Word: detection' -Tag 'Light','Bundle
         & $script:m365.VerifyScript $script:m365 | Should -BeFalse
     }
 
+    It 'matches an add-in id that ends in digits by its manifest' {
+        New-FakeWef -Root $script:root -Id '29673e3c-d826-4f00-92ee-162334a52b15' -Apps 'Excel','Word','PowerPoint'
+        & $script:m365.VerifyScript $script:m365 | Should -BeTrue
+    }
+
     It 'is installed when the manifests are stubs and the AppCommands files name the app domain (the real DAKAR layout)' {
         New-FakeWef -Root $script:root -Id 'wa200010725' -Apps 'Excel','Word','PowerPoint' -StubManifest
         & $script:m365.VerifyScript $script:m365 | Should -BeTrue
@@ -200,6 +205,11 @@ Describe 'Claude for Outlook: detection' -Tag 'Light','Bundle' {
 
     It 'is installed when classic Outlook has a Claude AppCommands file' {
         New-FakeWef -Root $script:root -Id $script:claudeGuid -Apps 'Outlook'
+        & $script:outlook.VerifyScript $script:outlook | Should -BeTrue
+    }
+
+    It 'is installed when an AppSource-id manifest names the domain and the Outlook AppCommands file does not' {
+        New-FakeWef -Root $script:root -Id 'wa200010724' -Apps 'Outlook' -ManifestHost 'MailApp'
         & $script:outlook.VerifyScript $script:outlook | Should -BeTrue
     }
 
