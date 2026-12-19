@@ -53,7 +53,8 @@ $Packages = [Package[]]@(
     # Office and the Claude Office add-ins, declared once in SharedPackages.ps1
     # (#663). The add-ins are Claude Desktop's companions; Office is the
     # Excel/PowerPoint/Word add-in's dependency, so choosing it here installs
-    # Office. MicrosoftOffice365 owns Office as an item of its own.
+    # Office. The picker shows Office as an item only in MicrosoftOffice365;
+    # here it appears under the add-in.
     & "$PSScriptRoot\SharedPackages.ps1" -Name 'Microsoft 365 Apps'
 
     # Agent apps.

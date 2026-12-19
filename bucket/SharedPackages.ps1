@@ -21,7 +21,9 @@
 #     CLI -> Node.js).
 #   - It lives at the bucket root, beside the bundles that include it, and
 #     every one of their manifests ships it, so $PSScriptRoot finds it both in
-#     a checkout and in a scoop app directory.
+#     a checkout and in a scoop app directory. A bundle in a subfolder
+#     (client\MicrosoftOffice365.ps1) looks beside itself first, then one
+#     level up.
 
 [CmdletBinding()]
 param(

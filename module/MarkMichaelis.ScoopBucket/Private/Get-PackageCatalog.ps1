@@ -201,15 +201,29 @@ function Get-PackageCatalog {
     foreach ($b in $bundles.Values) {
         $companions = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
         $dependencies = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
+        $neededBy = @{}   # name -> the packages of this bundle that DependsOn it
         foreach ($p in $b.Packages) {
             foreach ($c in @($p.Companions)) { if ($c) { [void]$companions.Add($c) } }
-            foreach ($d in @($p.DependsOn)) { if ($d) { [void]$dependencies.Add($d) } }
+            foreach ($d in @($p.DependsOn)) {
+                if (-not $d) { continue }
+                [void]$dependencies.Add($d)
+                if (-not $neededBy.ContainsKey($d)) { $neededBy[$d] = [System.Collections.Generic.List[string]]::new() }
+                $neededBy[$d].Add($p.Name)
+            }
         }
         $subNames[$b.Bundle] = [pscustomobject]@{ Companions = $companions; Dependencies = $dependencies }
         foreach ($p in $b.Packages) {
             if ($companions.Contains($p.Name)) { continue }
             $id = Get-SubItemKey $p $b.Bundle
-            $map = if (-not $dependencies.Contains($p.Name)) { $ownedBy } elseif (& $showsOnTop $b.Bundle) { $topDependencyOf } else { continue }
+            # A package with companions heads its own sub-tree: it is an item
+            # of its own wherever something other than its companions needs
+            # it. Office is MicrosoftOffice365's item (its CLI shims need it)
+            # but in AIAgents only its own companion, the Claude add-in, needs
+            # it, so there it shows only under that add-in (#663).
+            $ownItem = -not $dependencies.Contains($p.Name) -or (
+                @($p.Companions).Count -gt 0 -and
+                @($neededBy[$p.Name] | Where-Object { @($p.Companions) -notcontains $_ }).Count -gt 0)
+            $map = if ($ownItem) { $ownedBy } elseif (& $showsOnTop $b.Bundle) { $topDependencyOf } else { continue }
             if (-not $map.ContainsKey($id)) { $map[$id] = [System.Collections.Generic.List[string]]::new() }
             $map[$id].Add($b.Bundle)
         }
