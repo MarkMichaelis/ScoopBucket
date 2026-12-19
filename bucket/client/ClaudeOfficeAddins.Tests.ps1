@@ -230,3 +230,80 @@ Describe 'Claude add-ins: the browser step' -Tag 'Light','Bundle' {
         Should -Invoke Start-Sleep -Times 0 -Exactly
     }
 }
+
+Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
+    # Built from this bucket, as Install-Package -DryRun opens it.
+    BeforeAll {
+        $bucket = Split-Path -Parent $PSScriptRoot
+        $script:M = Get-Module MarkMichaelis.ScoopBucket
+        $savedData = $env:Data
+        try {
+            $env:Data = 'C:\Data'
+            $script:State = & $script:M {
+                param($b)
+                New-PickerState -Catalog (Get-PackageCatalog -BucketPath $b)
+            } $bucket
+        } finally { $env:Data = $savedData }
+
+        function script:Get-SubNodes([object]$Node) {
+            if ($Node.Kind -eq 'Group') { @($Node.Children) }
+            else { @(& $script:M { param($n) Get-PickerSubItems -Node $n } $Node) }
+        }
+        # Every node with this name, anywhere in the tree.
+        function script:Find-Node([string]$Name) {
+            $found = [System.Collections.Generic.List[object]]::new()
+            $seen = [System.Collections.Generic.HashSet[string]]::new()
+            $queue = [System.Collections.Generic.Queue[object]]::new()
+            foreach ($r in $script:State.Catalog.Roots) { $queue.Enqueue($r) }
+            while ($queue.Count -gt 0) {
+                $n = $queue.Dequeue()
+                if (-not $seen.Add([string][Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($n))) { continue }
+                if ($n.Name -eq $Name) { $found.Add($n) }
+                foreach ($c in (Get-SubNodes $n)) { if ($c) { $queue.Enqueue($c) } }
+            }
+            $found
+        }
+        $script:office  = @(Find-Node 'Microsoft 365 Apps for Enterprise') | Select-Object -First 1
+        $script:claude  = @(Find-Node 'Claude Desktop') | Select-Object -First 1
+    }
+
+    It 'finds Office and Claude Desktop in the list' {
+        $script:office | Should -Not -BeNullOrEmpty
+        $script:claude | Should -Not -BeNullOrEmpty
+    }
+
+    It '<Name> is a sub-item of Office, on by default' -ForEach @(
+        @{ Name = 'Claude for Excel, PowerPoint and Word' }
+        @{ Name = 'Claude for Outlook' }
+    ) {
+        $sub = @(Get-SubNodes $script:office) | Where-Object Name -EQ $Name
+        $sub | Should -Not -BeNullOrEmpty
+        $sub.Role | Should -Be 'Companion'
+        $script:State.Selected.Contains($sub.Identity) | Should -BeTrue
+    }
+
+    It '<Name> is also a sub-item of Claude Desktop, the same checkbox' -ForEach @(
+        @{ Name = 'Claude for Excel, PowerPoint and Word' }
+        @{ Name = 'Claude for Outlook' }
+    ) {
+        $underClaude = @(Get-SubNodes $script:claude) | Where-Object Name -EQ $Name
+        $underOffice = @(Get-SubNodes $script:office) | Where-Object Name -EQ $Name
+        $underClaude | Should -Not -BeNullOrEmpty
+        $underClaude.Role | Should -Be 'Companion'
+        $underClaude.Identity | Should -Be $underOffice.Identity
+    }
+
+    It 'shows Office as the dependency of the Excel, PowerPoint and Word add-in under Claude Desktop' {
+        $addin = @(Get-SubNodes $script:claude) | Where-Object Name -EQ 'Claude for Excel, PowerPoint and Word'
+        $dep = @(Get-SubNodes $addin) | Where-Object Name -EQ 'Microsoft 365 Apps for Enterprise'
+        $dep | Should -Not -BeNullOrEmpty
+        $dep.Role | Should -Be 'Dependency'
+        $dep.Identity | Should -Be $script:office.Identity
+    }
+
+    It 'does not list the add-ins as top-level items of a group' {
+        foreach ($name in 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook') {
+            foreach ($n in (Find-Node $name)) { $n.Role | Should -Not -BeNullOrEmpty -Because "$name is only ever a sub-item" }
+        }
+    }
+}

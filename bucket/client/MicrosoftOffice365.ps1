@@ -10,19 +10,14 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 #endregion MarkMichaelis.ScoopBucket bundle module import
 
 # Microsoft 365 baseline: Office ProPlus + Teams + any Office Web Add-ins.
-# The Claude Office add-ins live here (not AIAgents) because they are
-# delivered through Microsoft AppSource as Office Web Add-ins: removing Office
-# from the box also removes the add-ins, so their lifecycle is tied to Office
-# rather than to the agent surface.
+# The Claude Office add-ins are Office's companions, shown under it; AIAgents
+# also shows them under Claude Desktop (#663).
 
 $Packages = [Package[]]@(
-    [Package]@{
-        Name      = 'Microsoft 365 Apps for Enterprise'
-        Installer = 'choco'
-        Id        = 'Office365ProPlus'
-        CISkip    = 'Requires GUI session and license activation (choco exit 17004); skipped in CI.'
-        Notes     = 'Choco package is the only unattended path; winget Office IDs require an interactive sign-in. Re-confirmed in #465: winget does publish Microsoft.Office (16.0.20228.20124), but it is an Office Deployment Tool wrapper that needs configuration XML and tenant sign-in, so README rule 3 (last resort) is correctly invoked here. Deployment-specific -- do not reclassify without checking the tenant''s activation story.'
-    }
+    # Office and the Claude add-ins are also in AIAgents: declared once, in
+    # SharedPackages.ps1 (#663). In a checkout this bundle sits in client\, one
+    # level below it; in a scoop app directory the manifest ships it alongside.
+    & $(if (Test-Path -LiteralPath "$PSScriptRoot\SharedPackages.ps1") { "$PSScriptRoot\SharedPackages.ps1" } else { "$PSScriptRoot\..\SharedPackages.ps1" }) -Name 'Microsoft 365 Apps'
     [Package]@{
         Name      = 'Microsoft Teams'
         Installer = 'winget'
@@ -206,189 +201,6 @@ Register-ArgumentCompleter -Native -CommandName $Cli -ScriptBlock {
         }
 }
 "@
-        }
-    }
-    [Package]@{
-        # Claude for Microsoft 365: ONE AppSource listing (WA200010725) adds
-        # Claude to Excel, PowerPoint and Word. It replaced the Excel-only
-        # 'Claude for Excel' entry (#663), whose listing was Excel-only.
-        Name        = 'Claude for Excel, PowerPoint and Word'
-        Installer   = 'custom'
-        DependsOn   = @('Microsoft 365 Apps for Enterprise')
-        UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
-        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Microsoft 365", asset id WA200010725), one listing for Excel, PowerPoint and Word. No winget/choco/msstore path exists; install is one "Get it now" click in the browser. The page opens once per PC and user (marker ClaudeForMicrosoft365.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection: Office''s per-user add-in cache (%LOCALAPPDATA%\Microsoft\Office\16.0\Wef) holds a cached manifest naming the add-in''s app domain pivot.claude.ai, and an AppCommands file per Office app whose name carries the add-in id and the app (Excel, Word, PowerPoint). The WEF registry holds only ids, never "Claude" or "Anthropic". Verified only when all three apps have it.'
-        CustomInstallScript = {
-            param($pkg)
-            $listing = 'https://marketplace.microsoft.com/en-us/product/office/WA200010725'
-            $marker  = Join-Path $env:LOCALAPPDATA 'MarkMichaelis.ScoopBucket\ClaudeForMicrosoft365.opened'
-            $verify  = { try { [bool](& $pkg.VerifyScript $pkg) } catch { $false } }
-
-            if (& $verify) {
-                Write-Host "  $($pkg.Name): the Claude add-in is already in Excel, PowerPoint and Word; skipping."
-                return
-            }
-            # Open the page once per PC and user; never nag on every sweep.
-            if (Test-Path -LiteralPath $marker) {
-                Write-Warning "  $($pkg.Name): not detected in all of Excel, PowerPoint and Word. If you have not installed it yet, open $listing and select 'Get it now', then open each app once."
-                return
-            }
-            # Never block on input that cannot come: no browser click is
-            # possible in CI, a non-interactive session or over SSH.
-            $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
-                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
-            if ($nonInteractive) {
-                Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
-                return
-            }
-
-            Write-Host "  Opening the Claude for Microsoft 365 page on Microsoft AppSource. Select 'Get it now', then open Excel, PowerPoint and Word once each."
-            try {
-                Start-Process $listing | Out-Null
-                New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
-                Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
-            } catch {
-                Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
-                return
-            }
-            $deadline = (Get-Date).AddSeconds(180)
-            while ((Get-Date) -lt $deadline) {
-                Start-Sleep -Seconds 10
-                if (& $verify) { Write-Host "  $($pkg.Name): detected in Excel, PowerPoint and Word."; return }
-            }
-            Write-Warning "  $($pkg.Name): not detected in all three apps yet. Office records the add-in the first time each app starts after the install, so open Excel, PowerPoint and Word once."
-        }
-        VerifyScript = {
-            param($pkg)
-            # Each Office app this entry covers must have the Claude add-in.
-            $officeApps = @('Excel', 'Word', 'PowerPoint')
-            $wef = Join-Path $env:LOCALAPPDATA 'Microsoft\Office\16.0\Wef'
-            if (-not (Test-Path -LiteralPath $wef)) { return $false }
-            # Cache files are binary or UTF-16 and may be open in a running
-            # Office app: read shared, search the bytes as Latin-1 for the
-            # app domain in both 8-bit and UTF-16 form, skip unreadable files.
-            $readText = {
-                param([string]$path)
-                try {
-                    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
-                    $buffer = [IO.MemoryStream]::new()
-                    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
-                    # Code page 28591 is Latin-1 on every .NET version.
-                    [Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -replace "`0", ''
-                } catch { '' }
-            }
-            # Ids (GUID or lower-case AppSource asset id) of cached add-in
-            # manifests that name Claude's app domain.
-            $claudeIds = @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Directory.Name -in @('ExtendedManifest', 'Manifests') -and $_.Length -lt 5MB } |
-                Where-Object { (& $readText $_.FullName) -match 'pivot\.claude\.ai' } |
-                ForEach-Object { ($_.Name -split '_')[0] } | Sort-Object -Unique)
-            if ($claudeIds.Count -eq 0) { return $false }
-            # AppCommands file names are <id>18.0<App><locale>, one per app.
-            $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
-                ForEach-Object Name)
-            foreach ($app in $officeApps) {
-                $found = $false
-                foreach ($id in $claudeIds) {
-                    if ($commandFiles | Where-Object { $_ -like "$id*$app*" }) { $found = $true; break }
-                }
-                if (-not $found) { return $false }
-            }
-            return $true
-        }
-    }
-    [Package]@{
-        # Outlook add-ins are installed into the MAILBOX, not the PC: one
-        # install covers Outlook on the web, new Outlook and classic Outlook
-        # on every PC that opens that mailbox. AppSource listing WA200010724
-        # (public beta as of 2026-12).
-        Name        = 'Claude for Outlook'
-        Installer   = 'custom'
-        UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
-        Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Outlook", asset id WA200010724, public beta). It is installed into the Exchange Online mailbox, so one "Get it now" click covers every PC and Outlook on the web. No registry sideload exists for Outlook. The page opens once per PC and user (marker ClaudeForOutlook.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection is local and best-effort: a Claude manifest (app domain pivot.claude.ai) cached by classic Outlook in %LOCALAPPDATA%\Microsoft\Office\16.0\Wef that names the Mailbox host or has an Outlook AppCommands file, or the app domain in a small file of new Outlook''s local cache. A PC that has not opened Outlook since the install, or that uses only Outlook on the web, shows as not installed.'
-        CustomInstallScript = {
-            param($pkg)
-            $listing = 'https://marketplace.microsoft.com/en-us/product/office/WA200010724'
-            $marker  = Join-Path $env:LOCALAPPDATA 'MarkMichaelis.ScoopBucket\ClaudeForOutlook.opened'
-            $verify  = { try { [bool](& $pkg.VerifyScript $pkg) } catch { $false } }
-
-            if (& $verify) {
-                Write-Host "  $($pkg.Name): the Claude add-in is already in Outlook; skipping."
-                return
-            }
-            # Open the page once per PC and user; never nag on every sweep.
-            if (Test-Path -LiteralPath $marker) {
-                Write-Warning "  $($pkg.Name): not detected on this PC. If you have not installed it yet, open $listing and select 'Get it now'. It installs into your mailbox, so every PC gets it."
-                return
-            }
-            # Never block on input that cannot come: no browser click is
-            # possible in CI, a non-interactive session or over SSH.
-            $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
-                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
-            if ($nonInteractive) {
-                Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
-                return
-            }
-
-            Write-Host "  Opening the Claude for Outlook page on Microsoft AppSource. Select 'Get it now'. It installs into your mailbox, so Outlook on every PC gets it."
-            try {
-                Start-Process $listing | Out-Null
-                New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
-                Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
-            } catch {
-                Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
-                return
-            }
-            $deadline = (Get-Date).AddSeconds(180)
-            while ((Get-Date) -lt $deadline) {
-                Start-Sleep -Seconds 15
-                if (& $verify) { Write-Host "  $($pkg.Name): detected in Outlook."; return }
-            }
-            Write-Warning "  $($pkg.Name): not detected on this PC yet. Outlook caches the add-in only after it starts, so open Outlook, open any email and select the Claude button."
-        }
-        VerifyScript = {
-            param($pkg)
-            # Cache files may be open in a running Outlook: read shared,
-            # search the bytes as Latin-1 (8-bit and UTF-16 forms), skip
-            # unreadable files.
-            $readText = {
-                param([string]$path)
-                try {
-                    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
-                    $buffer = [IO.MemoryStream]::new()
-                    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
-                    # Code page 28591 is Latin-1 on every .NET version.
-                    [Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -replace "`0", ''
-                } catch { '' }
-            }
-            # Classic Outlook: the Office add-in cache.
-            $wef = Join-Path $env:LOCALAPPDATA 'Microsoft\Office\16.0\Wef'
-            if (Test-Path -LiteralPath $wef) {
-                $claudeIds = [System.Collections.Generic.List[string]]::new()
-                foreach ($file in @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
-                        Where-Object { $_.Directory.Name -in @('ExtendedManifest', 'Manifests') -and $_.Length -lt 5MB })) {
-                    $text = & $readText $file.FullName
-                    if ($text -notmatch 'pivot\.claude\.ai') { continue }
-                    if ($text -match '\bMailbox\b') { return $true }
-                    $claudeIds.Add(($file.Name -split '_')[0])
-                }
-                if ($claudeIds.Count -gt 0) {
-                    $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
-                        ForEach-Object Name)
-                    foreach ($id in $claudeIds) {
-                        if ($commandFiles | Where-Object { $_ -like "$id*Outlook*" }) { return $true }
-                    }
-                }
-            }
-            # New Outlook: small JSON/extensionless files in its package's
-            # local cache (mail data files are large and skipped).
-            $newOutlook = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.OutlookForWindows_8wekyb3d8bbwe'
-            if (Test-Path -LiteralPath $newOutlook) {
-                foreach ($file in @(Get-ChildItem -LiteralPath $newOutlook -Recurse -File -ErrorAction SilentlyContinue |
-                        Where-Object { $_.Length -lt 1MB -and $_.Extension -in @('', '.json', '.xml', '.ldb', '.log') })) {
-                    if ((& $readText $file.FullName) -match 'pivot\.claude\.ai') { return $true }
-                }
-            }
-            return $false
         }
     }
     [Package]@{
