@@ -43,7 +43,7 @@ function Get-PackagePresence {
                 # it cannot trigger the #451 session-state teardown.
                 $bucket, $appName = $id -split '/', 2
                 if (-not $appName) { $appName = $bucket }
-                $listOut = & scoop list $appName 2>$null | Out-String
+                $listOut = & scoop list $appName 2>$null 6>$null | Out-String
                 if ($listOut -match "(?im)^\s*$([regex]::Escape($appName))\s+\S+") {
                     return @{ Present = $true; Reason = "scoop list $appName returned a row." }
                 }

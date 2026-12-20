@@ -261,7 +261,10 @@ function Invoke-PackageInstall {
                     # [void], stray return values land on our function's
                     # success stream and pollute the [Package] output.
                     [void](& $pkg.CustomInstallScript $pkg 2>$null)
-                    $result = @{ State = 'Installed'; Reason = $null }
+                    # A custom step runs on every install and cannot tell a
+                    # first run from a repeat, so its row must not claim a
+                    # "new install" (#672).
+                    $result = @{ State = 'Installed'; Reason = 'setup ran' }
                 }
             } else {
                 $result = switch ($pkg.Installer) {

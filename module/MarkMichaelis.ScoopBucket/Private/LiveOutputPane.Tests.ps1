@@ -201,15 +201,24 @@ Describe 'Get-LivePaneClear' -Tag 'Light','Module' {
 }
 
 Describe 'Sticky scroll-region helpers' -Tag 'Light','Module' {
-    It 'Get-StickyRegionEnter sets the scroll region above the bar and parks the cursor' {
-        # Height 30, 1 bar row => scroll region rows 1..29, cursor parked at 29;1.
+    It 'Get-StickyRegionEnter sets the scroll region above the bar and keeps the cursor where it is' {
+        # Height 30, 1 bar row => scroll region rows 1..29. One newline + one row up
+        # makes room for the bar when the cursor is on the bottom row; ESC7/ESC8 around
+        # DECSTBM (which homes the cursor) keep the cursor below the prompt (#672).
         $s = & $script:mod { Get-StickyRegionEnter -Height 30 -BarRows 1 }
-        $s | Should -Be "$($script:ESC)[1;29r$($script:ESC)[29;1H"
+        $s | Should -Be "`n$($script:ESC)[1A$($script:ESC)7$($script:ESC)[1;29r$($script:ESC)8"
+    }
+
+    It 'Get-StickyRegionEnter never moves the cursor to an absolute row (no blank screen, #672)' {
+        $s = & $script:mod { Get-StickyRegionEnter -Height 70 -BarRows 1 }
+        # ESC[<row>;<col>H would jump to the bottom of the window and leave every row
+        # between the prompt and the bottom blank.
+        $s | Should -Not -Match ([regex]::Escape("$($script:ESC)[") + '\d+;\d+H')
     }
 
     It 'Get-StickyRegionEnter accounts for a taller bar' {
         $s = & $script:mod { Get-StickyRegionEnter -Height 30 -BarRows 2 }
-        $s | Should -Be "$($script:ESC)[1;28r$($script:ESC)[28;1H"
+        $s | Should -Be "`n`n$($script:ESC)[2A$($script:ESC)7$($script:ESC)[1;28r$($script:ESC)8"
     }
 
     It 'Get-StickyStatusFrame saves the cursor, paints the bar row, and restores' {
@@ -226,27 +235,28 @@ Describe 'Sticky scroll-region helpers' -Tag 'Light','Module' {
         $s | Should -Not -Match 'efghij'
     }
 
-    It 'Get-StickyLogLine writes the first line in place and later lines after a newline' {
-        $first = & $script:mod { Get-StickyLogLine -Text 'first' -Width 80 -IsFirst $true }
-        $first | Should -Be 'first'
-        $next = & $script:mod { Get-StickyLogLine -Text 'second' -Width 80 -IsFirst $false }
-        $next | Should -Be "`nsecond"
+    It 'Get-StickyLogLine ends every record with a newline so host output starts on its own row (#672)' {
+        $first = & $script:mod { Get-StickyLogLine -Text 'first' -Width 80 }
+        $first | Should -Be "first`n"
+        $next = & $script:mod { Get-StickyLogLine -Text 'second' -Width 80 }
+        $next | Should -Be "second`n"
     }
 
     It 'Get-StickyLogLine splits an embedded-newline record into separate scrolled rows' {
-        $s = & $script:mod { Get-StickyLogLine -Text "a`nb" -Width 80 -IsFirst $false }
-        $s | Should -Be "`na`nb"
+        $s = & $script:mod { Get-StickyLogLine -Text "a`nb" -Width 80 }
+        $s | Should -Be "a`nb`n"
     }
 
     It 'Get-StickyLogLine clips each row to Width' {
-        $s = & $script:mod { Get-StickyLogLine -Text 'abcdefghij' -Width 4 -IsFirst $true }
-        $s | Should -Be 'abcd'
+        $s = & $script:mod { Get-StickyLogLine -Text 'abcdefghij' -Width 4 }
+        $s | Should -Be "abcd`n"
     }
 
-    It 'Get-StickyRegionLeave resets the region and clears the bar, leaving the log above' {
-        # Height 30 / 1 bar row: reset region, move to first bar row (30), clear to end.
+    It 'Get-StickyRegionLeave resets the region and clears the bar, then puts the cursor back below the log' {
+        # Height 30 / 1 bar row: save cursor, reset region, move to the bar row (30),
+        # clear to end, restore the cursor (#672: no jump to the bottom row).
         $s = & $script:mod { Get-StickyRegionLeave -Height 30 -BarRows 1 }
-        $s | Should -Be "$($script:ESC)[r$($script:ESC)[30;1H$($script:ESC)[0J"
+        $s | Should -Be "$($script:ESC)7$($script:ESC)[r$($script:ESC)[30;1H$($script:ESC)[0J$($script:ESC)8"
     }
 }
 

@@ -49,6 +49,17 @@ Describe 'Get-PackagePresence (#454)' -Tag 'Light', 'Module' {
             $r.Present | Should -BeTrue
         }
 
+        It 'keeps scoop list''s "Installed apps matching" header off the host (#672)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
+                Write-Host "Installed apps matching 'ripgrep':"
+                "Name    Version`n----    -------`nripgrep 14.1.0"
+            }
+            # 6>&1 folds anything written to the host into the output.
+            $out = @(& $script:Probe -Package ([Package]@{ Name = 'rg'; Installer = 'scoop'; Id = 'main/ripgrep' }) 6>&1)
+            @($out | Where-Object { $_ -is [hashtable] })[0].Present | Should -BeTrue
+            @($out | Where-Object { "$_" -match 'Installed apps matching' }) | Should -BeNullOrEmpty
+        }
+
         It 'reports not installed when scoop list returns no row' {
             Mock -ModuleName MarkMichaelis.ScoopBucket scoop { '' }
             $r = & $script:Probe -Package ([Package]@{ Name = 'rg'; Installer = 'scoop'; Id = 'main/ripgrep' })

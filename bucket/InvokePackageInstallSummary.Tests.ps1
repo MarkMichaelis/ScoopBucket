@@ -78,4 +78,13 @@ Describe 'Invoke-PackageInstall result emission' -Tag 'Light','Module' {
         $goodLine | Should -Match ([regex]::Escape($green + '+'))
         $badLine  | Should -Match ([regex]::Escape($red + 'x'))
     }
+
+    It 'labels a custom step "setup ran", not "new install", since it runs on every install (#672)' {
+        $row = InModuleScope MarkMichaelis.ScoopBucket {
+            $pkgs = @([Package]@{ Name = 'ShimStep'; Installer = 'custom'; CustomInstallScript = { } })
+            @(Invoke-PackageInstall -Bundle 'Test' -Packages $pkgs)[0]
+        }
+        $row.Status    | Should -Be 'Installed'
+        $row.Details() | Should -Be 'setup ran'
+    }
 }
