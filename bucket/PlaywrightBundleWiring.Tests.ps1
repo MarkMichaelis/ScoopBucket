@@ -47,9 +47,15 @@ Describe 'DeveloperBasePackages: Playwright entry (issue #417)' -Tag 'Light','Bu
         $script:dev.Count | Should -Be 1
     }
 
-    It 'installs it from this bucket''s own manifest' {
-        $script:dev[0].Installer | Should -Be 'scoop'
-        $script:dev[0].Id | Should -Be 'MarkMichaelis/Playwright'
+    It 'installs it with npm, the engine that owns the playwright command (#672)' {
+        # The scoop manifest only wraps npm, so declaring it made the cross-engine
+        # gate refuse every install (#473 pattern).
+        $script:dev[0].Installer | Should -Be 'npmGlobal'
+        $script:dev[0].Id | Should -Be 'playwright'
+    }
+
+    It 'downloads Chromium after the install (ConfigScript)' {
+        $script:dev[0].HasConfigScript | Should -BeTrue
     }
 
     It 'declares CliCommands=playwright with a curated completer' {
@@ -74,9 +80,15 @@ Describe 'AIAgents: Playwright entry (issue #417)' -Tag 'Light','Bundle' {
         $script:ai.Count | Should -Be 1
     }
 
-    It 'installs it from this bucket''s own manifest' {
-        $script:ai[0].Installer | Should -Be 'scoop'
-        $script:ai[0].Id | Should -Be 'MarkMichaelis/Playwright'
+    It 'installs it with npm, the engine that owns the playwright command (#672)' {
+        # The scoop manifest only wraps npm, so declaring it made the cross-engine
+        # gate refuse every install (#473 pattern).
+        $script:ai[0].Installer | Should -Be 'npmGlobal'
+        $script:ai[0].Id | Should -Be 'playwright'
+    }
+
+    It 'downloads Chromium after the install (ConfigScript)' {
+        $script:ai[0].HasConfigScript | Should -BeTrue
     }
 
     It 'requires Node.js first (npm carries the global install)' {

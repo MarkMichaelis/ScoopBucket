@@ -230,9 +230,14 @@ function Get-StickyRegionEnter {
         Build the VT sequence that opens a bottom-anchored sticky scroll region.
     .DESCRIPTION
         Sets the DECSTBM scroll region (ESC[<top>;<bottom>r) to rows 1..(Height-BarRows)
-        so the bottom BarRows are frozen as a pinned status bar, then parks the cursor on
-        the last scrolling row so subsequent log writes scroll ABOVE the bar and persist
-        in scrollback. Pure: returns the string, writes nothing. ScoopBucket-agnostic.
+        so the bottom BarRows are frozen as a pinned status bar. The cursor stays where
+        it is (#672): parking it on the last scrolling row left every row between the
+        prompt and the bottom of the window blank. BarRows newlines followed by a
+        cursor-up first make room for the bar when the cursor is on the bottom rows
+        (the screen scrolls up), and do nothing visible otherwise. DECSTBM homes the
+        cursor, so it is saved (ESC7) before and restored (ESC8) after. Log writes then
+        start right below the prompt and scroll ABOVE the bar once they reach it.
+        Pure: returns the string, writes nothing. ScoopBucket-agnostic.
     .PARAMETER Height
         Console window height in rows.
     .PARAMETER BarRows
@@ -248,7 +253,8 @@ function Get-StickyRegionEnter {
     )
     $esc = [char]27
     $bottom = [Math]::Max(1, $Height - $BarRows)
-    return "$esc[1;${bottom}r$esc[${bottom};1H"
+    $room = "`n" * $BarRows
+    return "$room$esc[${BarRows}A$esc`7$esc[1;${bottom}r$esc`8"
 }
 
 function Get-StickyStatusFrame {
@@ -292,17 +298,15 @@ function Get-StickyLogLine {
         Build the persistent log text written into the scrolling region above the bar.
     .DESCRIPTION
         Splits embedded newlines so each record maps to exactly one physical row, clips
-        each row to Width so nothing wraps, and joins them with newlines. The very first
-        line is written in place (the cursor is already parked on the last scrolling row);
-        every later line is prefixed with a newline so the region scrolls up by one. The
-        log is intentionally left in scrollback (copy/paste-able). Pure. ScoopBucket-
-        agnostic.
+        each row to Width so nothing wraps, and joins them with newlines. Every record
+        ends with a newline (#672), so the cursor is always at the start of an empty row:
+        output that other code writes straight to the host (Write-Host, native tools)
+        starts on its own line instead of continuing the status line. The log is
+        intentionally left in scrollback (copy/paste-able). Pure. ScoopBucket-agnostic.
     .PARAMETER Text
         The log record (may contain embedded newlines).
     .PARAMETER Width
         Maximum drawn width per row; 0 disables clipping.
-    .PARAMETER IsFirst
-        $true for the first log line of the region (no leading newline).
     .OUTPUTS
         System.String.
     #>
@@ -310,8 +314,7 @@ function Get-StickyLogLine {
     [OutputType([string])]
     param(
         [string]$Text = '',
-        [int]$Width = 0,
-        [bool]$IsFirst = $false
+        [int]$Width = 0
     )
     $rows = @($Text -split "`r?`n")
     if ($Width -gt 0) {
@@ -319,9 +322,7 @@ function Get-StickyLogLine {
             if ($_.Length -gt $Width) { $_.Substring(0, $Width) } else { $_ }
         })
     }
-    $body = $rows -join "`n"
-    if ($IsFirst) { return $body }
-    return "`n$body"
+    return ($rows -join "`n") + "`n"
 }
 
 function Get-StickyRegionLeave {
@@ -331,9 +332,10 @@ function Get-StickyRegionLeave {
     .DESCRIPTION
         Resets the scroll region to the full window (ESC[r), moves to the first bar row,
         and clears to the end of the display so the transient status bar is wiped while
-        the scrolled log above it remains in scrollback. The cursor is left where the
-        bar was so the caller's summary table prints directly below the persisted log.
-        Pure. ScoopBucket-agnostic.
+        the scrolled log above it remains in scrollback. The cursor is saved before and
+        restored after (#672): it already sits at the start of the row below the last
+        log line, so the caller's summary prints directly below the log even when the
+        log never reached the bar. Pure. ScoopBucket-agnostic.
     .PARAMETER Height
         Console window height in rows.
     .PARAMETER BarRows
@@ -349,7 +351,7 @@ function Get-StickyRegionLeave {
     )
     $esc = [char]27
     $barRow = [Math]::Max(1, $Height - $BarRows + 1)
-    return "$esc[r$esc[${barRow};1H$esc[0J"
+    return "$esc`7$esc[r$esc[${barRow};1H$esc[0J$esc`8"
 }
 
 function Write-StatusProgress {
@@ -494,7 +496,7 @@ function Write-LivePane {
             }
 
             # Scroll the status into the persistent (copy/paste-able) log above the bar.
-            [Console]::Out.Write((Get-StickyLogLine -Text $Status -Width $width -IsFirst (-not $script:StickyStarted)))
+            [Console]::Out.Write((Get-StickyLogLine -Text $Status -Width $width))
             $script:StickyStarted = $true
 
             # Refresh the pinned bar with the latest status without moving the log cursor.

@@ -84,6 +84,11 @@ function Update-WingetPackage {
     return $result
 }
 
+# APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_REPAIR_PROHIBITED-family code that winget
+# returns for `upgrade` too: "The requested operation is not permitted from an
+# administrator context on packages installed within the user scope." (#672)
+$script:WingetAdminContextUserScopeExit = -1978335107
+
 function Invoke-WingetUpgradeCommand {
     # Runs `winget upgrade` for one package and maps the exit code to a result.
     [CmdletBinding()]
@@ -121,7 +126,29 @@ function Invoke-WingetUpgradeCommand {
         & winget @upgradeArgs
         $exit = $LASTEXITCODE
     }
+    # winget refuses to upgrade a per-user install from an elevated process
+    # (#672). Run the same upgrade once more as the signed-in user, without
+    # elevation, and take that result instead.
+    $asUserNote = ''
+    if ($exit -eq $script:WingetAdminContextUserScopeExit) {
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $normalWindow = "Run Update-Package '$($Package.Name)' from a normal (not elevated) window."
+        if (-not (Test-IsElevated)) {
+            return @{ State = 'Failed'; Reason = "winget upgrade --id $id exited with $($exit): it is installed for one user only and winget refused to upgrade it from this process. $normalWindow" }
+        }
+        Write-UpdateStatus "  $($Package.Name) is installed for $user only; winget will not upgrade it from an elevated window, so running the upgrade as $user without elevation..."
+        $timeoutSeconds = if ($effectiveTimeout -gt 0) { $effectiveTimeout * 60 } else { 3600 }
+        $asUser = Invoke-AsSignedInUser -FilePath 'winget' -ArgumentList $UpgradeArgs -TimeoutSeconds $timeoutSeconds
+        if (-not $asUser.Ran) {
+            return @{ State = 'Failed'; Reason = "winget upgrade --id $id exited with $($exit): it is installed for $user only, and winget will not upgrade it from an elevated window. Running it without elevation failed: $($asUser.Reason). $normalWindow" }
+        }
+        $exit = [int]$asUser.ExitCode
+        $captured = [string]$asUser.Output
+        if ($captured) { Write-Verbose $captured }
+        $asUserNote = "Upgraded as $user without elevation (per-user install)."
+    }
     if ($exit -eq 0) {
+        if ($asUserNote) { return @{ State = 'Updated'; Reason = $asUserNote } }
         return @{ State = 'Updated'; Reason = $null }
     }
     # APPINSTALLER_CLI_ERROR_UPDATE_NOT_APPLICABLE (-1978335212) — "no

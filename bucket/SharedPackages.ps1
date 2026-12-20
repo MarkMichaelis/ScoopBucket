@@ -423,12 +423,42 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
 'Playwright' = @(
     [Package]@{
         Name        = 'Playwright'
-        Installer   = 'scoop'
-        Id          = 'MarkMichaelis/Playwright'
+        # #672: declared under npmGlobal, the engine that actually installs the
+        # `playwright` CLI. The MarkMichaelis/Playwright scoop manifest only wraps
+        # `npm install --global playwright`, so declaring the wrapper made the #464
+        # cross-engine gate find `playwright` under %APPDATA%\npm and refuse every
+        # install (the #473 pattern). PreviousInstaller records the wrapper: it takes
+        # effect when Uninstall-Package removes the CLI (the wrapper puts nothing
+        # on PATH, so the install-time gate never needs it).
+        Installer   = 'npmGlobal'
+        Id          = 'playwright'
+        PreviousInstaller = 'scoop'
+        PreviousId  = 'MarkMichaelis/Playwright'
         CliCommands = @('playwright')
         DependsOn   = @('Node.js')
         Completion  = 'auto'
-        Notes       = 'Browser automation runtime for the playwright MCP server; the member manifest performs the global npm install and the Chromium download. playwright has no completion subcommand and no PSCompletions entry; hand-curated command/flag list, kept identical to the Playwright member bundle so name-resolution order cannot change uninstall/update behavior.'
+        Notes       = 'Browser automation runtime for the playwright MCP server: the global `playwright` npm package; ConfigScript downloads the Chromium browser (the npm package ships no browsers). playwright has no completion subcommand and no PSCompletions entry; hand-curated command/flag list, kept identical to the Playwright member bundle so name-resolution order cannot change completion behavior.'
+        # Same download as the member manifest's ConfigScript. Idempotent:
+        # `playwright install chromium` returns quickly when it is present.
+        ConfigScript = {
+            $shim = $null
+            if (Get-Command npm.cmd -ErrorAction SilentlyContinue) {
+                $prefix = (& npm.cmd prefix -g 2>$null | Select-Object -First 1)
+                if ($prefix) {
+                    $candidate = Join-Path $prefix 'playwright.cmd'
+                    if (Test-Path $candidate) { $shim = $candidate }
+                }
+            }
+            if (-not $shim) {
+                Write-Warning 'The global playwright command was not found; skipping the Chromium browser download. Run `playwright install chromium` once it is installed.'
+                return
+            }
+            Write-Host 'Downloading the Chromium browser for Playwright...'
+            & $shim install chromium
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "playwright install chromium exited with code $LASTEXITCODE; browser-driving tools (including the Playwright MCP server) may fail at runtime."
+            }
+        }
         ExpectedCompletions = @{ playwright = @('test','install','codegen','show-report') }
         NativeCommandScript = {
             @"
