@@ -204,7 +204,7 @@ Describe 'Invoke-RemoteSignIn' -Tag 'Light' {
     }
 
     It 'signs in with the account named on the page, keeps tokens off the screen, and reports nothing failed' {
-        Mock Get-SignedInAddress { 'mark@enable.org' }
+        Mock Get-SignedInAddress { 'mark@enabl.org' }
         $all = @(Invoke-RemoteSignIn -Missing $script:One 6>&1)
         $out = $all | Out-String
         ($all | Where-Object { $_.PSObject.Properties['Failed'] }).Failed | Should -BeNullOrEmpty
