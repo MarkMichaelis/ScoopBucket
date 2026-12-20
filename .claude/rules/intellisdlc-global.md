@@ -100,6 +100,17 @@ branch without asking**, then report. Stop and ask only when the PR or issue is 
 PR belongs to someone else, or the change is outside the agreed design. That list
 governs merging; it does not stop a rebase of your own or another session's PR.
 
+**When hosted CI cannot run at all** (billing block, quota, outage), run the
+same checks on the fallback machines that the repository's committed
+instructions list. Try them in the listed order, and merge on a passing run.
+Try the next machine only when one is blocked: a run that finishes with
+failures is a failed check. Name the machine and paste its output, with real
+counts, in the PR. Cite the error GitHub showed for this PR. Report each use of
+a machine the list marks as report-on-use. If no machine is listed, or all are
+blocked: do not merge, and list the PR under **Needs you**. A hosted run that
+ran and failed is still a stop. A repository that has pulled IntelliSDLC.ai
+states the full rule in its `CLAUDE.md`.
+
 **Rebasing needs no approval either** for your own PR or another of the user's
 sessions' PRs; never rebase or push to another author's PR without asking. When
 such a PR falls behind or conflicts with its default branch, record the fetched
