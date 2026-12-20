@@ -205,7 +205,9 @@ Describe 'Invoke-RemoteSignIn' -Tag 'Light' {
 
     It 'signs in with the account named on the page, keeps tokens off the screen, and reports nothing failed' {
         Mock Get-SignedInAddress { 'mark@enable.org' }
-        $out = Invoke-RemoteSignIn -Missing $script:One 6>&1 | Out-String
+        $all = @(Invoke-RemoteSignIn -Missing $script:One 6>&1)
+        $out = $all | Out-String
+        ($all | Where-Object { $_.PSObject.Properties['Failed'] }).Failed | Should -BeNullOrEmpty
         $script:Calls | Should -Contain ('config create gdrive-enable drive scope=drive auth_url=https://accounts.google.com/o/oauth2/auth?login_hint=mark%40enable.org')
         $script:Calls | Should -Contain 'about gdrive-enable:'
         $out | Should -Not -Match 'SECRET'
@@ -220,7 +222,6 @@ Describe 'Invoke-RemoteSignIn' -Tag 'Light' {
     It 'skips a remote when the owner types s' {
         Mock Read-Host { 's' }
         $r = Invoke-RemoteSignIn -Missing $script:One 6>$null
-        $script:Calls | Should -Not -Contain 'config create'
         @($script:Calls | Where-Object { $_ -like 'config create*' }).Count | Should -Be 0
         $r.Failed | Should -Be @('gdrive-enable')
     }
@@ -235,9 +236,9 @@ Describe 'Invoke-RemoteSignIn' -Tag 'Light' {
     It 'removes a remote signed in to the wrong account, and warns when removing fails' {
         Mock Get-SignedInAddress { 'someone@else.example' }
         $script:DeleteExit = 1
-        $warnings = Invoke-RemoteSignIn -Missing $script:One 6>$null 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | Out-String
+        $warnings = Invoke-RemoteSignIn -Missing $script:One 6>$null 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object Message | Out-String
         $script:Calls | Should -Contain 'config delete gdrive-enable'
-        $warnings | Should -Match 'wrong account'
+        $warnings | Should -Match 'failed the account check'
         $warnings | Should -Match 'may be half made'
     }
 

@@ -208,7 +208,7 @@ function Invoke-RemoteSignIn([object[]]$Missing) {
         }
         $check = Test-SignedInAccount -Remote $remote -AllConfig $all
         if ($check.Problem) {
-            Write-Warning "  rclone remotes: '$($remote.Name)' is the wrong account: $($check.Problem) Removed it."
+            Write-Warning "  rclone remotes: '$($remote.Name)' failed the account check: $($check.Problem) Removed it."
             Remove-Remote $remote.Name
             $failed += $remote.Name
             continue
