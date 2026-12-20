@@ -31,6 +31,19 @@ function Install-WingetPackage {
         if ($presence.Present) { return @{ State = 'AlreadyInstalled'; Reason = $presence.Reason } }
     }
 
+    # winget does not see the package, but its command may still be on PATH
+    # from another installer (Node.js from Chocolatey, #674). The installer
+    # then usually upgrades that copy in place, so the row must not claim a
+    # "new install".
+    $existingCopy = $null
+    if (-not $WhatIf) {
+        foreach ($cli in @($Package.CliCommands)) {
+            if (-not $cli) { continue }
+            $path = Get-CommandSourcePath -Cli $cli
+            if ($path) { $existingCopy = $path; break }
+        }
+    }
+
     $installArgs = @('install', '--id', $id, '--accept-package-agreements', '--accept-source-agreements')
     if ($Package.Source -eq 'msstore') {
         $installArgs += @('--source', 'msstore')
@@ -74,6 +87,7 @@ function Install-WingetPackage {
         $exit = $LASTEXITCODE
 
         if ($exit -eq 0) {
+            if ($existingCopy) { return @{ State = 'Installed'; Reason = "replaced the existing copy at $existingCopy" } }
             return @{ State = 'Installed'; Reason = $null }
         }
         if ($exit -eq -1978335189) {
