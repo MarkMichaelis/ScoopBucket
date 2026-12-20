@@ -62,7 +62,7 @@ Describe 'Engine dispatchers' -Tag 'Light','Module' {
             $r.State | Should -Be 'Installed'
         }
 
-        It 'says it replaced the existing copy when the command was on PATH but winget did not list it (#674)' {
+        It 'says a copy was already there when the command was on PATH but winget did not list it (#674)' {
             # Node.js from Chocolatey: winget does not match it, and its MSI
             # upgrades that copy in place, so "new install" would be wrong.
             Mock -ModuleName MarkMichaelis.ScoopBucket winget {
@@ -74,7 +74,27 @@ Describe 'Engine dispatchers' -Tag 'Light','Module' {
             $pkg = [Package]@{ Name='Node.js'; Installer='winget'; Id='OpenJS.NodeJS.LTS'; CliCommands=@('node','npm') }
             $r = & $script:Engine -Package $pkg
             $r.State  | Should -Be 'Installed'
-            $r.Reason | Should -Be 'replaced the existing copy at C:\Program Files\nodejs\node.exe'
+            $r.Reason | Should -Be 'a copy was already at C:\Program Files\nodejs\node.exe (not listed by winget)'
+        }
+
+        It 'ignores an App Execution Alias stub under WindowsApps (#674)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket winget {
+                if ($args[0] -eq 'list') { $global:LASTEXITCODE = 1; return '' }
+                $global:LASTEXITCODE = 0
+                return 'Installed.'
+            }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { 'C:\Users\u\AppData\Local\Microsoft\WindowsApps\python.exe' }
+            $pkg = [Package]@{ Name='Python'; Installer='winget'; Id='Python.Python.3.13'; CliCommands=@('python') }
+            $r = & $script:Engine -Package $pkg
+            $r.Reason | Should -BeNullOrEmpty
+        }
+
+        It 'does not look up commands on a dry run (#674)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { throw 'must not be called' }
+            $pkg = [Package]@{ Name='Node.js'; Installer='winget'; Id='OpenJS.NodeJS.LTS'; CliCommands=@('node') }
+            $r = & $script:Engine -Package $pkg -WhatIf 6>$null
+            $r.State | Should -Be 'Installed'
+            Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath -Times 0 -Exactly
         }
 
         It 'keeps a plain new install when none of its commands was on PATH (#674)' {

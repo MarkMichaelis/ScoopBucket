@@ -33,14 +33,17 @@ function Install-WingetPackage {
 
     # winget does not see the package, but its command may still be on PATH
     # from another installer (Node.js from Chocolatey, #674). The installer
-    # then usually upgrades that copy in place, so the row must not claim a
-    # "new install".
+    # often upgrades that copy in place, so the row says what was observed
+    # instead of claiming a "new install".
     $existingCopy = $null
     if (-not $WhatIf) {
         foreach ($cli in @($Package.CliCommands)) {
             if (-not $cli) { continue }
             $path = Get-CommandSourcePath -Cli $cli
-            if ($path) { $existingCopy = $path; break }
+            # App Execution Aliases (0-byte stubs under WindowsApps, such as
+            # the inbox python.exe that opens the Store) are not installs.
+            if (-not $path -or $path -match '\\Microsoft\\WindowsApps\\') { continue }
+            $existingCopy = $path; break
         }
     }
 
@@ -87,7 +90,7 @@ function Install-WingetPackage {
         $exit = $LASTEXITCODE
 
         if ($exit -eq 0) {
-            if ($existingCopy) { return @{ State = 'Installed'; Reason = "replaced the existing copy at $existingCopy" } }
+            if ($existingCopy) { return @{ State = 'Installed'; Reason = "a copy was already at $existingCopy (not listed by winget)" } }
             return @{ State = 'Installed'; Reason = $null }
         }
         if ($exit -eq -1978335189) {
