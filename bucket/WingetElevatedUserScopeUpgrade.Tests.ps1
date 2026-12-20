@@ -94,16 +94,70 @@ Describe 'Get-SignedInUserCommandScript (#672)' -Tag 'Light', 'Module' {
         $script:Build = & (Get-Module MarkMichaelis.ScoopBucket) { Get-Command Get-SignedInUserCommandScript }
     }
 
-    It 'runs the quoted command with its output captured, then records the exit code on its own line' {
-        $text = & $script:Build -FilePath 'winget' -ArgumentList 'upgrade', '--id', 'Anthropic.ClaudeCode' -OutputPath 'C:\t\out.txt' -ExitCodePath 'C:\t\exit.txt'
+    It 'runs the quoted command from its own folder, then records the exit code on its own line' {
+        $text = & $script:Build -FilePath 'winget' -ArgumentList 'upgrade', '--id', 'Anthropic.ClaudeCode'
         $lines = $text -split "`r`n"
         $lines[0] | Should -Be '@echo off'
-        $lines[1] | Should -Be '"winget" "upgrade" "--id" "Anthropic.ClaudeCode" > "C:\t\out.txt" 2>&1'
-        $lines[2] | Should -Be 'echo %ERRORLEVEL%> "C:\t\exit.txt"'
+        # Relative file names: no profile path (maybe non-ASCII) in the script.
+        $lines[1] | Should -Be 'cd /d "%~dp0"'
+        $lines[2] | Should -Be '"winget" "upgrade" "--id" "Anthropic.ClaudeCode" > "output.txt" 2>&1'
+        # Redirection first: `echo 0> file` makes cmd.exe read 0 as a handle
+        # number, so a successful exit (0) would never reach the file.
+        $lines[3] | Should -Be '> "exitcode.txt" echo %ERRORLEVEL%'
     }
 
     It 'refuses an argument that cmd.exe would expand or split' {
-        { & $script:Build -FilePath 'winget' -ArgumentList '%PATH%' -OutputPath 'o' -ExitCodePath 'e' } | Should -Throw '*percent*'
-        { & $script:Build -FilePath 'winget' -ArgumentList 'a"b' -OutputPath 'o' -ExitCodePath 'e' } | Should -Throw '*double quote*'
+        { & $script:Build -FilePath 'winget' -ArgumentList '%PATH%' } | Should -Throw '*percent*'
+        { & $script:Build -FilePath 'winget' -ArgumentList 'a"b' } | Should -Throw '*double quote*'
+    }
+}
+
+Describe 'Invoke-AsSignedInUser (#672)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        $script:Run = & (Get-Module MarkMichaelis.ScoopBucket) { Get-Command Invoke-AsSignedInUser }
+    }
+
+    BeforeEach {
+        # Stand in for Task Scheduler. The New-ScheduledTask* cmdlets only
+        # build objects, so they run for real; registering and starting are
+        # mocked, and "starting" writes what run.cmd would write.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Register-ScheduledTask {
+            $script:ActionArgument = [string]$Action[0].Arguments
+            $script:PrincipalArgs = @{ LogonType = [string]$Principal.LogonType; RunLevel = [string]$Principal.RunLevel }
+        }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Unregister-ScheduledTask { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Start-ScheduledTask {
+            $script:StartedScript = [regex]::Match($script:ActionArgument, '([^"]+run\.cmd)').Groups[1].Value
+            $folder = Split-Path -Parent $script:StartedScript
+            Set-Content -LiteralPath (Join-Path $folder 'output.txt') -Value 'No available upgrade found.'
+            Set-Content -LiteralPath (Join-Path $folder 'exitcode.txt') -Value $script:FakeExit
+        }
+    }
+
+    It 'returns the exit code and output, runs at the Limited level, and cleans up' {
+        $script:FakeExit = '0'
+        $r = & $script:Run -FilePath 'winget' -ArgumentList 'upgrade', '--id', 'X.Y' -TimeoutSeconds 30
+        $r.Ran      | Should -BeTrue
+        $r.ExitCode | Should -Be 0
+        $r.Output   | Should -Match 'No available upgrade'
+        $script:PrincipalArgs.RunLevel  | Should -Be 'Limited'
+        $script:PrincipalArgs.LogonType | Should -Be 'Interactive'
+        $script:ActionArgument | Should -Match '^--headless '
+        Test-Path -LiteralPath (Split-Path -Parent $script:StartedScript) | Should -BeFalse
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Unregister-ScheduledTask -Times 1 -Exactly
+    }
+
+    It 'parses a negative winget exit code' {
+        $script:FakeExit = '-1978335212'
+        $r = & $script:Run -FilePath 'winget' -ArgumentList 'upgrade' -TimeoutSeconds 30
+        $r.ExitCode | Should -Be -1978335212
+    }
+
+    It 'reports Ran = false, not a throw, when the task cannot be registered' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Register-ScheduledTask { throw 'Access is denied.' }
+        $r = & $script:Run -FilePath 'winget' -ArgumentList 'upgrade' -TimeoutSeconds 30
+        $r.Ran    | Should -BeFalse
+        $r.Reason | Should -Match 'Access is denied'
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Unregister-ScheduledTask -Times 0 -Exactly
     }
 }

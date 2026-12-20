@@ -145,6 +145,11 @@ function Invoke-WingetUpgradeCommand {
         $exit = [int]$asUser.ExitCode
         $captured = [string]$asUser.Output
         if ($captured) { Write-Verbose $captured }
+        if ($exit -eq $script:WingetAdminContextUserScopeExit) {
+            # A limited run level still gets an admin token when UAC is off or
+            # for the built-in Administrator account.
+            return @{ State = 'Failed'; Reason = "winget upgrade --id $id exited with $($exit) even without elevation: Windows gave $user an administrator token anyway (UAC is off, or this is the built-in Administrator account). Upgrade it while signed in as a user whose token is not elevated." }
+        }
         $asUserNote = "Upgraded as $user without elevation (per-user install)."
     }
     if ($exit -eq 0) {
