@@ -47,11 +47,13 @@ Describe 'DeveloperBasePackages: Playwright entry (issue #417)' -Tag 'Light','Bu
         $script:dev.Count | Should -Be 1
     }
 
-    It 'installs it with npm, the engine that owns the playwright command (#672)' {
-        # The scoop manifest only wraps npm, so declaring it made the cross-engine
-        # gate refuse every install (#473 pattern).
-        $script:dev[0].Installer | Should -Be 'npmGlobal'
+    It 'installs it with the member manifest''s own npm script, outside the cross-engine gate (#672)' {
+        # Declaring the scoop wrapper (which only runs npm) made the cross-engine
+        # gate find `playwright` owned by npm and refuse every install (#473
+        # pattern). Plain npmGlobal would skip the @playwright/test hand-over.
+        $script:dev[0].Installer | Should -Be 'custom'
         $script:dev[0].Id | Should -Be 'playwright'
+        $script:dev[0].HasCustomInstallScript | Should -BeTrue
     }
 
     It 'downloads Chromium after the install (ConfigScript)' {
@@ -80,11 +82,13 @@ Describe 'AIAgents: Playwright entry (issue #417)' -Tag 'Light','Bundle' {
         $script:ai.Count | Should -Be 1
     }
 
-    It 'installs it with npm, the engine that owns the playwright command (#672)' {
-        # The scoop manifest only wraps npm, so declaring it made the cross-engine
-        # gate refuse every install (#473 pattern).
-        $script:ai[0].Installer | Should -Be 'npmGlobal'
+    It 'installs it with the member manifest''s own npm script, outside the cross-engine gate (#672)' {
+        # Declaring the scoop wrapper (which only runs npm) made the cross-engine
+        # gate find `playwright` owned by npm and refuse every install (#473
+        # pattern). Plain npmGlobal would skip the @playwright/test hand-over.
+        $script:ai[0].Installer | Should -Be 'custom'
         $script:ai[0].Id | Should -Be 'playwright'
+        $script:ai[0].HasCustomInstallScript | Should -BeTrue
     }
 
     It 'downloads Chromium after the install (ConfigScript)' {

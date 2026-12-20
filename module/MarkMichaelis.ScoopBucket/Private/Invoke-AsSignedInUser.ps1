@@ -19,8 +19,13 @@ function Get-SignedInUserCommandScript {
         Pure. Each argument is wrapped in double quotes. An argument holding a
         double quote, a percent sign or a line break is refused: cmd.exe would
         expand or split it, so the command would not be the one asked for.
+        The script first changes to its own folder (%~dp0), so the output and
+        exit-code files are plain relative names: no profile path (which may
+        hold characters outside ASCII) is written into the file.
         The exit code goes on its own line, after the command, so cmd.exe
-        expands %ERRORLEVEL% after the command has run.
+        expands %ERRORLEVEL% after the command has run. The redirection comes
+        FIRST on that line: in `echo 0> file`, cmd.exe reads the digit as a
+        handle number, so exit codes 0 to 9 would never reach the file.
     .OUTPUTS
         System.String.
     #>
@@ -29,12 +34,12 @@ function Get-SignedInUserCommandScript {
     param(
         [Parameter(Mandatory)][string]$FilePath,
         [string[]]$ArgumentList = @(),
-        [Parameter(Mandatory)][string]$OutputPath,
-        [Parameter(Mandatory)][string]$ExitCodePath
+        [string]$OutputName = 'output.txt',
+        [string]$ExitCodeName = 'exitcode.txt'
     )
 
     $tokens = @($FilePath) + @($ArgumentList | Where-Object { $null -ne $_ })
-    foreach ($t in $tokens + @($OutputPath, $ExitCodePath)) {
+    foreach ($t in $tokens + @($OutputName, $ExitCodeName)) {
         if ($t -match '["%\r\n]') {
             throw "Get-SignedInUserCommandScript: '$t' holds a character cmd.exe would change (a double quote, a percent sign or a line break)."
         }
@@ -42,8 +47,9 @@ function Get-SignedInUserCommandScript {
     $command = ($tokens | ForEach-Object { '"' + $_ + '"' }) -join ' '
     return (@(
         '@echo off'
-        "$command > `"$OutputPath`" 2>&1"
-        "echo %ERRORLEVEL%> `"$ExitCodePath`""
+        'cd /d "%~dp0"'
+        "$command > `"$OutputName`" 2>&1"
+        "> `"$ExitCodeName`" echo %ERRORLEVEL%"
     ) -join "`r`n") + "`r`n"
 }
 
@@ -77,7 +83,7 @@ function Invoke-AsSignedInUser {
     $taskName = "RunAsSignedInUser-$(Split-Path -Leaf $folder)"
     $registered = $false
     try {
-        $text = Get-SignedInUserCommandScript -FilePath $FilePath -ArgumentList $ArgumentList -OutputPath $outputPath -ExitCodePath $exitPath
+        $text = Get-SignedInUserCommandScript -FilePath $FilePath -ArgumentList $ArgumentList -OutputName (Split-Path -Leaf $outputPath) -ExitCodeName (Split-Path -Leaf $exitPath)
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         # cmd.exe reads a .cmd file in the OEM code page: keep it ASCII.
         [IO.File]::WriteAllText($scriptPath, $text, [Text.Encoding]::ASCII)
@@ -85,7 +91,7 @@ function Invoke-AsSignedInUser {
         $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
         $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
-        $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$cmd`" /d /c `"$scriptPath`""
+        $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$cmd`" /d /s /c `"`"$scriptPath`"`""
         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::FromSeconds($TimeoutSeconds + 60))
@@ -98,7 +104,8 @@ function Invoke-AsSignedInUser {
         while (-not (Test-Path -LiteralPath $exitPath)) {
             if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
                 Stop-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue
-                return @{ Ran = $false; ExitCode = $null; Output = ''; Reason = "it did not finish within $TimeoutSeconds seconds" }
+                $partial = [string](Get-Content -LiteralPath $outputPath -Raw -ErrorAction SilentlyContinue)
+                return @{ Ran = $false; ExitCode = $null; Output = $partial; Reason = "it did not finish within $TimeoutSeconds seconds.$(Get-CapturedOutputTail $partial)" }
             }
             Start-Sleep -Milliseconds 500
             # A task that is Ready again without having written the exit code

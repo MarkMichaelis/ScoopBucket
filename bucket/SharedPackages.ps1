@@ -423,42 +423,20 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
 'Playwright' = @(
     [Package]@{
         Name        = 'Playwright'
-        # #672: declared under npmGlobal, the engine that actually installs the
-        # `playwright` CLI. The MarkMichaelis/Playwright scoop manifest only wraps
-        # `npm install --global playwright`, so declaring the wrapper made the #464
-        # cross-engine gate find `playwright` under %APPDATA%\npm and refuse every
-        # install (the #473 pattern). PreviousInstaller records the wrapper: it takes
-        # effect when Uninstall-Package removes the CLI (the wrapper puts nothing
-        # on PATH, so the install-time gate never needs it).
-        Installer   = 'npmGlobal'
+        # #672: declared 'custom' with the member manifest's own scripts (the
+        # global npm install, the @playwright/test hand-over and the Chromium
+        # download). Declaring the MarkMichaelis/Playwright scoop wrapper made the
+        # #464 cross-engine gate find `playwright` under %APPDATA%\npm, owned by
+        # npm, and refuse every install (the #473 pattern). 'custom' is outside
+        # that gate. Plain npmGlobal is not enough: a global @playwright/test owns
+        # the `playwright` shims, so `npm install -g playwright` fails with EEXIST
+        # until it is removed, which the custom script does first.
+        Installer   = 'custom'
         Id          = 'playwright'
-        PreviousInstaller = 'scoop'
-        PreviousId  = 'MarkMichaelis/Playwright'
         CliCommands = @('playwright')
         DependsOn   = @('Node.js')
         Completion  = 'auto'
-        Notes       = 'Browser automation runtime for the playwright MCP server: the global `playwright` npm package; ConfigScript downloads the Chromium browser (the npm package ships no browsers). playwright has no completion subcommand and no PSCompletions entry; hand-curated command/flag list, kept identical to the Playwright member bundle so name-resolution order cannot change completion behavior.'
-        # Same download as the member manifest's ConfigScript. Idempotent:
-        # `playwright install chromium` returns quickly when it is present.
-        ConfigScript = {
-            $shim = $null
-            if (Get-Command npm.cmd -ErrorAction SilentlyContinue) {
-                $prefix = (& npm.cmd prefix -g 2>$null | Select-Object -First 1)
-                if ($prefix) {
-                    $candidate = Join-Path $prefix 'playwright.cmd'
-                    if (Test-Path $candidate) { $shim = $candidate }
-                }
-            }
-            if (-not $shim) {
-                Write-Warning 'The global playwright command was not found; skipping the Chromium browser download. Run `playwright install chromium` once it is installed.'
-                return
-            }
-            Write-Host 'Downloading the Chromium browser for Playwright...'
-            & $shim install chromium
-            if ($LASTEXITCODE -ne 0) {
-                Write-Warning "playwright install chromium exited with code $LASTEXITCODE; browser-driving tools (including the Playwright MCP server) may fail at runtime."
-            }
-        }
+        Notes       = 'Browser automation runtime for the playwright MCP server: the global `playwright` npm package, installed by the same scripts as the Playwright member manifest; ConfigScript downloads the Chromium browser (the npm package ships no browsers). playwright has no completion subcommand and no PSCompletions entry; hand-curated command/flag list, kept identical to the Playwright member bundle so name-resolution order cannot change uninstall/update behavior.'
         ExpectedCompletions = @{ playwright = @('test','install','codegen','show-report') }
         NativeCommandScript = {
             @"
@@ -476,6 +454,92 @@ Register-ArgumentCompleter -Native -CommandName playwright -ScriptBlock {
     }
 }
 "@
+        }
+        # Install, update, uninstall and Chromium download: kept identical to
+        # bucket/developer/Playwright.ps1.
+        CustomInstallScript = {
+            param($Package)
+            $superseded = '@playwright/test'
+            if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+                throw 'npm is not on PATH. Install Node.js first.'
+            }
+            $globalList = & npm.cmd list -g --depth=0 2>$null | Out-String
+
+            # The conflicting global runner must go before npm will place the
+            # driver's bin. Only the global copy; projects keep their own.
+            if ($globalList -match "(?m)^\S+\s+$([regex]::Escape($superseded))@") {
+                Write-Host "Removing the global $superseded; it owns the ``$($Package.Id)`` command the driver needs..."
+                & npm.cmd uninstall --global $superseded 2>&1 | ForEach-Object { Write-Host "  $_" }
+                if ($LASTEXITCODE -ne 0) {
+                    throw "npm uninstall --global $superseded exited with $LASTEXITCODE; installing the driver would fail with EEXIST."
+                }
+            }
+
+            if ($globalList -match "(?m)^\S+\s+$([regex]::Escape($Package.Id))@") {
+                Write-Host "  $($Package.Id) is already installed globally."
+                return
+            }
+            Write-Host "  npm install --global $($Package.Id)"
+            & npm.cmd install --global $Package.Id
+            if ($LASTEXITCODE -ne 0) { throw "npm install --global $($Package.Id) exited with $LASTEXITCODE." }
+        }
+        # The only update hook a custom package gets. Same migration, but it
+        # always re-runs the install: for npm that IS the upgrade path.
+        PostUpdateScript = {
+            param($Package)
+            $superseded = '@playwright/test'
+            if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+                throw 'npm is not on PATH. Install Node.js first.'
+            }
+            $globalList = & npm.cmd list -g --depth=0 2>$null | Out-String
+            if ($globalList -match "(?m)^\S+\s+$([regex]::Escape($superseded))@") {
+                Write-Host "Removing the global $superseded; it owns the ``$($Package.Id)`` command the driver needs..."
+                & npm.cmd uninstall --global $superseded 2>&1 | ForEach-Object { Write-Host "  $_" }
+                if ($LASTEXITCODE -ne 0) {
+                    throw "npm uninstall --global $superseded exited with $LASTEXITCODE; installing the driver would fail with EEXIST."
+                }
+            }
+            Write-Host "  npm install --global $($Package.Id)"
+            & npm.cmd install --global $Package.Id
+            if ($LASTEXITCODE -ne 0) { throw "npm install --global $($Package.Id) exited with $LASTEXITCODE." }
+        }
+        CustomUninstallScript = {
+            param($Package)
+            if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+                throw 'npm is not on PATH.'
+            }
+            & npm.cmd uninstall --global $Package.Id
+            if ($LASTEXITCODE -ne 0) { throw "npm uninstall --global $($Package.Id) exited with $LASTEXITCODE." }
+        }
+        ConfigScript = {
+            # Drive the shim in npm's OWN global bin, not whatever `playwright`
+            # resolves to on PATH. On a machine with a second Node install,
+            # `Get-Command playwright` can point at a different tree entirely --
+            # so the browser download would be requested from a binary this
+            # package never installed, for a browser revision it never pins.
+            $shim = $null
+            if (Get-Command npm.cmd -ErrorAction SilentlyContinue) {
+                $prefix = (& npm.cmd prefix -g 2>$null | Select-Object -First 1)
+                if ($prefix) {
+                    $candidate = Join-Path $prefix 'playwright.cmd'
+                    if (Test-Path $candidate) { $shim = $candidate }
+                }
+            }
+            if ($shim) {
+                Write-Host 'Downloading the Chromium browser for Playwright...'
+                & $shim install chromium
+            }
+            elseif (Get-Command npx -ErrorAction SilentlyContinue) {
+                Write-Host 'Downloading the Chromium browser for Playwright (via npx)...'
+                & npx.cmd -y 'playwright' install chromium
+            }
+            else {
+                Write-Warning 'Neither the global playwright shim nor npx was found; skipping the Chromium browser download. Run `playwright install chromium` once Node.js is available.'
+                return
+            }
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "playwright install chromium exited with code $LASTEXITCODE; browser-driving tools (including the Playwright MCP server) may fail at runtime."
+            }
         }
     }
 )
