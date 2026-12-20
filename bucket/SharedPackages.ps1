@@ -247,7 +247,8 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
             # Never block on input that cannot come: no browser click is
             # possible in CI, a non-interactive session or over SSH.
             $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
-                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
+                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected -or
+                [bool]([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni(nteractive)?$' })
             if ($nonInteractive) {
                 Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
                 return
@@ -347,7 +348,8 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
             # Never block on input that cannot come: no browser click is
             # possible in CI, a non-interactive session or over SSH.
             $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
-                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
+                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected -or
+                [bool]([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni(nteractive)?$' })
             if ($nonInteractive) {
                 Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
                 return
