@@ -11,7 +11,7 @@
         "A remote that already exists is left as it is. Updates also skip the sign-ins; run the command above for any remote still missing.",
         "Uninstalling keeps the remotes and the Claude Code note; remove a remote with: rclone config delete <remote>"
     ],
-    "version": "1.04.000",
+    "version": "1.05.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/RcloneRemotes.ps1"
     ],

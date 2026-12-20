@@ -119,6 +119,12 @@ Describe 'Test-SignedInAccount' -Tag 'Light' {
         (Test-SignedInAccount -Remote $script:Google -AllConfig $all).Problem | Should -BeExactly ''
     }
 
+    It 'accepts a Google Drive signed in as one of its aliases' {
+        Mock Get-SignedInAddress { 'mark@enabl.org' }
+        $all = @{ 'gdrive-enable' = @{ type = 'drive'; token = '{"access_token":"t"}' } }
+        (Test-SignedInAccount -Remote $script:Google -AllConfig $all).Problem | Should -BeExactly ''
+    }
+
     It 'rejects a Google Drive signed in as another address' {
         Mock Get-SignedInAddress { 'mark@michaelis.net' }
         $all = @{ 'gdrive-enable' = @{ type = 'drive'; token = '{"access_token":"t"}' } }
