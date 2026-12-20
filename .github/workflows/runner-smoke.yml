@@ -1,0 +1,41 @@
+name: Ephemeral runner smoke test
+
+# Proves the self-hosted Windows container runner (scripts/runner/) picks up a
+# job and has the tools jobs here rely on. Runs when the runner scripts change,
+# or on demand.
+on:
+  push:
+    paths:
+      - 'scripts/runner/**'
+      - '.github/workflows/runner-smoke.yml'
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: [self-hosted, servercore-ltsc2025]
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "Runner:     $env:RUNNER_NAME"
+          "PowerShell: $($PSVersionTable.PSVersion)"
+          "OS build:   $([Environment]::OSVersion.Version)"
+          "Container:  $([bool](Get-Service cexecsvc -ErrorAction SilentlyContinue))"
+          git --version
+          if ($LASTEXITCODE -ne 0) { throw 'git is missing' }
+          if (-not (Get-Service cexecsvc -ErrorAction SilentlyContinue)) { throw 'not running inside a Windows container' }
+          if (Test-Path Env:ACTIONS_RUNNER_INPUT_JITCONFIG) { throw 'JIT config leaked into the job environment' }
+
+      - name: Light tests on a manifest-free script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          $r = Invoke-Pester ./scripts/runner/RunnerLauncher.Tests.ps1 -PassThru -Output Detailed
+          if ($r.FailedCount -gt 0) { throw "$($r.FailedCount) test(s) failed" }
