@@ -279,7 +279,15 @@ Register-ArgumentCompleter -Native -CommandName ffmpeg -ScriptBlock {
         NativeCommandScript = { rclone completion powershell }
         Notes       = 'Cloud-storage CLI: sync/copy/mount/serve against ~70 providers. winget per the README engine preference (winget first for CLIs; scoop only when this bucket owns the package or winget lacks it). Rclone.Rclone is a portable zip of the same official GitHub release scoop consumes, shimmed into the WinGet Links directory. Unlike ripgrep (#73) there is no version reason to prefer scoop. Cobra-generated PowerShell completer via `rclone completion powershell`; completion is a property of the binary, not the engine (#459, #462).'
         ExpectedCompletions = @{ rclone = @('config','copy','sync','mount','check') }
+        # Signs rclone in to the owner's cloud drives (#665). Personal, so the
+        # picker shows it only for the owner (see its manifest).
+        Companions  = @('rclone remotes')
     }
+    # A per-user scoop app: the sign-ins and the agent note live in the
+    # owner's profile. Does nothing without $env:Data, so another person's PC
+    # is untouched. Sign-ins need a direct run in pwsh: Install-Package
+    # captures the output, so the script skips them and says how.
+    [Package]@{ Name = 'rclone remotes'; Installer = 'scoop'; Id = 'MarkMichaelis/RcloneRemotes'; Scope = 'user' }
     [Package]@{
         Name        = 'Sysinternals Suite'
         Installer   = 'scoop'
