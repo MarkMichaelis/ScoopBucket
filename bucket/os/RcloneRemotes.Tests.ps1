@@ -114,13 +114,7 @@ Describe 'Test-SignedInAccount' -Tag 'Light' {
     }
 
     It 'accepts a Google Drive signed in as the expected address, in any case' {
-        Mock Get-SignedInAddress { 'Mark@Enable.org' }
-        $all = @{ 'gdrive-enable' = @{ type = 'drive'; token = '{"access_token":"t"}' } }
-        (Test-SignedInAccount -Remote $script:Google -AllConfig $all).Problem | Should -BeExactly ''
-    }
-
-    It 'accepts a Google Drive signed in as one of its aliases' {
-        Mock Get-SignedInAddress { 'mark@enabl.org' }
+        Mock Get-SignedInAddress { 'Mark@Enabl.org' }
         $all = @{ 'gdrive-enable' = @{ type = 'drive'; token = '{"access_token":"t"}' } }
         (Test-SignedInAccount -Remote $script:Google -AllConfig $all).Problem | Should -BeExactly ''
     }
@@ -141,9 +135,9 @@ Describe 'Get-SignedInAddress' -Tag 'Light' {
     }
 
     It 'reads the Google address from the Drive about call' {
-        Mock Invoke-RestMethod { [pscustomobject]@{ user = [pscustomobject]@{ emailAddress = 'mark@enable.org' } } }
+        Mock Invoke-RestMethod { [pscustomobject]@{ user = [pscustomobject]@{ emailAddress = 'mark@enabl.org' } } }
         $remote = $script:remotes | Where-Object Name -eq 'gdrive-enable'
-        Get-SignedInAddress -Remote $remote -Config @{ token = '{"access_token":"t"}' } | Should -Be 'mark@enable.org'
+        Get-SignedInAddress -Remote $remote -Config @{ token = '{"access_token":"t"}' } | Should -Be 'mark@enabl.org'
     }
 
     It 'returns nothing when the call fails' {
@@ -214,7 +208,7 @@ Describe 'Invoke-RemoteSignIn' -Tag 'Light' {
         $all = @(Invoke-RemoteSignIn -Missing $script:One 6>&1)
         $out = $all | Out-String
         ($all | Where-Object { $_.PSObject.Properties['Failed'] }).Failed | Should -BeNullOrEmpty
-        $script:Calls | Should -Contain ('config create gdrive-enable drive scope=drive auth_url=https://accounts.google.com/o/oauth2/auth?login_hint=mark%40enable.org')
+        $script:Calls | Should -Contain ('config create gdrive-enable drive scope=drive auth_url=https://accounts.google.com/o/oauth2/auth?login_hint=mark%40enabl.org')
         $script:Calls | Should -Contain 'about gdrive-enable:'
         $out | Should -Not -Match 'SECRET'
     }

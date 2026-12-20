@@ -27,7 +27,7 @@ $script:remotes = @(
     [pscustomobject]@{ Name = 'onedrive-michaelis-work'; Type = 'onedrive'; Account = 'mark@michaelis.net';   Kind = 'business'; Label = 'OneDrive for Business (work or school account)' }
     [pscustomobject]@{ Name = 'onedrive-intellitect';    Type = 'onedrive'; Account = 'mark@intellitect.com'; Kind = 'personal'; Label = 'OneDrive Personal' }
     [pscustomobject]@{ Name = 'gdrive-michaelis';        Type = 'drive';    Account = 'mark@michaelis.net';   Kind = '';         Label = 'Google Drive' }
-    [pscustomobject]@{ Name = 'gdrive-enable';           Type = 'drive';    Account = 'mark@enable.org';      Kind = '';         Label = 'Google Drive'; Aliases = @('mark@enabl.org') }
+    [pscustomobject]@{ Name = 'gdrive-enable';           Type = 'drive';    Account = 'mark@enabl.org';       Kind = '';         Label = 'Google Drive' }
 )
 
 # The command that signs in the remotes still missing. A scoop install that
@@ -149,10 +149,7 @@ function Test-SignedInAccount($Remote, $AllConfig) {
     }
     $addresses = @(Get-SignedInAddress -Remote $Remote -Config $config)
     if ($addresses) {
-        # Aliases: other addresses of the same account (Google may report
-        # either one), accepted as a match.
-        $accepted = @($Remote.Account) + @($Remote.PSObject.Properties['Aliases'] | ForEach-Object { $_.Value })
-        if (@($addresses | Where-Object { $accepted -contains $_ }).Count -gt 0) { return [pscustomobject]@{ Problem = ''; Verified = $true } }
+        if ($addresses -contains $Remote.Account) { return [pscustomobject]@{ Problem = ''; Verified = $true } }
         return [pscustomobject]@{ Problem = "it signed in as $($addresses[0]), not $($Remote.Account)."; Verified = $true }
     }
     # The address could not be read: fall back to what the config shows. Two
