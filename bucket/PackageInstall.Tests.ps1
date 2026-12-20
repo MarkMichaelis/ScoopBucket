@@ -62,6 +62,34 @@ Describe 'Engine dispatchers' -Tag 'Light','Module' {
             $r.State | Should -Be 'Installed'
         }
 
+        It 'says it replaced the existing copy when the command was on PATH but winget did not list it (#674)' {
+            # Node.js from Chocolatey: winget does not match it, and its MSI
+            # upgrades that copy in place, so "new install" would be wrong.
+            Mock -ModuleName MarkMichaelis.ScoopBucket winget {
+                if ($args[0] -eq 'list') { $global:LASTEXITCODE = 1; return '' }
+                $global:LASTEXITCODE = 0
+                return 'Installed.'
+            }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { 'C:\Program Files\nodejs\node.exe' } -ParameterFilter { $Cli -eq 'node' }
+            $pkg = [Package]@{ Name='Node.js'; Installer='winget'; Id='OpenJS.NodeJS.LTS'; CliCommands=@('node','npm') }
+            $r = & $script:Engine -Package $pkg
+            $r.State  | Should -Be 'Installed'
+            $r.Reason | Should -Be 'replaced the existing copy at C:\Program Files\nodejs\node.exe'
+        }
+
+        It 'keeps a plain new install when none of its commands was on PATH (#674)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket winget {
+                if ($args[0] -eq 'list') { $global:LASTEXITCODE = 1; return '' }
+                $global:LASTEXITCODE = 0
+                return 'Installed.'
+            }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { $null }
+            $pkg = [Package]@{ Name='Node.js'; Installer='winget'; Id='OpenJS.NodeJS.LTS'; CliCommands=@('node') }
+            $r = & $script:Engine -Package $pkg
+            $r.State  | Should -Be 'Installed'
+            $r.Reason | Should -BeNullOrEmpty
+        }
+
         It 'returns Installed and adds --source msstore when Source=msstore' {
             Mock -ModuleName MarkMichaelis.ScoopBucket winget {
                 if ($args[0] -eq 'list') { $global:LASTEXITCODE = 1; return '' }
