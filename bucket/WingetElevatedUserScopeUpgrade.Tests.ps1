@@ -123,11 +123,13 @@ Describe 'Invoke-AsSignedInUser (#672)' -Tag 'Light', 'Module' {
         # mocked, and "starting" writes what run.cmd would write.
         Mock -ModuleName MarkMichaelis.ScoopBucket Register-ScheduledTask {
             $script:ActionArgument = [string]$Action[0].Arguments
+            $script:ActionFolder = [string]$Action[0].WorkingDirectory
             $script:PrincipalArgs = @{ LogonType = [string]$Principal.LogonType; RunLevel = [string]$Principal.RunLevel }
         }
         Mock -ModuleName MarkMichaelis.ScoopBucket Unregister-ScheduledTask { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Start-ScheduledTask {
-            $script:StartedScript = [regex]::Match($script:ActionArgument, '([^"]+run\.cmd)').Groups[1].Value
+            $script:StartedScript = Join-Path $script:ActionFolder 'run.cmd'
+            if (-not (Test-Path -LiteralPath $script:StartedScript)) { throw "run.cmd is not in the task's working directory" }
             $folder = Split-Path -Parent $script:StartedScript
             Set-Content -LiteralPath (Join-Path $folder 'output.txt') -Value 'No available upgrade found.'
             Set-Content -LiteralPath (Join-Path $folder 'exitcode.txt') -Value $script:FakeExit
@@ -143,6 +145,9 @@ Describe 'Invoke-AsSignedInUser (#672)' -Tag 'Light', 'Module' {
         $script:PrincipalArgs.RunLevel  | Should -Be 'Limited'
         $script:PrincipalArgs.LogonType | Should -Be 'Interactive'
         $script:ActionArgument | Should -Match '^--headless '
+        # No path on the command line: conhost re-quotes arguments, which breaks
+        # a profile path with a space.
+        $script:ActionArgument | Should -Match '/d /c run\.cmd$'
         Test-Path -LiteralPath (Split-Path -Parent $script:StartedScript) | Should -BeFalse
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Unregister-ScheduledTask -Times 1 -Exactly
     }

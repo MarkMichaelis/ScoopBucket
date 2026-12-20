@@ -91,7 +91,10 @@ function Invoke-AsSignedInUser {
         $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
         $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
-        $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$cmd`" /d /s /c `"`"$scriptPath`"`""
+        # The script path stays out of the command line: conhost re-quotes the
+        # arguments it passes on, and a path with spaces, '&' or parentheses
+        # would not survive that. The task starts in the folder instead.
+        $action = New-ScheduledTaskAction -Execute $conhost -Argument "--headless `"$cmd`" /d /c run.cmd" -WorkingDirectory $folder
         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::FromSeconds($TimeoutSeconds + 60))
