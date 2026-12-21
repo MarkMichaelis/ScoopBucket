@@ -175,6 +175,17 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
         VerifyScript        = { [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -or [bool](Get-Module -ListAvailable -Name DbxProvider) }
         ConfigScript        = { Set-DbxDriveProfile }
     }
+    [Package]@{
+        Name        = 'PSModules'
+        Installer   = 'custom'
+        Notes       = 'The owner''s PowerShell modules published to private GitHub Packages NuGet feeds (e.g. the Multiplex modules Delta, GoogleFlights, Pushover, TripIt on the IntelliTect-dev feed); the list is module/MarkMichaelis.ScoopBucket/FeedPSModules.json. Installed side by side into %LOCALAPPDATA%\PowerShell\Modules, NOT the OneDrive-synced Documents module path, and the newest two versions are kept. Reading a feed needs a token with read:packages: the GitHub CLI sign-in (`gh auth refresh -s read:packages` once per machine), else GITHUB_TOKEN / GH_TOKEN; never prompts. With no token, or no access to the feeds, and nothing installed yet, it only warns, so this public bundle does not fail on machines without access. ConfigScript puts that folder first on PSModulePath through a profile block. Per-user: under SYSTEM both hooks skip with a warning (#676).'
+        UpdateMode  = 'Reinstall'  # rerun the install; it saves only versions it does not have.
+        CustomInstallScript = { Install-FeedPSModule }
+        # Under SYSTEM the install deliberately skips (per-user modules), so
+        # report present rather than failing the package.
+        VerifyScript        = { [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -or (Test-FeedPSModulePackage) }
+        ConfigScript        = { Set-FeedPSModuleProfile }
+    }
     [Package]@{ Name = 'PowerToys';        Installer = 'winget'; Id = 'Microsoft.PowerToys'
                 Notes = 'Microsoft PowerToys suite; installed for the maintained Mouse Without Borders module (mouse/keyboard/clipboard sharing across machines), which replaces the unmaintained standalone Microsoft.MouseWithoutBorders 2.2.1 build.'
                 # #431: test for the FILE, not for $PSScriptRoot. $PSScriptRoot is empty when

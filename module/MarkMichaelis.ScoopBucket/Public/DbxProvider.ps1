@@ -185,22 +185,7 @@ function Set-DbxDriveProfile {
         return
     }
 
-    # Read with BOM detection so the rewrite keeps the file's encoding.
-    $content = ''
-    $encoding = [Text.UTF8Encoding]::new($false)
-    if (Test-Path -LiteralPath $ProfilePath) {
-        $reader = [IO.StreamReader]::new($ProfilePath, $encoding, $true)
-        try {
-            $content = $reader.ReadToEnd()
-            $encoding = $reader.CurrentEncoding
-        } finally { $reader.Dispose() }
-    }
-
-    $nl = if ($content -match "`r`n" -or $content -notmatch "`n") { "`r`n" } else { "`n" }
-
-    $sentinelVersion = 'v1'
-    $block = @(
-        "# ScoopBucket:DbxDrive:BEGIN $sentinelVersion"
+    $body = @(
         '# Dbx: connects the saved Dropbox account on first use (DbxProvider).'
         '# Lazy, so shell startup makes no network call. Sign in once per machine:'
         '#   Connect-Dropbox -DriveName Dbx'
@@ -211,31 +196,10 @@ function Set-DbxDriveProfile {
         '    }'
         "    Set-Location -LiteralPath 'Dbx:\'"
         '}'
-        '# ScoopBucket:DbxDrive:END'
-    ) -join $nl
-    $block += $nl
-
-    $pattern = '(?ms)^# ScoopBucket:DbxDrive:BEGIN \w+.*?^# ScoopBucket:DbxDrive:END[^\S\r\n]*\r?\n?'
-    $match = [regex]::Match($content, $pattern)
-    $beginCount = [regex]::Matches($content, '(?m)^# ScoopBucket:DbxDrive:BEGIN').Count
-    $endCount   = [regex]::Matches($content, '(?m)^# ScoopBucket:DbxDrive:END').Count
-    if ($beginCount -ne $endCount) {
-        Write-Warning "$ProfilePath has a '# ScoopBucket:DbxDrive:BEGIN' line without a matching END (or the reverse); leaving it unchanged. Fix or remove the markers and rerun."
+    )
+    if ((Set-ProfileBlock -ProfilePath $ProfilePath -Name 'DbxDrive' -Version 'v1' -Body $body) -eq 'Unbalanced') {
+        Write-UnbalancedProfileBlockWarning -ProfilePath $ProfilePath -Name 'DbxDrive'
         return
-    }
-
-    $updated = if ($match.Success) {
-        $content.Substring(0, $match.Index) + $block + $content.Substring($match.Index + $match.Length)
-    } else {
-        $trimmed = $content.TrimEnd("`r", "`n")
-        if ($trimmed) { "$trimmed$nl$nl$block" } else { $block }
-    }
-
-    if ($updated -cne $content) {
-        $dir = Split-Path -Parent $ProfilePath
-        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-        [IO.File]::WriteAllText($ProfilePath, $updated, $encoding)
-        Write-Verbose "Wrote the Dbx: block to $ProfilePath."
     }
 
     if (-not ($CredentialPath -and (Test-Path -LiteralPath $CredentialPath))) {
