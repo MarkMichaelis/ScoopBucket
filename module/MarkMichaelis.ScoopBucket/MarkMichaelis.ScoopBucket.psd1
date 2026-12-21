@@ -70,7 +70,10 @@
         # exported functions (#524).
         'Import-ChocolateyModule',
         'Install-DbxProviderModule',
-        'Set-DbxDriveProfile'
+        'Set-DbxDriveProfile',
+        'Install-FeedPSModule',
+        'Set-FeedPSModuleProfile',
+        'Test-FeedPSModulePackage'
     )
     CmdletsToExport   = @()
     VariablesToExport = @()

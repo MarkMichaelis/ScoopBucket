@@ -87,6 +87,7 @@ $script:PackageDescriptions = @{
     'Claude for Outlook'               = 'Claude add-in for Outlook (beta). Opens its AppSource page; one click adds it to your mailbox for every PC.'
     'DbxCli'                           = 'dbxcli: use Dropbox from the command line.'
     'DbxProvider'                      = 'Mounts Dropbox as a Dbx: drive in PowerShell.'
+    'PSModules'                        = 'Installs your modules from private GitHub Packages feeds.'
     'Dropbox'                          = 'The Dropbox desktop app, which syncs your Dropbox folder.'
     'Epubor'                           = 'Epubor Ultimate, which converts e-books between formats.'
     'eSpeak NG'                        = 'A text-to-speech engine for many languages.'
