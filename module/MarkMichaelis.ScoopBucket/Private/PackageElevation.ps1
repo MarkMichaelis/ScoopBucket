@@ -59,18 +59,30 @@ function Get-ElevationContext {
     }
 }
 
+function Test-CIRun {
+    <#
+    .SYNOPSIS
+        Whether this is a CI run: $env:CI set, and not 'false' or '0'.
+    #>
+    [OutputType([bool])]
+    param()
+    [bool]($env:CI -and $env:CI -notin 'false', '0')
+}
+
 function Test-ElevationPromptAvailable {
     <#
     .SYNOPSIS
         Whether Read-Host can get an answer: a user session, input not
-        redirected, and pwsh not started with -NonInteractive. Looser than the
-        picker's check, which also needs the console host.
+        redirected, pwsh not started with -NonInteractive (or a short form of
+        it), and not a CI run. Looser than the picker's check, which also
+        needs the console host.
     #>
     [OutputType([bool])]
     param()
+    if (Test-CIRun) { return $false }
     try {
         [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and
-            -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni(nteractive)?$' })
+            -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^(--?|/)noni[a-z]*$' })
     } catch {
         $false
     }

@@ -1,5 +1,5 @@
 #requires -Version 7.0
-#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.2.0' }
 
 <#
 .SYNOPSIS
@@ -46,7 +46,7 @@ Describe 'Update-Package offers to install a named package that is missing (#681
             }
         }
         Mock -ModuleName MarkMichaelis.ScoopBucket Write-Host { $script:hostText.Add([string]$Object) }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Test-InstallPromptAvailable { $true }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-ElevationPromptAvailable { $true }
         Mock -ModuleName MarkMichaelis.ScoopBucket Read-Host { 'n' }
     }
 
@@ -98,7 +98,7 @@ Describe 'Update-Package offers to install a named package that is missing (#681
 
     Context 'unattended' {
         BeforeEach {
-            Mock -ModuleName MarkMichaelis.ScoopBucket Test-InstallPromptAvailable { $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ElevationPromptAvailable { $false }
         }
 
         It 'installs it without asking' {
@@ -119,9 +119,40 @@ Describe 'Update-Package offers to install a named package that is missing (#681
         }
     }
 
+    Context 'when the prompt or the install does not complete' {
+        It 'installs, and keeps the other results, when the host turns out to be unable to prompt' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Read-Host { throw 'PowerShell is in NonInteractive mode.' }
+
+            $r = @(Update-Package -Name 'gone', 'here' -IncludeUnchanged)
+
+            @($r | ForEach-Object { "$($_.Name)=$($_.Status)" }) | Sort-Object |
+                Should -Be @('gone=Installed', 'here=AlreadyLatest')
+        }
+
+        It 'still reports it as not installed when the admin prompt is cancelled' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Read-Host { 'y' }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Install-Package { }
+
+            $r = @(Update-Package -Name 'gone' -IncludeUnchanged)
+            $r.Status | Should -Be 'NotInstalled'
+        }
+
+        It 'reports a named dependency once' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Read-Host { 'y' }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Install-Package {
+                [PackageResult]@{ Operation = 'Install'; Status = 'AlreadyInstalled'; Name = 'here'; Bundle = 'Alpha' }
+                [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = 'gone'; Bundle = 'Alpha' }
+            }
+
+            $r = @(Update-Package -Name 'gone', 'here' -IncludeUnchanged)
+            @($r | ForEach-Object { "$($_.Name)=$($_.Status)" }) | Sort-Object |
+                Should -Be @('gone=Installed', 'here=AlreadyLatest')
+        }
+    }
+
     Context 'what is never installed' {
         BeforeEach {
-            Mock -ModuleName MarkMichaelis.ScoopBucket Test-InstallPromptAvailable { $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ElevationPromptAvailable { $false }
         }
 
         It 'skips missing packages for <Label>' -ForEach @(
@@ -149,20 +180,18 @@ Describe 'Update-Package offers to install a named package that is missing (#681
     }
 }
 
-Describe 'Test-InstallPromptAvailable (#681)' -Tag 'Light', 'Module' {
+Describe 'Test-CIRun (#681)' -Tag 'Light', 'Module' {
     BeforeEach { $script:savedCi = $env:CI }
     AfterEach { $env:CI = $script:savedCi }
 
-    It 'is <Expected> with a console <Console> and CI=<Ci>' -ForEach @(
-        @{ Console = $true;  Ci = '';      Expected = $true }
-        @{ Console = $true;  Ci = 'false'; Expected = $true }
-        @{ Console = $true;  Ci = '0';     Expected = $true }
-        @{ Console = $true;  Ci = 'true';  Expected = $false }
-        @{ Console = $false; Ci = '';      Expected = $false }
+    It 'is <Expected> when CI is "<Value>"' -ForEach @(
+        @{ Value = '';      Expected = $false }
+        @{ Value = 'false'; Expected = $false }
+        @{ Value = '0';     Expected = $false }
+        @{ Value = 'true';  Expected = $true }
+        @{ Value = '1';     Expected = $true }
     ) {
-        $env:CI = $Ci
-        $script:console = $Console
-        Mock -ModuleName MarkMichaelis.ScoopBucket Test-ElevationPromptAvailable { $script:console }
-        & (Get-Module MarkMichaelis.ScoopBucket) { Test-InstallPromptAvailable } | Should -Be $Expected
+        $env:CI = $Value
+        & (Get-Module MarkMichaelis.ScoopBucket) { Test-CIRun } | Should -Be $Expected
     }
 }
