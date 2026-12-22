@@ -4,9 +4,13 @@
     { "name": "IntelliTect-dev", "url": "https://nuget.pkg.github.com/IntelliTect-dev/index.json" }
   ],
   "modules": [
+    { "name": "Amazon", "feed": "IntelliTect-dev" },
     { "name": "Delta", "feed": "IntelliTect-dev" },
     { "name": "GoogleFlights", "feed": "IntelliTect-dev" },
+    { "name": "GoogleMaps", "feed": "IntelliTect-dev" },
+    { "name": "Grammarly", "feed": "IntelliTect-dev" },
     { "name": "Pushover", "feed": "IntelliTect-dev" },
+    { "name": "Trakt", "feed": "IntelliTect-dev" },
     { "name": "TripIt", "feed": "IntelliTect-dev" }
   ]
 }

@@ -409,7 +409,7 @@ Describe 'FeedPSModules.json' -Tag 'Light' {
 
     It 'lists the Multiplex modules from the IntelliTect-dev feed' {
         $multiplex = @($script:list.modules | Where-Object feed -eq 'IntelliTect-dev').name
-        foreach ($name in 'Delta', 'GoogleFlights', 'Pushover', 'TripIt') { $multiplex | Should -Contain $name }
+        foreach ($name in 'Amazon', 'Delta', 'GoogleFlights', 'GoogleMaps', 'Grammarly', 'Pushover', 'Trakt', 'TripIt') { $multiplex | Should -Contain $name }
     }
 }
 
