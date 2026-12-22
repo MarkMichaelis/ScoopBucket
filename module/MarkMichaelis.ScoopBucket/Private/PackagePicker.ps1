@@ -1,6 +1,6 @@
 # The hierarchical package picker (#543): `Install-Package` with no arguments.
 #
-# Everything except Show-PackagePicker's console loop is pure -- state in,
+# Everything except Show-PackagePicker's console loop and Write-PickerScreen is pure -- state in,
 # state or text out -- so the tree, the boxes, the keys and the plan are
 # tested without a console.
 #
@@ -1099,6 +1099,49 @@ function ConvertTo-PickerFrame {
     $sb.ToString()
 }
 
+function Write-PickerScreen {
+    <#
+    .SYNOPSIS
+        Draw the picker's current screen: one write of color codes on the
+        alternate screen, or Write-Host lines where the console has none.
+    #>
+    param(
+        [Parameter(Mandatory)][object]$State,
+        [Parameter(Mandatory)][int]$Width,
+        [Parameter(Mandatory)][int]$Height,
+        [Parameter(Mandatory)][bool]$Alternate
+    )
+    # Not @(Format-PickerScreen ...): it returns its lines as one array, and
+    # @( ) would nest that in another, drawn as "System.Object[]" (#689).
+    $screen = Format-PickerScreen -State $State -Width $Width -Height $Height
+    if ($Alternate) {
+        # Straight to the console: the host would strip the color
+        # codes under NO_COLOR or PlainText rendering. The console
+        # writes UTF-8 while the picker runs (Show-PackagePicker sets it).
+        [Console]::Out.Write((ConvertTo-PickerFrame -Lines $screen -Width $Width))
+        [Console]::Out.Flush()
+        return
+    }
+    try { [Console]::SetCursorPosition(0, 0) } catch { Clear-Host }
+    foreach ($line in $screen) {
+        if ($line.Highlight) {
+            Write-Host $line.Text -ForegroundColor Black -BackgroundColor $line.Color
+        } elseif ($line.PSObject.Properties['Segments'] -and $line.Segments) {
+            # A line drawn in several colors (the legend).
+            $used = 0
+            foreach ($segment in $line.Segments) {
+                $piece = $segment.Text
+                if ($used + $piece.Length -gt $Width) { $piece = $piece.Substring(0, [Math]::Max(0, $Width - $used)) }
+                Write-Host $piece -ForegroundColor $segment.Color -NoNewline
+                $used += $piece.Length
+            }
+            Write-Host (' ' * [Math]::Max(0, $Width - $used))
+        } else {
+            Write-Host $line.Text -ForegroundColor $line.Color
+        }
+    }
+}
+
 function Get-PickerInstalledMarkerPath {
     # A file under the owner's local app data that records that the picker
     # has installed on this machine, so the next run starts from what is
@@ -1151,33 +1194,7 @@ function Show-PackagePicker {
         while ($true) {
             $height = 30; $width = 100
             try { $height = [Console]::WindowHeight; $width = [Console]::WindowWidth - 1 } catch { }
-            $screen = @(Format-PickerScreen -State $state -Width $width -Height $height)
-            if ($alternate) {
-                # Straight to the console: the host would strip the color
-                # codes under NO_COLOR or PlainText rendering. The console
-                # writes UTF-8 while the picker runs (set above).
-                [Console]::Out.Write((ConvertTo-PickerFrame -Lines $screen -Width $width))
-                [Console]::Out.Flush()
-            } else {
-                try { [Console]::SetCursorPosition(0, 0) } catch { Clear-Host }
-                foreach ($line in $screen) {
-                    if ($line.Highlight) {
-                        Write-Host $line.Text -ForegroundColor Black -BackgroundColor $line.Color
-                    } elseif ($line.PSObject.Properties['Segments'] -and $line.Segments) {
-                        # A line drawn in several colors (the legend).
-                        $used = 0
-                        foreach ($segment in $line.Segments) {
-                            $piece = $segment.Text
-                            if ($used + $piece.Length -gt $width) { $piece = $piece.Substring(0, [Math]::Max(0, $width - $used)) }
-                            Write-Host $piece -ForegroundColor $segment.Color -NoNewline
-                            $used += $piece.Length
-                        }
-                        Write-Host (' ' * [Math]::Max(0, $width - $used))
-                    } else {
-                        Write-Host $line.Text -ForegroundColor $line.Color
-                    }
-                }
-            }
+            Write-PickerScreen -State $state -Width $width -Height $height -Alternate $alternate
             # Every key already waiting is applied before the next draw, so a
             # wheel notch or a held arrow costs one redraw, not one per key (#645).
             do {
