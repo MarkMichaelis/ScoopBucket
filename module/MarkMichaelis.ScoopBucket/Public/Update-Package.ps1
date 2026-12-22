@@ -50,6 +50,8 @@ function Update-Package {
         a session where nobody can answer (redirected input, -NonInteractive,
         CI) or -Confirm:$false installs it through Install-Package without
         asking. '*' and bundle names skip packages that are not installed.
+        A preview installs nothing; for winget, Chocolatey and dotnet tools it
+        also says that the package is missing.
 
         Before any per-app scoop update runs in bucket-scoped mode, the
         scoop bucket clones under ~/scoop/buckets/<name> are refreshed
@@ -411,6 +413,17 @@ function Update-Package {
     if ($missing.Count -gt 0) {
         $installRows = @(Install-MissingPackage -Name $missing -Preview:$isWhatIf -NoPrompt:($ConfirmPreference -eq 'None') `
             -SkipCompletion:$SkipCompletion -BucketPath $BucketPath)
+        # Install-Package wrote the errors for its own rows; a run it refused
+        # is written here. The module runs with Stop, so without an explicit
+        # -ErrorAction, report the failure and carry on (#522).
+        foreach ($row in @($installRows | Where-Object { $_.Status -eq 'Failed' -and $_.Bundle -eq '(install)' })) {
+            if (-not $PSBoundParameters.ContainsKey('ErrorAction')) { $ErrorActionPreference = 'Continue' }
+            $PSCmdlet.WriteError($row.Error)
+        }
+        # A named dependency can have an update row and an unchanged install
+        # row; the update row is enough.
+        $installRows = @($installRows | Where-Object {
+                $_.Status -ne 'AlreadyInstalled' -or $_.Name -notin @($results | Where-Object Status -NE 'NotInstalled' | ForEach-Object Name) })
         $kept = @($results | Where-Object { $_.Status -ne 'NotInstalled' -or $_.Name -notin $installRows.Name })
         $results.Clear()
         $results.AddRange([object[]]($kept + $installRows))

@@ -3,27 +3,23 @@
 # keep skipping what is not installed, or an unattended sweep would install
 # every optional package in the bucket.
 
-function Test-InstallPromptAvailable {
-    <#
-    .SYNOPSIS
-        Whether someone can answer a question here: a console that can prompt,
-        and not a CI run. Wrapped so tests can mock it.
-    #>
-    [OutputType([bool])]
-    param()
-    if ($env:CI -and $env:CI -notin 'false', '0') { return $false }
-    [bool](Test-ElevationPromptAvailable)
-}
-
 function Read-InstallMissingChoice {
     <#
     .SYNOPSIS
-        Ask once whether to install the missing packages. Enter means yes.
+        Ask once whether to install the missing packages. Enter means yes, and
+        so does a host that turns out to be unable to prompt (unattended).
     #>
     [OutputType([bool])]
     param()
     while ($true) {
-        $answer = [string](Read-Host 'Install now? [Y] Yes  [N] No  (default Y)')
+        try {
+            $answer = [string](Read-Host 'Install now? [Y] Yes  [N] No  (default Y)')
+        } catch [System.Management.Automation.PipelineStoppedException] {
+            throw
+        } catch {
+            Write-Host 'This session cannot ask. Installing now.'
+            return $true
+        }
         if ($answer -match '^\s*(y(es)?)?\s*$') { return $true }
         if ($answer -match '^\s*no?\s*$') { return $false }
     }
@@ -38,7 +34,8 @@ function Install-MissingPackage {
         or with -NoPrompt. A preview only says what a real run would do.
         Returns nothing when nothing was installed. An Install-Package run that
         throws (such as a session that cannot elevate) returns one Failed row
-        per package, so the caller still reports the updates it made.
+        per package, in bundle '(install)', for the caller to write as an
+        error; the caller still reports the updates it made.
     #>
     [OutputType([PackageResult])]
     param(
@@ -54,7 +51,7 @@ function Install-MissingPackage {
         Write-Host "Not installed: $list. A real run asks whether to install, or installs without asking when unattended."
         return
     }
-    $ask = -not $NoPrompt -and (Test-InstallPromptAvailable)
+    $ask = -not $NoPrompt -and (Test-ElevationPromptAvailable)
     if ($ask) {
         Write-Host "Not installed: $list." -ForegroundColor Yellow
         if (-not (Read-InstallMissingChoice)) {
@@ -76,9 +73,7 @@ function Install-MissingPackage {
         throw
     } catch {
         foreach ($n in $Name) {
-            $failure = New-BundleDispatchFailure -Bundle '(install)' -Name $n -Message $_.Exception.Message
-            Write-Error -ErrorRecord $failure.Error -ErrorAction Continue
-            $failure
+            New-BundleDispatchFailure -Bundle '(install)' -Name $n -Message $_.Exception.Message
         }
     }
 }
