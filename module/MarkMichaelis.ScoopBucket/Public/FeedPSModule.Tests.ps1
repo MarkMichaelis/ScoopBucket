@@ -167,11 +167,19 @@ Describe 'Install-FeedPSModule' -Tag 'Light' {
 
     It 'sweeps trash and staging folders an earlier run left behind' {
         New-Item -ItemType Directory -Path (Join-Path $script:modulesRoot '.trash-old' 'x') -Force | Out-Null
-        New-Item -ItemType Directory -Path (Join-Path $script:modulesRoot '.staging-old') -Force | Out-Null
+        (New-Item -ItemType Directory -Path (Join-Path $script:modulesRoot '.staging-old') -Force).CreationTimeUtc = [datetime]::UtcNow.AddHours(-2)
 
         Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath
 
         @(Get-ChildItem -LiteralPath $script:modulesRoot -Directory -Force | Where-Object Name -like '.*') | Should -BeNullOrEmpty
+    }
+
+    It 'leaves the staging folder of a run in progress alone' {
+        New-Item -ItemType Directory -Path (Join-Path $script:modulesRoot '.staging-other') -Force | Out-Null
+
+        Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath
+
+        Join-Path $script:modulesRoot '.staging-other' | Should -Exist
     }
 
     It 'ignores a version folder without a manifest (a leftover of a failed install) and replaces it' {
@@ -417,7 +425,17 @@ Describe 'Set-FeedPSModuleProfile' -Tag 'Light' {
 
     BeforeEach {
         $script:profilePath = Join-Path $TestDrive "$([guid]::NewGuid())\profile.ps1"
+        $script:sessionModulePath = $env:PSModulePath
         Mock -ModuleName MarkMichaelis.ScoopBucket Test-FeedPSModuleRunningAsSystem { $false }
+    }
+    AfterEach { $env:PSModulePath = $script:sessionModulePath }
+
+    It 'puts the module root first on PSModulePath in this session too, once' {
+        $root = Join-Path $env:LOCALAPPDATA 'PowerShell\Modules'
+        $env:PSModulePath = 'X:\one'
+        Set-FeedPSModuleProfile -ProfilePath $script:profilePath
+        Set-FeedPSModuleProfile -ProfilePath $script:profilePath
+        $env:PSModulePath | Should -Be ($root + [IO.Path]::PathSeparator + 'X:\one')
     }
 
     It 'creates the profile with a block that puts the module root first on PSModulePath' {
