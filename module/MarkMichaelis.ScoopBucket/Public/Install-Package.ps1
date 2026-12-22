@@ -25,6 +25,12 @@ function Install-Package {
           - the OneGet cmdlet remains reachable via its full
             module-qualified name (PackageManagement\Install-Package).
 
+        A name that is not found refreshes the bucket once (`scoop update`)
+        and is looked up again (#684). On a machine-wide Scoop a normal window
+        asks first, because the refresh needs admin. When the refresh also
+        updated this module, nothing is installed: open a new window and run
+        the command there.
+
     .PARAMETER Name
         One or more package names (matched case-insensitively against
         Package.Name), bundle names, or bare manifest names.
@@ -116,6 +122,27 @@ function Install-Package {
         $effectiveBucket = Resolve-BucketPath -CallerScriptRoot $PSScriptRoot
     }
 
+    # --- A name that is not found: refresh the bucket once, look again (#684) ---
+    $refreshNote = ''
+    $isMissing = { -not (Test-InstallNameKnown -Name $_ -Bundle $bundles -BucketPath $effectiveBucket) }
+    $missing = @($Name | Where-Object { $_ -and $_ -ne '*' } | Where-Object $isMissing)
+    if ($missing.Count -gt 0) {
+        $refresh = Update-BucketForMissingPackage -Name $missing -BucketPath $effectiveBucket -Preview:$isWhatIf
+        if ($refresh.Note) { $refreshNote = " $($refresh.Note)" }
+        if ($refresh.Refreshed) {
+            $bundles = Get-BundlePackages @bundleArgs
+            if (Test-ModuleChangedOnDisk) {
+                if (@($missing | Where-Object $isMissing).Count -eq 0) {
+                    # The new package may need module code this window does not have.
+                    throw "Install-Package: the refreshed bucket has $($missing -join ', '), but the module on disk is now newer than the one this window has loaded. Open a new PowerShell window and run the same command there. Nothing was installed."
+                }
+                $refreshNote += ' The module on disk is newer than the one this window has loaded; if the name is right, open a new PowerShell window and try again.'
+            }
+        }
+    } elseif (Test-ModuleChangedOnDisk) {
+        Write-Warning 'Install-Package: the MarkMichaelis.ScoopBucket module was updated after this window loaded it. If an install fails, open a new PowerShell window and run the command there.'
+    }
+
     # Index lookups: bundle name → bundle entry (only declarative bundles
     # i.e. bundles with at least one [Package] captured by
     # Get-BundlePackages); package name → bundle entry.
@@ -197,7 +224,7 @@ function Install-Package {
             }
         }
 
-        throw "Install-Package: no bundle declares a package named '$needed' and no '$needed.json' manifest was found in the bucket."
+        throw "Install-Package: no bundle declares a package named '$needed' and no '$needed.json' manifest was found in the bucket.$refreshNote"
     }
 
     # --- No names: let the owner choose from the picker (#543) ------------
