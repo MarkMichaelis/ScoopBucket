@@ -61,7 +61,7 @@ function Set-ProfileBlock {
     $match = [regex]::Match($content, $pattern)
     $beginCount = [regex]::Matches($content, "(?m)^$([regex]::Escape($begin))").Count
     $endCount   = [regex]::Matches($content, "(?m)^$([regex]::Escape($end))").Count
-    if ($beginCount -ne $endCount) {
+    if ($beginCount -ne $endCount -or $beginCount -gt 1 -or ($beginCount -eq 1 -and -not $match.Success)) {
         return 'Unbalanced'
     }
 

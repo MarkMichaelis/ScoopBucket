@@ -446,6 +446,18 @@ Describe 'Set-FeedPSModuleProfile' -Tag 'Light' {
         }
     }
 
+    It 'preserves the profile when nested markers surround user text' {
+        $begin = '# ScoopBucket:FeedPSModules:BEGIN v1'
+        $end = '# ScoopBucket:FeedPSModules:END'
+        $original = (@($begin, $begin, '# user text', $end, $end) -join [Environment]::NewLine)
+        [IO.File]::WriteAllText($script:profilePath, $original)
+
+        Set-FeedPSModuleProfile -ProfilePath $script:profilePath -WarningVariable warning -WarningAction SilentlyContinue
+
+        $warning | Should -Not -BeNullOrEmpty
+        [IO.File]::ReadAllText($script:profilePath) | Should -BeExactly $original
+    }
+
     It 'is twice-runnable: a second run leaves the file byte-identical' {
         Set-Content -LiteralPath (New-Item -ItemType File -Path $script:profilePath -Force) -Value "Write-Host 'mine'" -NoNewline
         Set-FeedPSModuleProfile -ProfilePath $script:profilePath
