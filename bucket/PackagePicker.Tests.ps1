@@ -586,6 +586,42 @@ Describe 'A second run and one-write drawing (#645)' -Tag 'Light', 'Module' {
     }
 }
 
+Describe 'Drawing the picker''s screen (#689)' -Tag 'Light', 'Module' {
+    # The list came up as the single text "System.Object[]": the lines were
+    # wrapped in a second array between building the screen and drawing it.
+    BeforeAll {
+        $script:drawState = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog $script:installed
+        $script:expected = (& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $script:drawState).Text
+    }
+
+    It 'writes every row to a console with an alternate screen' {
+        $saved = [Console]::Out
+        $writer = [System.IO.StringWriter]::new()
+        try {
+            [Console]::SetOut($writer)
+            & $script:M { param($s) Write-PickerScreen -State $s -Width 100 -Height 30 -Alternate $true } $script:drawState
+        } finally { [Console]::SetOut($saved) }
+        $drawn = @(($writer.ToString() -replace "$([char]27)\[[?0-9;]*[A-Za-z]", '') -split "`r`n")
+        $drawn.Count | Should -Be 29
+        $drawn | ForEach-Object { $_.TrimEnd() } | Should -Be @($script:expected | ForEach-Object { $_.TrimEnd() })
+        ($drawn -join "`n") | Should -Match '\] a1\b'
+    }
+
+    It 'writes every row to a console without one' {
+        $script:hostText = [System.Text.StringBuilder]::new()
+        Mock -ModuleName MarkMichaelis.ScoopBucket Clear-Host { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-Host {
+            [void]$script:hostText.Append("$Object")
+            if (-not $NoNewline) { [void]$script:hostText.Append("`n") }
+        }
+        & $script:M { param($s) Write-PickerScreen -State $s -Width 100 -Height 30 -Alternate $false } $script:drawState
+        $drawn = @($script:hostText.ToString().TrimEnd("`n") -split "`n")
+        $drawn.Count | Should -BeGreaterThan 20
+        ($drawn -join "`n") | Should -Match '\] a1\b'
+        ($drawn -join "`n") | Should -Not -Match 'System\.Object'
+    }
+}
+
 Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
     BeforeAll {
         $script:ownerBucket = Join-Path ([System.IO.Path]::GetTempPath()) ("ScoopBucket-picker-owner-$([guid]::NewGuid().ToString('N'))")
