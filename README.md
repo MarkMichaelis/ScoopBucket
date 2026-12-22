@@ -469,6 +469,15 @@ drive identical behavior (plan every action, emit the planned result
 rows, invoke no engines). Preview is **opt-in** -- the default actually
 installs/updates, and `-WhatIf:$false` forces execution.
 
+**A named package that is not installed is offered (#681).**
+`Update-Package -Name 'ripgrep'` on a PC without ripgrep asks whether to
+install it; Enter means yes. When nobody can answer (redirected input,
+`-NonInteractive`, `CI` set) or with `-Confirm:$false`, it installs without
+asking. The install runs through `Install-Package`, so a package that needs
+admin still needs an elevated window or the Windows prompt; an unattended run
+that is not elevated reports it as Failed. `Update-Package '*'` and a bundle
+name skip what is not installed, and a preview installs nothing.
+
 `-Name` on both `Install-Package` and `Get-Package` registers a Tab
 completer that suggests every package declared in any bundle (prefix
 first, then substring), so you don't need to remember exact spelling.

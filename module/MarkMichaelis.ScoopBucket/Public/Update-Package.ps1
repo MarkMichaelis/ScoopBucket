@@ -45,6 +45,12 @@ function Update-Package {
           - Refreshes `$env:Path` and re-registers completion when a
             CLI version actually changed.
 
+        A package named individually that is not installed is offered for
+        installation (#681): an interactive window asks (Enter means yes), and
+        a session where nobody can answer (redirected input, -NonInteractive,
+        CI) or -Confirm:$false installs it through Install-Package without
+        asking. '*' and bundle names skip packages that are not installed.
+
         Before any per-app scoop update runs in bucket-scoped mode, the
         scoop bucket clones under ~/scoop/buckets/<name> are refreshed
         once (`scoop update` with no args) so that per-app updates see
@@ -100,6 +106,8 @@ function Update-Package {
 
     .EXAMPLE
         Update-Package -Name 'ripgrep'
+        # Not installed? Asks whether to install it, or installs it when run
+        # unattended.
 
     .EXAMPLE
         Update-Package -Name '*' -WhatIf
@@ -259,6 +267,10 @@ function Update-Package {
         $fullBundles = $dedup
     }
 
+    # Packages named individually, wherever they are dispatched from; the ones
+    # that turn out to be missing are offered for installation below (#681).
+    $namedPackages = @($byBundle.Values | ForEach-Object { $_.Names } | Select-Object -Unique)
+
     # Cross-dedup: when a bundle appears in both $fullBundles (full sweep
     # or explicit bundle-name match) AND $byBundle (an individual package
     # within that same bundle was also named), the full-bundle dispatch
@@ -390,6 +402,18 @@ function Update-Package {
     # and shows up in CI logs.
     foreach ($n in $manifestNames) {
         Write-Warning "Update-Package: '$n' is a bare manifest with no declarative [Package] match; skipped because Update-Package requires declarative metadata to drive an engine update. Use 'scoop update $n' directly if needed."
+    }
+
+    # Offer to install the named packages that are missing (#681). The install
+    # rows replace the matching "not installed" rows.
+    $missing = @($results | Where-Object { $_.Status -eq 'NotInstalled' -and $_.Name -in $namedPackages } |
+        ForEach-Object { $_.Name } | Select-Object -Unique)
+    if ($missing.Count -gt 0) {
+        $installRows = @(Install-MissingPackage -Name $missing -Preview:$isWhatIf -NoPrompt:($ConfirmPreference -eq 'None') `
+            -SkipCompletion:$SkipCompletion -BucketPath $BucketPath)
+        $kept = @($results | Where-Object { $_.Status -ne 'NotInstalled' -or $_.Name -notin $installRows.Name })
+        $results.Clear()
+        $results.AddRange([object[]]($kept + $installRows))
     }
 
     # Count only our structured PackageUpdateFailed records. A caught
