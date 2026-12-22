@@ -11,6 +11,8 @@
 #   Set-FeedPSModuleProfile  -- ConfigScript: put the local module root first
 #                               on PSModulePath in the user's profile.
 #
+# FeedPSModuleUpdateTask.ps1 holds the daily update (#683).
+#
 # The modules go to %LOCALAPPDATA%\PowerShell\Modules, not the CurrentUser
 # module path under Documents: Documents is often OneDrive-synced, and binary
 # modules there break (locked DLLs, Files-On-Demand placeholders, two machines
@@ -139,11 +141,13 @@ function Clear-FeedPSModuleLeftover {
     <#
     .SYNOPSIS
         Delete .trash-* and .staging-* folders an earlier run left behind
-        (a crash, or a delete that failed). Best effort.
+        (a crash, or a delete that failed). Best effort. A staging folder
+        younger than an hour may belong to a run in progress (the daily task
+        beside an Update-Package), so it stays.
     #>
     param([string]$ModulesRoot)
     Get-ChildItem -LiteralPath $ModulesRoot -Directory -Force -ErrorAction Ignore |
-        Where-Object { $_.Name -like '.trash-*' -or $_.Name -like '.staging-*' } |
+        Where-Object { $_.Name -like '.trash-*' -or ($_.Name -like '.staging-*' -and $_.CreationTimeUtc -lt [datetime]::UtcNow.AddHours(-1)) } |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Ignore }
 }
 
@@ -386,7 +390,8 @@ function Set-FeedPSModuleProfile {
     <#
     .SYNOPSIS
         Write a profile block that puts %LOCALAPPDATA%\PowerShell\Modules
-        first on PSModulePath.
+        first on PSModulePath, and do the same in this session, so the
+        modules load without opening a new window.
 
     .DESCRIPTION
         The block is delimited by `# ScoopBucket:FeedPSModules:BEGIN <ver>`
@@ -410,6 +415,11 @@ function Set-FeedPSModuleProfile {
     if (Test-FeedPSModuleRunningAsSystem) {
         Write-Warning 'The PSModules profile block is per user; skipping under the SYSTEM account.'
         return
+    }
+    # This session too: the profile only takes effect in the next window (#683).
+    $root = Get-FeedPSModuleDefaultRoot
+    if ($root -and ($env:PSModulePath -split [IO.Path]::PathSeparator) -notcontains $root) {
+        $env:PSModulePath = $root + [IO.Path]::PathSeparator + $env:PSModulePath
     }
     if (-not $ProfilePath) {
         Write-Warning 'No CurrentUserAllHosts profile path for this account; skipping the PSModules profile block.'

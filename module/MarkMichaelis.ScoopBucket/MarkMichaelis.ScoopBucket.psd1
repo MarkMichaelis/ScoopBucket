@@ -73,7 +73,8 @@
         'Set-DbxDriveProfile',
         'Install-FeedPSModule',
         'Set-FeedPSModuleProfile',
-        'Test-FeedPSModulePackage'
+        'Test-FeedPSModulePackage',
+        'Register-FeedPSModuleUpdateTask'
     )
     CmdletsToExport   = @()
     VariablesToExport = @()

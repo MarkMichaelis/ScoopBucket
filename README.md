@@ -261,6 +261,25 @@ update; retry it immediately by running the staged
 Like `RegisterBucketModule`, no bundle depends on it. Reverse it with
 `sudo scoop uninstall UpdateBucketOnWindowsUpdate`.
 
+#### Daily update of the PSModules modules
+
+`Install-Package PSModules` also registers a daily scheduled task
+(`\MarkMichaelis.ScoopBucket\UpdatePSModules-<user>`). At 08:00, or at the next
+chance after a missed start, it installs new versions of the modules in
+`FeedPSModules.json`. It runs as you, not elevated and without a window, and
+only while you are signed in. It reads the newest `FeedPSModules.json` from
+GitHub, so a module added to the list arrives without a `scoop update`.
+
+```powershell
+Update-Package PSModules    # update now
+Get-Content "$env:LOCALAPPDATA\MarkMichaelis.ScoopBucket\PSModules\PSModules.log" -Tail 20
+Disable-ScheduledTask -TaskPath \MarkMichaelis.ScoopBucket\ -TaskName "UpdatePSModules-$env:USERNAME"    # stop it; updates leave it disabled
+```
+
+Read the log to see a failure, such as a GitHub sign-in without
+`read:packages`: Task Scheduler's Last Run Result is always 0. The task does
+not replace `UpdateBucketOnWindowsUpdate`, which updates every package.
+
 #### Accept SSH connections (opt-in)
 
 `OpenSSHServer` lets other machines connect to this one over SSH. It adds the
