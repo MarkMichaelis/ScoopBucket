@@ -236,6 +236,21 @@ Describe 'Install-FeedPSModule' -Tag 'Light' {
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Find-PSResource -Times 0 -Exactly
     }
 
+    It 'only warns without access when DbxProvider, from its public release, is the only listed module installed' {
+        @{ feeds = @(@{ name = 'FeedA'; url = 'https://nuget.example.invalid/FeedA/index.json' })
+           modules = @(@{ name = 'Alpha'; feed = 'FeedA' }, @{ name = 'DbxProvider'; feed = 'FeedA' }) } |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:listPath -Encoding utf8
+        Install-FakeVersion -Root $script:modulesRoot -Name 'DbxProvider' -Version '1.1.0'
+
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleToken { $null }
+        { Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath -WarningAction SilentlyContinue } | Should -Not -Throw
+
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleToken { $script:token }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Find-PSResource { throw 'Response status code does not indicate success: 403 (Forbidden).' }
+        { Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath -WarningAction SilentlyContinue } | Should -Not -Throw
+        Join-Path $script:modulesRoot 'DbxProvider' '1.1.0' 'DbxProvider.psd1' | Should -Exist
+    }
+
     It 'fails with the command to run when there is no token but modules are installed' {
         Install-FakeVersion -Root $script:modulesRoot -Name 'Alpha' -Version '1.2.0'
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleToken { $null }
@@ -291,6 +306,18 @@ Describe 'Install-FeedPSModule' -Tag 'Light' {
         } -ParameterFilter { $Name -eq 'Alpha' }
 
         { Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath } | Should -Throw '*Alpha*Dep*'
+    }
+
+    It 'accepts a dependency the list also names, and installs it from its own entry' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Save-PSResource {
+            Install-FakeVersion -Root $Path -Name @($Name)[0] -Version $Version
+            Install-FakeVersion -Root $Path -Name 'Beta' -Version '0.0.1'
+        } -ParameterFilter { $Name -eq 'Alpha' }
+
+        { Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath } | Should -Not -Throw
+
+        Join-Path $script:modulesRoot 'Alpha' '1.2.3' 'Alpha.psd1' | Should -Exist
+        (Get-ChildItem -LiteralPath (Join-Path $script:modulesRoot 'Beta') -Directory).Name | Should -Be '0.4.7'
     }
 
     It 'skips with a warning under the SYSTEM account' {
@@ -418,6 +445,12 @@ Describe 'FeedPSModules.json' -Tag 'Light' {
     It 'lists the Multiplex modules from the IntelliTect-dev feed' {
         $multiplex = @($script:list.modules | Where-Object feed -eq 'IntelliTect-dev').name
         foreach ($name in 'Amazon', 'Delta', 'GoogleFlights', 'GoogleMaps', 'Grammarly', 'Pushover', 'Trakt', 'TripIt') { $multiplex | Should -Contain $name }
+    }
+
+    It 'lists DbxProvider and the IntelliTect modules from their own feeds' {
+        @($script:list.modules | Where-Object feed -eq 'MarkMichaelis').name | Should -Contain 'DbxProvider'
+        $intelliTect = @($script:list.modules | Where-Object feed -eq 'IntelliTect').name
+        foreach ($name in 'IntelliTect.Common', 'IntelliTect.File', 'IntelliTect.Git') { $intelliTect | Should -Contain $name }
     }
 }
 

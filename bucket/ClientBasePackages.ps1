@@ -167,18 +167,18 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
     [Package]@{
         Name        = 'DbxProvider'
         Installer   = 'custom'
-        Notes       = 'PowerShell module mounting Dropbox as the Dbx: drive (github.com/MarkMichaelis/DbxProvider). Not on winget, scoop or the PowerShell Gallery: installed from its GitHub release zip into the CurrentUser module path. ConfigScript writes a lazy Dbx: function to $PROFILE.CurrentUserAllHosts that connects on first use with the refresh token saved by a one-time manual `Connect-Dropbox -DriveName Dbx`; that sign-in opens a browser, so it is never run here (#509). Per-user: the module path and profile belong to the account running the install, so under SYSTEM both hooks skip with a warning.'
+        Notes       = 'PowerShell module mounting Dropbox as the Dbx: drive (github.com/MarkMichaelis/DbxProvider). Not on winget, scoop or the PowerShell Gallery: installed from its GitHub release zip into %LOCALAPPDATA%\PowerShell\Modules, the folder PSModules uses; that package updates it from the private feed where the machine has access (#685). ConfigScript puts that folder on PSModulePath and writes a lazy Dbx: function to $PROFILE.CurrentUserAllHosts that connects on first use with the refresh token saved by a one-time manual `Connect-Dropbox -DriveName Dbx`; that sign-in opens a browser, so it is never run here (#509). Per-user: the module path and profile belong to the account running the install, so under SYSTEM both hooks skip with a warning.'
         UpdateMode  = 'Reinstall'  # rerun the install; it downloads only when a newer release exists.
         CustomInstallScript = { Install-DbxProviderModule }
         # Under SYSTEM the install deliberately skips (per-user module), so
         # report present rather than failing the package.
-        VerifyScript        = { [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -or [bool](Get-Module -ListAvailable -Name DbxProvider) }
-        ConfigScript        = { Set-DbxDriveProfile }
+        VerifyScript        = { Test-DbxProviderInstalled }
+        ConfigScript        = { Set-FeedPSModuleProfile; Set-DbxDriveProfile }
     }
     [Package]@{
         Name        = 'PSModules'
         Installer   = 'custom'
-        Notes       = 'The owner''s PowerShell modules published to private GitHub Packages NuGet feeds (e.g. the Multiplex modules Delta, GoogleFlights, Pushover, TripIt on the IntelliTect-dev feed); the list is module/MarkMichaelis.ScoopBucket/FeedPSModules.json. Installed side by side into %LOCALAPPDATA%\PowerShell\Modules, NOT the OneDrive-synced Documents module path, and the newest two versions are kept. Reading a feed needs a token with read:packages: the GitHub CLI sign-in (`gh auth refresh -s read:packages` once per machine), else GITHUB_TOKEN / GH_TOKEN; never prompts. With no token, or no access to the feeds, and nothing installed yet, it only warns, so this public bundle does not fail on machines without access. ConfigScript puts that folder first on PSModulePath through a profile block, and registers a daily task (not elevated) that updates the modules (#683); disable the task to stop it. Per-user: under SYSTEM both hooks skip with a warning (#676).'
+        Notes       = 'The owner''s PowerShell modules published to private GitHub Packages NuGet feeds (the Multiplex modules, DbxProvider and the IntelliTect modules); the list is module/MarkMichaelis.ScoopBucket/FeedPSModules.json. Installed side by side into %LOCALAPPDATA%\PowerShell\Modules, NOT the OneDrive-synced Documents module path, and the newest two versions are kept. Reading a feed needs a token with read:packages: the GitHub CLI sign-in (`gh auth refresh -s read:packages` once per machine), else GITHUB_TOKEN / GH_TOKEN; never prompts. With no token, or no access to the feeds, and nothing installed yet, it only warns, so this public bundle does not fail on machines without access. ConfigScript puts that folder first on PSModulePath through a profile block, and registers a daily task (not elevated) that updates the modules (#683); disable the task to stop it. Per-user: under SYSTEM both hooks skip with a warning (#676).'
         UpdateMode  = 'Reinstall'  # rerun the install; it saves only versions it does not have.
         CustomInstallScript = { Install-FeedPSModule }
         # Under SYSTEM the install deliberately skips (per-user modules), so

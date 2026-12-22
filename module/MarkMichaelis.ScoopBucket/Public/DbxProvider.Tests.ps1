@@ -54,6 +54,14 @@ Describe 'Install-DbxProviderModule' -Tag 'Light' {
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Invoke-WebRequest -Times 1 -Exactly
     }
 
+    It 'installs by default into the local folder the PSModules package uses, not Documents' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleDefaultRoot { $script:modulesRoot }
+
+        Install-DbxProviderModule -Release (New-FakeRelease '1.2.3')
+
+        Join-Path $script:modulesRoot 'DbxProvider\1.2.3\DbxProvider.psd1' | Should -Exist
+    }
+
     It 'downloads nothing when that version is already installed' {
         $existing = Join-Path $script:modulesRoot 'DbxProvider\1.2.3'
         New-Item -ItemType Directory -Path $existing -Force | Out-Null
@@ -133,6 +141,26 @@ Describe 'Install-DbxProviderModule' -Tag 'Light' {
         { Install-DbxProviderModule -ModulesRoot $script:modulesRoot -Release (New-FakeRelease '1.2.3') } |
             Should -Throw '*DbxProvider.psd1*'
         Join-Path $script:modulesRoot 'DbxProvider\1.2.3' | Should -Not -Exist
+    }
+}
+
+Describe 'Test-DbxProviderInstalled (the package VerifyScript)' -Tag 'Light' {
+
+    BeforeEach {
+        $script:modulesRoot = Join-Path $TestDrive ([guid]::NewGuid())
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-DbxRunningAsSystem { $false }
+    }
+
+    It 'is true once a version is in the local folder, without a new shell' {
+        $version = Join-Path $script:modulesRoot 'DbxProvider\1.2.3'
+        New-Item -ItemType Directory -Path $version -Force | Out-Null
+        Set-Content -Path (Join-Path $version 'DbxProvider.psd1') -Value "@{ ModuleVersion = '1.2.3' }"
+
+        Test-DbxProviderInstalled -ModulesRoot $script:modulesRoot | Should -BeTrue
+    }
+
+    It 'is false when the local folder has none, so an old copy in Documents does not pass' {
+        Test-DbxProviderInstalled -ModulesRoot $script:modulesRoot | Should -BeFalse
     }
 }
 

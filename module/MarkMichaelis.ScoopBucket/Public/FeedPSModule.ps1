@@ -24,6 +24,10 @@
 $script:FeedPSModuleListPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'FeedPSModules.json'
 $script:FeedPSModuleRepositoryPriority = 10   # PSGallery is 50; lower wins.
 $script:FeedPSModuleKeepVersions = 2
+# Listed modules another package also installs, from a public source, into the
+# same folder. One of these being present does not show that this machine ever
+# had access to the feeds.
+$script:FeedPSModuleOtherSource = @('DbxProvider')
 
 function Test-FeedPSModuleRunningAsSystem {
     $IsWindows -and [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem
@@ -172,7 +176,8 @@ function Test-FeedPSModuleInstalled {
         Whether any module listed in FeedPSModules.json is installed: the
         package's VerifyScript. "Any", not "all", so a module newly added to
         the list does not make the package read as absent, which would stop
-        Update-Package from installing it.
+        Update-Package from installing it. A module that also comes from a
+        public source (DbxProvider) does not count.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -182,7 +187,8 @@ function Test-FeedPSModuleInstalled {
     )
     if (-not $ModulesRoot) { return $false }
     $list = Get-Content -LiteralPath $ListPath -Raw | ConvertFrom-Json
-    return [bool](@($list.modules) | Where-Object { Get-FeedPSModuleInstalledVersion -ModulesRoot $ModulesRoot -Name ([string]$_.name) })
+    return [bool](@($list.modules) | Where-Object name -notin $script:FeedPSModuleOtherSource |
+        Where-Object { Get-FeedPSModuleInstalledVersion -ModulesRoot $ModulesRoot -Name ([string]$_.name) })
 }
 
 function Get-FeedPSModuleNoAccessMarker {
@@ -348,7 +354,9 @@ function Install-FeedPSModule {
                 if (-not (Test-Path -LiteralPath (Join-Path $saved "$name.psd1"))) {
                     throw "the saved package has no $name.psd1."
                 }
-                $others = @(Get-ChildItem -LiteralPath $staging -Directory | Where-Object Name -ne $name)
+                # A dependency the list names too is installed by its own entry; this copy goes with the staging folder.
+                $listed = @($list.modules).name
+                $others = @(Get-ChildItem -LiteralPath $staging -Directory | Where-Object Name -notin $listed)
                 if ($others) {
                     throw "it brought dependencies this package does not install: $($others.Name -join ', '). List them in FeedPSModules.json."
                 }
