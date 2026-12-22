@@ -70,6 +70,7 @@
         # exported functions (#524).
         'Import-ChocolateyModule',
         'Install-DbxProviderModule',
+        'Test-DbxProviderInstalled',
         'Set-DbxDriveProfile',
         'Install-FeedPSModule',
         'Set-FeedPSModuleProfile',

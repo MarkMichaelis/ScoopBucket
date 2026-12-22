@@ -1,15 +1,20 @@
 # Hooks for the DbxProvider package in ClientBasePackages (#509).
 #
 # DbxProvider (github.com/MarkMichaelis/DbxProvider) is a PowerShell module
-# that mounts Dropbox as a PSDrive. It ships as a GitHub release zip, so the
-# package is Installer='custom':
+# that mounts Dropbox as a PSDrive. It ships as a GitHub release zip, and as
+# the same version on the private feed the PSModules package reads
+# (FeedPSModule.ps1). Both packages install to one folder, so whichever runs
+# first installs a version and the other finds it (#685). The release zip needs
+# no token, so machines without feed access get the module too. The package is
+# Installer='custom':
 #
 #   Install-DbxProviderModule  -- CustomInstallScript: put the latest release
-#                                 in the user's module path.
+#                                 in the local module folder.
+#   Test-DbxProviderInstalled  -- VerifyScript: is a version in that folder?
 #   Set-DbxDriveProfile        -- ConfigScript: write the lazy `Dbx:` block
 #                                 into the user's profile.
 #
-# Both are per-user: they resolve MyDocuments and $PROFILE for the account
+# The install and the profile block are per-user: they resolve LOCALAPPDATA and $PROFILE for the account
 # running the install. Under SYSTEM they skip with a warning rather than
 # installing into systemprofile.
 #
@@ -26,7 +31,7 @@ function Test-DbxRunningAsSystem {
 function Install-DbxProviderModule {
     <#
     .SYNOPSIS
-        Install the latest DbxProvider release into the user's module path.
+        Install the latest DbxProvider release into the user's local module folder.
 
     .DESCRIPTION
         Extracts DbxProvider-<version>.zip from the latest GitHub release into
@@ -47,9 +52,9 @@ function Install-DbxProviderModule {
         never leaves a half-populated version folder behind.
 
     .PARAMETER ModulesRoot
-        Module root to install under. Defaults to the CurrentUser module path
-        for PowerShell 7 (<MyDocuments>\PowerShell\Modules), resolved through
-        the shell folder so a OneDrive-redirected Documents works.
+        Module root to install under. Defaults to the folder the PSModules
+        package uses (%LOCALAPPDATA%\PowerShell\Modules), not Documents, which
+        is often OneDrive-synced and breaks binary modules.
 
     .PARAMETER Release
         Test hook: a GitHub release object (tag_name, assets[].name,
@@ -57,7 +62,7 @@ function Install-DbxProviderModule {
     #>
     [CmdletBinding()]
     param(
-        [string]$ModulesRoot = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'),
+        [string]$ModulesRoot = (Get-FeedPSModuleDefaultRoot),
         [object]$Release
     )
 
@@ -65,6 +70,8 @@ function Install-DbxProviderModule {
         Write-Warning 'DbxProvider installs per user; skipping under the SYSTEM account. Rerun as the user who will use Dbx:.'
         return
     }
+
+    if (-not $ModulesRoot) { throw 'No module root: LOCALAPPDATA is not set for this account.' }
 
     $moduleDir = Join-Path $ModulesRoot 'DbxProvider'
     $installed = @(Get-ChildItem -LiteralPath $moduleDir -Directory -ErrorAction Ignore |
@@ -134,8 +141,25 @@ function Install-DbxProviderModule {
     $onPath = ($env:PSModulePath -split [IO.Path]::PathSeparator) |
         Where-Object { $_ -and ($_.TrimEnd('\', '/') -ieq $ModulesRoot.TrimEnd('\', '/')) }
     if (-not $onPath) {
-        Write-Warning "$ModulesRoot is not on PSModulePath, so 'Import-Module DbxProvider' will not find it."
+        Write-Host "Open a new PowerShell window to use DbxProvider: $ModulesRoot is not on this window's PSModulePath."
     }
+}
+
+function Test-DbxProviderInstalled {
+    <#
+    .SYNOPSIS
+        Whether a DbxProvider version is in the local module folder: the
+        package's VerifyScript. It reads the folder, not PSModulePath, because
+        the window that runs the install may predate the profile block. A copy
+        under Documents from before #685 does not count. True under SYSTEM,
+        where the per-user install skips on purpose.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([string]$ModulesRoot = (Get-FeedPSModuleDefaultRoot))
+    if (Test-DbxRunningAsSystem) { return $true }
+    if (-not $ModulesRoot) { return $false }
+    return [bool](Get-FeedPSModuleInstalledVersion -ModulesRoot $ModulesRoot -Name 'DbxProvider')
 }
 
 function Set-DbxDriveProfile {
