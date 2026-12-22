@@ -26,6 +26,10 @@ foreach ($dir in @('Private', 'Public')) {
     }
 }
 
+# What this window loaded, so Install-Package can tell when a bucket refresh
+# has replaced it on disk (#684).
+$script:LoadedModuleSignature = Get-ModuleFileSignature
+
 # Resolve $env:SCOOP and dot-source scoop's lightweight internal
 # libraries (parse_app / Find-BucketDirectory) into module scope so
 # the `scoop` / `Get-LocalBucket` wrappers can call them. The heavy

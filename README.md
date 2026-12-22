@@ -213,6 +213,21 @@ A non-interactive session, or an SSH session that is not elevated, never asks:
 it stops before installing anything and says how to run it elevated. `-DryRun`
 lists the admin packages without asking.
 
+#### When a package name is not found
+
+`Install-Package` refreshes the bucket once (`scoop update`) and looks again
+(#684), so a package added since your last refresh installs without a manual
+step. A name that is found never causes a refresh.
+
+- When Scoop is machine-wide (`C:\ProgramData\scoop`), a normal window asks
+  first, because the refresh needs admin (one Windows prompt). A session that
+  cannot answer does not refresh; the error says how to.
+- When the refresh also updated this module, nothing is installed. Open a new
+  PowerShell window and run the command there. If the module was updated
+  earlier, the install continues with a warning.
+- `-DryRun` never refreshes, and neither does a bucket folder that Scoop does
+  not manage, such as a repository checkout.
+
 #### Make the module available on any machine (opt-in)
 
 The bare `Install-Package <name>` wrapper only wins the name clash with
