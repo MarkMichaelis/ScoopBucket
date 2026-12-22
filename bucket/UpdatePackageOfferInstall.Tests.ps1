@@ -117,6 +117,17 @@ Describe 'Update-Package offers to install a named package that is missing (#681
             ($r | Where-Object Name -EQ 'gone').Reason | Should -Match 'needs admin'
             @($errs | Where-Object { $_.FullyQualifiedErrorId -like 'PackageInstallFailed*' }).Count | Should -BeGreaterThan 0
         }
+
+        It 'carries on past a refused install by default, and leaves $? false' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Install-Package { throw 'needs admin' }
+
+            $r = Update-Package -Name 'gone', 'here' -IncludeUnchanged 2>$null
+            $ok = $?
+
+            $ok | Should -BeFalse
+            @($r | ForEach-Object { "$($_.Name)=$($_.Status)" }) | Sort-Object |
+                Should -Be @('gone=Failed', 'here=AlreadyLatest')
+        }
     }
 
     Context 'when the prompt or the install does not complete' {
@@ -193,5 +204,19 @@ Describe 'Test-CIRun (#681)' -Tag 'Light', 'Module' {
     ) {
         $env:CI = $Value
         & (Get-Module MarkMichaelis.ScoopBucket) { Test-CIRun } | Should -Be $Expected
+    }
+}
+
+Describe 'Test-NonInteractiveArgument (#681)' -Tag 'Light', 'Module' {
+    It 'is <Expected> for "<Value>"' -ForEach @(
+        @{ Value = '-NonInteractive'; Expected = $true }
+        @{ Value = '-noni';           Expected = $true }
+        @{ Value = '-NonInt';         Expected = $true }
+        @{ Value = '-NoNightly';      Expected = $false }
+        @{ Value = '-NoProfile';      Expected = $false }
+        @{ Value = '';                Expected = $false }
+    ) {
+        $actual = & (Get-Module MarkMichaelis.ScoopBucket) { param($a) Test-NonInteractiveArgument $a } $Value
+        $actual | Should -Be $Expected
     }
 }
