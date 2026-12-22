@@ -9,17 +9,25 @@
 # Nothing is installed: the run is -DryRun, and the only keys sent are Down
 # and Esc.
 
-Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' {
+BeforeDiscovery {
+    # The list refuses to open in a session with no desktop, such as SSH. On
+    # GitHub that would be a failure, never a skip.
+    $script:noDesktop = -not [Environment]::UserInteractive -and -not $env:GITHUB_ACTIONS
+}
+
+Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' -Skip:$script:noDesktop {
     BeforeAll {
         $repoRoot = Split-Path -Parent $PSScriptRoot
         $psd1 = Join-Path $repoRoot 'module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1'
         $quote = { param($text) "'" + ($text -replace "'", "''") + "'" }
+        # Back at the prompt without a list, or the list drawn as an object's name.
+        $gaveUp = '(?m)^PS .*>$|System\.Object'
         $plan = @{
             Command = "Import-Module $(& $quote $psd1) -Force; MarkMichaelis.ScoopBucket\Install-Package -DryRun -BucketPath $(& $quote $PSScriptRoot)"
             Steps   = @(
                 # The list, with the cursor on its first row. Reading the bucket
                 # and asking winget what is installed takes a while first.
-                @{ WaitFor = '(?m)^> .*\[.\] '; TimeoutSeconds = 240; Key = 'DownArrow' }
+                @{ WaitFor = '(?m)^> .*\[.\] '; GiveUpOn = $gaveUp; TimeoutSeconds = 240; Key = 'DownArrow' }
                 # The cursor on a later row: a list row now stands above it.
                 @{ WaitFor = '(?m)^  .*\[.\] .*\n> .*\[.\] '; TimeoutSeconds = 30; Key = 'Escape' }
                 @{ WaitFor = 'cancelled; nothing was installed'; TimeoutSeconds = 30 }
@@ -51,7 +59,7 @@ Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' {
         $script:steps.Count | Should -BeGreaterThan 1 -Because $script:seen
         $script:steps[1].Matched | Should -BeTrue -Because $script:seen
         $cursorRow = { param($screen) for ($i = 0; $i -lt $screen.Count; $i++) { if ($screen[$i] -match '^> ') { return $i } } }
-        (& $cursorRow $script:steps[1].Screen) - (& $cursorRow $script:steps[0].Screen) | Should -Be 1
+        (& $cursorRow $script:steps[1].Screen) - (& $cursorRow $script:steps[0].Screen) | Should -Be 1 -Because $script:seen
     }
 
     It 'closes on Esc and installs nothing' {

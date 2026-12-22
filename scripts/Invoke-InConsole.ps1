@@ -13,14 +13,16 @@
     Run it in a process of its own (pwsh -File), because attaching means giving
     up the console the process has.
 
-    Each step waits until the screen matches a pattern, then sends its key. A
-    step that never matches ends the run; its screen is recorded all the same.
+    Each step waits until the screen matches a pattern and has stopped
+    changing, then sends its key. A step that never matches ends the run; its
+    screen is recorded all the same.
     The child is always ended before this script returns.
 
 .PARAMETER PlanPath
     A JSON file: { "Command": "...", "Steps": [ { "WaitFor": "regex",
-    "TimeoutSeconds": 60, "Key": "DownArrow" } ] }. Key is a ConsoleKey name;
-    leave it out to only look at the screen.
+    "GiveUpOn": "regex", "TimeoutSeconds": 60, "Key": "DownArrow" } ] }. Key is
+    a ConsoleKey name; leave it out to only look at the screen. GiveUpOn,
+    optional, ends the wait early when the screen shows the step cannot match.
 
 .PARAMETER ResultPath
     Where to write the JSON result: one { Matched, Screen } per step reached,
@@ -106,7 +108,8 @@ public static class ConsoleReader
             if (virtualKey < 0x20) down.Char = virtualKey;   // Enter, Esc, Backspace, Tab
             var up = down; up.KeyDown = 0;
             uint written;
-            if (!WriteConsoleInputW(h, new[] { down, up }, 2, out written) || written != 2) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!WriteConsoleInputW(h, new[] { down, up }, 2, out written)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (written != 2) throw new InvalidOperationException("The console took " + written + " of 2 key events.");
         }
     }
 }
@@ -126,11 +129,18 @@ try {
     }
     foreach ($step in $plan.Steps) {
         $deadline = [DateTime]::UtcNow.AddSeconds($step.TimeoutSeconds)
+        $text = $null
         do {
             Start-Sleep -Milliseconds 250
+            $before = $text
             $screen = [ConsoleReader]::ReadScreen()
-            $matched = ($screen -join "`n") -match $step.WaitFor
-        } until ($matched -or $child.HasExited -or [DateTime]::UtcNow -gt $deadline)
+            $text = $screen -join "`n"
+            # A frame reaches the console in pieces, so only a screen that reads
+            # the same twice counts.
+            $settled = $text -ceq $before
+            $matched = $settled -and $text -match $step.WaitFor
+            $gaveUp = $settled -and $step.GiveUpOn -and $text -match $step.GiveUpOn
+        } until ($matched -or $gaveUp -or $child.HasExited -or [DateTime]::UtcNow -gt $deadline)
         $steps.Add([pscustomobject]@{ Matched = $matched; Screen = $screen })
         if (-not $matched) { break }
         if ($step.Key) { [ConsoleReader]::SendKey([uint16][ConsoleKey]$step.Key) }
@@ -138,6 +148,7 @@ try {
 } catch {
     $failure = "$_"
 } finally {
-    if (-not $child.HasExited) { $child.Kill($true) }
+    # A failure here must not lose the screens already read.
+    try { if (-not $child.HasExited) { $child.Kill($true) } } catch { $failure = "$failure Could not end the child: $_".Trim() }
 }
 [pscustomobject]@{ Error = $failure; Steps = $steps.ToArray() } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ResultPath -Encoding utf8
