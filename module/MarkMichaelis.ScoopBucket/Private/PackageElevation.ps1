@@ -69,6 +69,18 @@ function Test-CIRun {
     [bool]($env:CI -and $env:CI -notin 'false', '0')
 }
 
+function Test-NonInteractiveArgument {
+    <#
+    .SYNOPSIS
+        Whether a command-line argument is pwsh's -NonInteractive, spelled out
+        or shortened as pwsh accepts it (down to -noni).
+    #>
+    [OutputType([bool])]
+    param([AllowEmptyString()][string]$Argument)
+    if ($Argument -notmatch '^(?:--?|/)(noni[a-z]*)$') { return $false }
+    'noninteractive'.StartsWith($Matches[1], [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function Test-ElevationPromptAvailable {
     <#
     .SYNOPSIS
@@ -82,7 +94,7 @@ function Test-ElevationPromptAvailable {
     if (Test-CIRun) { return $false }
     try {
         [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and
-            -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^(--?|/)noni[a-z]*$' })
+            -not ([Environment]::GetCommandLineArgs() | Where-Object { Test-NonInteractiveArgument $_ })
     } catch {
         $false
     }
