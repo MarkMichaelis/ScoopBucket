@@ -917,6 +917,11 @@ Describe 'Get-InstalledPackageMap (#543)' -Tag 'Light', 'Module' {
 }
 
 Describe 'Install-Package with no arguments opens the picker (#543)' -Tag 'Light', 'Module' {
+    BeforeEach {
+        # Elevated, so no test reaches the real elevation prompt (#691).
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
+    }
+
     It 'refuses without an interactive console and names the alternatives' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Test-PickerInteractive { $false }
         { Install-Package -DryRun -SkipCompletion -BucketPath $script:bucket } |
