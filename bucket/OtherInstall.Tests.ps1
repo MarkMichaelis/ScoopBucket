@@ -223,7 +223,7 @@ Describe 'No route installs a second copy (#699)' -Tag 'Light', 'Module' {
 }
 
 Describe 'A bare manifest is not a way around it (#699)' -Tag 'Light', 'Module' {
-    It 'does not run scoop install for an app that is here' {
+    BeforeEach {
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { $null }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence { @{ Present = $false; Reason = '' } }
@@ -231,15 +231,29 @@ Describe 'A bare manifest is not a way around it (#699)' -Tag 'Light', 'Module' 
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-UninstallEntryRow { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand { $global:LASTEXITCODE = 0 }
         $bucket = Join-Path $TestDrive 'bucket'
-        $null = New-Item -ItemType Directory -Path $bucket
+        $null = New-Item -ItemType Directory -Path $bucket -Force
         '{ "version": "1.0" }' | Set-Content -LiteralPath (Join-Path $bucket 'GeoSetterApp.json')
         '{ "version": "1.0" }' | Set-Content -LiteralPath (Join-Path $bucket 'Other.json')
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-BundlePackages {
-            [pscustomobject]@{ Bundle = 'Other'; BundlePath = (Join-Path $TestDrive 'bucket\Other.ps1')
+            [pscustomobject]@{ Bundle = 'Apps'; BundlePath = (Join-Path $TestDrive 'bucket\Apps.ps1')
                 Packages = @([pscustomobject]@{ Name = 'GeoSetter'; Installer = 'scoop'; Id = 'MarkMichaelis/GeoSetterApp'; CliCommands = @(); Completion = 'none'; PreviousId = ''; PreviousInstaller = '' }) }
         }
-        $r = Install-Package -Name 'GeoSetterApp' -BucketPath $bucket -SkipCompletion -IncludeUnchanged 6>$null
+        $script:Bucket = $bucket
+    }
+
+    It 'does not run scoop install for an app that is here' {
+        $r = Install-Package -Name 'GeoSetterApp' -BucketPath $script:Bucket -SkipCompletion -IncludeUnchanged 6>$null
         $r.Status | Should -Be 'AlreadyInstalled'
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand -Times 0 -Exactly
+    }
+
+    It 'asks for admin only for the manifest that is not here' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $false; Interactive = $true; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Read-ElevationChoice { 'Skip' }
+        $r = Install-Package -Name 'GeoSetterApp', 'Other' -BucketPath $script:Bucket -SkipCompletion -IncludeUnchanged 6>$null
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Read-ElevationChoice -Times 1 -Exactly -ParameterFilter { "$Label" -eq 'Other' }
+        ($r | Where-Object Name -EQ 'GeoSetter').Status | Should -Be 'AlreadyInstalled'
+        ($r | Where-Object Name -EQ 'Other').Status | Should -Be 'Skipped'
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand -Times 0 -Exactly
     }
 }
