@@ -315,6 +315,16 @@ that the Claude Code session-start check of IntelliSDLC.ai reads. A PC without
 access to the feeds has no such file. Neither does one where you disabled the
 task: the next `Update-Package PSModules` removes it.
 
+#### IntelliSDLC.ai updater
+
+`Install-Package IntelliSDLC.ai` installs the
+[IntelliSDLC.ai](https://github.com/IntelliTect-Samples/IntelliSDLC.ai) machine
+updater, which keeps the shared working rules for AI coding agents current. It
+is part of `AIAgents`. The bucket only installs it, for the signed-in user and
+without elevation; afterwards the updater keeps itself current through its own
+scheduled task, `\IntelliSDLC\Update`. The package skips with a warning when git,
+PowerShell 7.5 or Claude Code is missing.
+
 #### Accept SSH connections (opt-in)
 
 `OpenSSHServer` lets other machines connect to this one over SSH. It adds the
