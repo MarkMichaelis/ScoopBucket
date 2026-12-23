@@ -131,6 +131,14 @@ $script:PickerCompanionGroups = @{
     'Microsoft 365 Apps for Enterprise' = 'Microsoft 365 Add-in Apps'
 }
 
+# Prerequisites the list does not show (#709): they install with whatever needs
+# them, and by name with Install-Package.
+$script:PickerHiddenPackages = @('Playwright')
+
+# Prerequisites shown only as an item of their own group, not again under each
+# package that needs them (#709).
+$script:PickerItemOnlyPackages = @('Node.js')
+
 # What else stops working when an item is uninstalled, shown under it on the
 # review screen (#697), keyed by the name the picker shows.
 $script:PickerRemovalWarnings = @{

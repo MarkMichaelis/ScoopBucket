@@ -59,6 +59,16 @@ function Get-PickerRowChildren {
     if ($Node.Kind -eq 'Group') { $Node.Children.ToArray() } else { Get-PickerSubItems -Node $Node }
 }
 
+function Get-PickerItemName {
+    # An item's name. One the list hides (#709) has no leaf, so it is named by
+    # the bundle that installs it.
+    [OutputType([string])]
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    if ($State.Leaves.ContainsKey($Identity)) { return $State.Leaves[$Identity].Name }
+    if ($State.Owner.ContainsKey($Identity)) { return $State.Owner[$Identity].Name }
+    ($Identity -split '\|', 2)[-1]
+}
+
 function Get-PickerShownLeaves {
     # The items under a node that a filter shows -- the same rule as
     # Get-PickerRows: an item whose name matches, or anything inside a group
@@ -84,7 +94,8 @@ function Get-PickerShownLeaves {
 }
 
 function Get-PickerOfferedCatalog {
-    # The catalog without the items this PC cannot use. A group left empty goes
+    # The catalog without the items this PC cannot use and the prerequisites
+    # that need no row (PackageDescriptions.ps1, #709). A group left empty goes
     # too. Returns a copy; the caller's catalog is not changed.
     #   - An item set up for the bucket's owner, on a PC without $env:Data
     #     (#649): it reads from that folder, so it cannot work there. An
@@ -96,6 +107,7 @@ function Get-PickerOfferedCatalog {
     $copy = {
         param($n)
         if ($copies.ContainsKey($n)) { return $copies[$n] }
+        if ($n.Kind -ne 'Group' -and $script:PickerHiddenPackages -contains $n.Name) { return $null }
         if ($n.Kind -ne 'Group' -and -not (Test-PackageTargetPresent -Name $n.Name)) { return $null }
         if (-not $env:Data -and $n.Kind -ne 'Group' -and $n.PSObject.Properties['Personal'] -and $n.Personal -and
             -not ($Installed.ContainsKey($n.Identity) -and $Installed[$n.Identity])) { return $null }
@@ -104,6 +116,7 @@ function Get-PickerOfferedCatalog {
         if ($n.PSObject.Properties['Children'] -and $null -ne $n.Children) {
             $kept = [System.Collections.Generic.List[object]]::new()
             foreach ($c in $n.Children) {
+                if ($n.Kind -ne 'Group' -and $script:PickerItemOnlyPackages -contains $c.Name) { continue }
                 $cc = & $copy $c
                 if ($null -ne $cc -and -not ($cc.Kind -eq 'Group' -and $cc.Children.Count -eq 0 -and $c.Children.Count -gt 0)) { $kept.Add($cc) }
             }
@@ -411,7 +424,7 @@ function Get-PickerDependents {
         }
     }
     foreach ($by in (Get-PickerManifestDependents -State $State -Identity $Identity)) { [void]$found.Add($by) }
-    @($found | Where-Object { $State.Leaves.ContainsKey($_) } | Sort-Object)
+    @($found | Where-Object { $State.Leaves.ContainsKey($_) -or $State.Hidden.Contains($_) } | Sort-Object)
 }
 
 function Get-PickerRemovalBlock {
@@ -459,7 +472,7 @@ function Get-PickerRemovalNotes {
     $by = @(Get-PickerDependents -State $State -Identity $Identity | Where-Object {
             -not $State.Removed.Contains($_) -and
             ((Test-PickerInstalled -State $State -Identity $_) -or (Test-PickerInstalledElsewhere -State $State -Identity $_))
-        } | ForEach-Object { $State.Leaves[$_].Name })
+        } | ForEach-Object { Get-PickerItemName -State $State -Identity $_ })
     # A line each, so a long list is never cut at the window's edge.
     foreach ($name in $by) { "Still needed by $name, which stays installed." }
     $warning = $script:PickerRemovalWarnings[$State.Leaves[$Identity].Name]
@@ -845,7 +858,7 @@ function Get-PickerPlan {
         }
         $byBundle[$o.BundlePath].Names.Add($o.Name)
     }
-    $label = { param($id) if ($State.Leaves.ContainsKey($id)) { $State.Leaves[$id].Name } else { ($id -split '\|', 2)[-1] } }
+    $label = { param($id) Get-PickerItemName -State $State -Identity $id }
     $newIds = [System.Collections.Generic.List[string]]::new()
     $upgradeIds = [System.Collections.Generic.List[string]]::new()
     $keptIds = [System.Collections.Generic.List[string]]::new()
@@ -927,7 +940,7 @@ function Get-PickerReviewTree {
     # Anything the tree does not reach still shows, at the top level.
     foreach ($id in @($want | Sort-Object)) {
         if ($shown.Add($id)) {
-            $name = if ($State.Leaves.ContainsKey($id)) { $State.Leaves[$id].Name } else { ($id -split '\|', 2)[-1] }
+            $name = Get-PickerItemName -State $State -Identity $id
             $lines.Add([pscustomobject]@{ Text = $name; Depth = 0; IsItem = $true; Identity = $id })
         }
     }
