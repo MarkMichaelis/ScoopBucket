@@ -230,8 +230,8 @@ Describe 'Install-FeedPSModule' -Tag 'Light' {
     It 'only warns, naming the command to run, when there is no token and nothing is installed yet' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleToken { $null }
 
-        # Called directly: a throw fails the test.
-        $warnings = Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath 3>&1
+        # Called directly: a throw fails the test, and -WarningVariable must be set in this scope.
+        Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath -WarningVariable warnings -WarningAction SilentlyContinue
         ($warnings.Message -join "`n") | Should -Match 'gh auth refresh -s read:packages'
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Find-PSResource -Times 0 -Exactly
     }
@@ -247,15 +247,15 @@ Describe 'Install-FeedPSModule' -Tag 'Light' {
     It 'only warns when the feeds refuse access and nothing is installed yet (a machine without access)' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Find-PSResource { throw 'Response status code does not indicate success: 403 (Forbidden).' }
 
-        # Called directly: a throw fails the test.
-        $warnings = Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath 3>&1
+        # Called directly: a throw fails the test, and -WarningVariable must be set in this scope.
+        Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath -WarningVariable warnings -WarningAction SilentlyContinue
         ($warnings.Message -join "`n") | Should -Match 'read:packages'
     }
 
     It 'only warns when a private package reads as not found and nothing is installed yet' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Find-PSResource { throw "Package with name '$(@($Name)[0])' could not be found in repository." }
 
-        $warnings = Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath 3>&1
+        Install-FeedPSModule -ModulesRoot $script:modulesRoot -ListPath $script:listPath -WarningVariable warnings -WarningAction SilentlyContinue
         ($warnings.Message -join "`n") | Should -Match 'read:packages'
     }
 
