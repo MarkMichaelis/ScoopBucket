@@ -406,14 +406,14 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
 
     It 'explains every box in a legend' {
         $legend = (& $script:screen) -join "`n"
-        foreach ($box in '\[x\]', '\[\*\]', '\[=\]', '\[!\]', '\[~\]', '\[ \]') { $legend | Should -Match "$box [a-z]" }
+        foreach ($box in '\[x\]', '\[\*\]', '\[=\]', '\[!\]', '\[~\]', '\[ \]', '\[R\]') { $legend | Should -Match "$box [a-z]" }
     }
 
     It 'colors each legend entry like the rows it explains' {
         $lines = & $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $script:state
         $legend = @($lines | Where-Object { $_.Text -match '\[=\] ' -and $_.Segments })[0]
         $legend | Should -Not -BeNullOrEmpty
-        foreach ($box in '[x]', '[*]', '[=]', '[!]', '[~]', '[ ]') {
+        foreach ($box in '[x]', '[*]', '[=]', '[!]', '[~]', '[ ]', '[R]') {
             $segment = @($legend.Segments | Where-Object { $_.Text.StartsWith($box) })[0]
             $segment.Color | Should -Be (& $script:M { param($b) Get-PickerBoxColor -Box $b } $box) -Because "$box in the legend"
         }
@@ -421,7 +421,8 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
     }
 
     It 'fits the keys and the legend in an 80-column console' {
-        $lines = (& $script:M { param($s) Format-PickerScreen -State $s -Width 80 -Height 30 } $script:state).Text
+        # 79: the picker leaves the last column free.
+        $lines = (& $script:M { param($s) Format-PickerScreen -State $s -Width 79 -Height 30 } $script:state).Text
         $lines[0] | Should -Not -Match '~\s*$' -Because 'a cut line ends in ~'
         $lines[1] | Should -Match '\[ \] skip'
         $lines[1] | Should -Match "$([char]0x2713) installed" -Because 'the whole legend fits'

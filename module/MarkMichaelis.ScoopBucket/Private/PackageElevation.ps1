@@ -319,10 +319,11 @@ function Invoke-ElevatedInstallBatch {
         Entries        = $Admin.Entries
         First          = $Admin.First
         Manifests      = $Admin.Manifests
+        Removals       = $Admin.Removals
         BucketPath     = $BucketPath
         NoUpgrade      = [bool]$NoUpgrade
         SkipCompletion = [bool]$SkipCompletion
-    } | Export-Clixml -LiteralPath $specPath
+    } | Export-Clixml -LiteralPath $specPath -Depth 5
 
     $useSudo = $Context.SudoPath -and $Context.SudoMode -eq 3
     if (-not $useSudo -and $Context.SudoPath) {
@@ -339,7 +340,7 @@ function Invoke-ElevatedInstallBatch {
     $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
 
     Write-Host ''
-    Write-Host "Install-Package: installing the admin packages elevated ($(if ($useSudo) { 'sudo, this window' } else { 'separate admin window' }))..."
+    Write-Host "Install-Package: running the admin steps elevated ($(if ($useSudo) { 'sudo, this window' } else { 'separate admin window' }))..."
     $exit = Invoke-ElevatedProcess -Context $Context -EncodedCommand $encoded -UseSudo:$useSudo
     if (-not $useSudo -and (Test-Path -LiteralPath $logPath)) {
         Get-Content -LiteralPath $logPath | Write-Host
@@ -360,6 +361,9 @@ function Invoke-ElevatedInstallBatch {
         foreach ($label in $Admin.Labels) {
             $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not installed: $why."
         }
+        foreach ($label in @($Admin.Removals.Labels | Where-Object { $_ })) {
+            $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Operation 'Uninstall' -Message "Not uninstalled: $why."
+        }
     }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Ignore
     return $rows
@@ -368,8 +372,9 @@ function Invoke-ElevatedInstallBatch {
 function Invoke-InstallSpec {
     <#
     .SYNOPSIS
-        The elevated child's side: install the admin batch and save every
-        result row for the parent window.
+        The elevated child's side: uninstall what the picker marked (#697),
+        install the admin batch, and save every result row for the parent
+        window.
     #>
     param(
         [Parameter(Mandatory)][string]$SpecPath,
@@ -394,6 +399,9 @@ function Invoke-InstallSpec {
         }
     }
 
+    if ($spec.Removals) {
+        foreach ($row in @(Invoke-RemovalBatch -Batch $spec.Removals -SkipCompletion:$common.SkipCompletion)) { $rows.Add($row) }
+    }
     . $runManifests @($spec.First)
     foreach ($e in @($spec.Entries)) {
         try {

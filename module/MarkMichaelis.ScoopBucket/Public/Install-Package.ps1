@@ -31,6 +31,10 @@ function Install-Package {
         updated this module, nothing is installed: open a new window and run
         the command there.
 
+        With no -Name it opens a list to choose from. In that list, R marks an
+        installed app for removal; it is uninstalled only after the review
+        screen, which names it, is confirmed (#697).
+
     .PARAMETER Name
         One or more package names (matched case-insensitively against
         Package.Name), bundle names, or bare manifest names.
@@ -167,6 +171,7 @@ function Install-Package {
     $manifestNames = New-Object System.Collections.Generic.List[string]
     $firstManifests = @()
     $starSeen      = $false
+    $removalSplit  = $null
 
     foreach ($needed in $Name) {
         # '*' converges the machine (#454); expanded below, once every explicit
@@ -239,7 +244,12 @@ function Install-Package {
             Write-Host 'Install-Package: cancelled; nothing was installed.'
             return
         }
-        if (@($plan.ByBundle.Keys).Count -eq 0 -and @($plan.Manifests).Count -eq 0) {
+        $removeEntries = @($plan.RemoveByBundle | Where-Object { $_ })
+        $removeManifests = @($plan.RemoveManifests | Where-Object { $_ })
+        if ($removeEntries.Count + $removeManifests.Count -gt 0) {
+            $removalSplit = Split-RemovalPlanByElevation -Entry $removeEntries -Manifest $removeManifests
+        }
+        if (@($plan.ByBundle.Keys).Count -eq 0 -and @($plan.Manifests).Count -eq 0 -and -not $removalSplit) {
             Write-Host 'Install-Package: nothing is checked; nothing was installed.'
             return
         }
@@ -303,6 +313,22 @@ function Install-Package {
         }
     }
 
+    # --- What the picker marked for removal (#697) -------------------------
+    # Removed before anything is installed, and the user batch before the
+    # admin one: an npm tool goes before the Node.js that uninstalls it.
+    $callerErrorAction = $PSBoundParameters.ContainsKey('ErrorAction')   # the block below has its own $PSBoundParameters
+    $uninstall = {
+        param($Batch)
+        foreach ($row in @(Invoke-RemovalBatch -Batch $Batch -DryRun:$isWhatIf -SkipCompletion:$SkipCompletion)) {
+            $results.Add($row)
+            if ($row.Status -ne 'Failed') { continue }
+            $pkgErrors.Add($row.Error)
+            # Report the failure and carry on, as for an install below.
+            if (-not $callerErrorAction) { $ErrorActionPreference = 'Continue' }
+            $PSCmdlet.WriteError($row.Error)
+        }
+    }
+
     # --- Elevate only the admin steps (#630) --------------------------------
     # An elevated window installs everything in place, as before. A normal
     # window splits the plan: admin packages first, in one elevated child (one
@@ -347,14 +373,26 @@ function Install-Package {
             Write-Warning "Install-Package: could not work out which packages need admin ($($_.Exception.Message)); installing without elevation, so admin installs may fail."
         }
 
-        if ($split -and @($split.Admin.Labels).Count -gt 0) {
+        $adminLabels = @(@($split.Admin.Labels) + @($removalSplit.Admin.Labels | Where-Object { $_ } | ForEach-Object { "$_ (uninstall)" }) | Where-Object { $_ })
+        if ($split -and $adminLabels.Count -gt 0) {
             if ($isWhatIf) {
-                Write-Host "Install-Package: these need admin, so a real run from this window elevates them first (one Windows prompt): $(@($split.Admin.Labels) -join ', ')"
+                Write-Host "Install-Package: these need admin, so a real run from this window elevates them first (one Windows prompt): $($adminLabels -join ', ')"
             } else {
-                $choice = Read-ElevationChoice -Context $elevation -Label @($split.Admin.Labels) -Total $split.Total
+                $choice = Read-ElevationChoice -Context $elevation -Label $adminLabels -Total ($split.Total + [int]$removalSplit.Total)
                 if ($choice -eq 'Cancel') {
                     Write-Host 'Install-Package: cancelled; nothing was installed.'
                     return
+                }
+                if ($removalSplit) {
+                    . $uninstall $removalSplit.User
+                    if ($choice -eq 'Elevate') {
+                        $split.Admin | Add-Member -NotePropertyName Removals -NotePropertyValue $removalSplit.Admin
+                    } else {
+                        foreach ($label in $removalSplit.Admin.Labels) {
+                            $results.Add([PackageResult]@{ Operation = 'Uninstall'; Status = 'Skipped'; Name = $label; Reason = 'needs admin; skipped at the prompt' })
+                        }
+                    }
+                    $removalSplit = $null
                 }
                 $notInstalled = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                 if ($choice -eq 'Elevate') {
@@ -362,12 +400,12 @@ function Install-Package {
                     $childBucket = if ($effectiveBucket) { (Resolve-Path -LiteralPath $effectiveBucket).ProviderPath } else { $null }
                     foreach ($row in @(Invoke-ElevatedInstallBatch -Context $elevation -Admin $split.Admin `
                                 -BucketPath $childBucket -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion)) {
-                        if ($row.Status -in 'Failed', 'Skipped') { [void]$notInstalled.Add($row.Name) }
+                        if ($row.Operation -ne 'Uninstall' -and $row.Status -in 'Failed', 'Skipped') { [void]$notInstalled.Add($row.Name) }
                         $results.Add($row)
                         if ($row.Status -eq 'Failed') {
                             $errRec = if ($row.Error) { $row.Error } else {
                                 [System.Management.Automation.ErrorRecord]::new(
-                                    [System.Exception]::new("$($row.Name): $($row.Reason)"), 'PackageInstallFailed',
+                                    [System.Exception]::new("$($row.Name): $($row.Reason)"), "Package$($row.Operation)Failed",
                                     [System.Management.Automation.ErrorCategory]::NotInstalled, $row.Name)
                             }
                             $pkgErrors.Add($errRec)
@@ -420,6 +458,11 @@ function Install-Package {
                 $firstManifests = @()
             }
         }
+    }
+
+    if ($removalSplit) {
+        . $uninstall $removalSplit.User
+        . $uninstall $removalSplit.Admin
     }
 
     # Bare manifests (dispatch (c) below) run in two passes: the ones the
@@ -750,6 +793,11 @@ function Install-Package {
     $failed = @($pkgErrors | Where-Object { $_.FullyQualifiedErrorId -like 'PackageInstallFailed*' })
     if ($failed.Count -gt 0) {
         Write-Warning "Install-Package: $($failed.Count) package install(s) failed; the sweep continued past each failure. See errors above for details."
+    }
+
+    $notRemoved = @($pkgErrors | Where-Object { $_.FullyQualifiedErrorId -like 'PackageUninstallFailed*' })
+    if ($notRemoved.Count -gt 0) {
+        Write-Warning "Install-Package: $($notRemoved.Count) package(s) could not be uninstalled. See errors above for details."
     }
 
     # Optional packages '*' left out: Skipped rows, counted in the summary line.

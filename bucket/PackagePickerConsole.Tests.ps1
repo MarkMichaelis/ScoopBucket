@@ -6,8 +6,8 @@
 # (#693). The other picker tests call its parts or replace it, which is how a
 # list that showed only "System.Object[]" passed them all (#689).
 #
-# Nothing is installed: the run is -DryRun, and the only keys sent are Down
-# and Esc.
+# Nothing is installed or removed: the run is -DryRun, and the only keys sent
+# are Down, R and Esc.
 
 BeforeDiscovery {
     # The list refuses to open in a session with no desktop, such as SSH. On
@@ -29,7 +29,9 @@ Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' -Ski
                 # and asking winget what is installed takes a while first.
                 @{ WaitFor = '(?m)^> .*\[.\] '; GiveUpOn = $gaveUp; TimeoutSeconds = 240; Key = 'DownArrow' }
                 # The cursor on a later row: a list row now stands above it.
-                @{ WaitFor = '(?m)^  .*\[.\] .*\n> .*\[.\] '; TimeoutSeconds = 30; Key = 'Escape' }
+                @{ WaitFor = '(?m)^  .*\[.\] .*\n> .*\[.\] '; TimeoutSeconds = 30; Key = 'R' }
+                # R marked the row, or said why it cannot (#697).
+                @{ WaitFor = '\[R\] (?!remove)|one app at a time|is not installed|cannot be removed|another way|first: it needs'; TimeoutSeconds = 30; Key = 'Escape' }
                 @{ WaitFor = 'cancelled; nothing was installed'; TimeoutSeconds = 30 }
             )
         }
@@ -43,7 +45,7 @@ Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' -Ski
         # What the console showed last, for a failure's message.
         $script:seen = "the console showed:`n$(if ($script:steps) { $script:steps[-1].Screen -join "`n" })`nhelper error: $($script:result.Error)"
         # A list row: cursor, checkmark, fold marker, box, name.
-        $script:listRow = '^[> ] .*\[[x*=!~ ]\] \S'
+        $script:listRow = '^[> ] .*\[[x*=!~R ]\] \S'
     }
 
     It 'shows the packages, with the cursor on the first one' {
@@ -62,10 +64,15 @@ Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' -Ski
         (& $cursorRow $script:steps[1].Screen) - (& $cursorRow $script:steps[0].Screen) | Should -Be 1 -Because $script:seen
     }
 
-    It 'closes on Esc and installs nothing' {
-        $script:steps.Count | Should -Be 3 -Because $script:seen
+    It 'answers R, by marking the app or saying why it cannot (#697)' {
+        $script:steps.Count | Should -BeGreaterThan 2 -Because $script:seen
         $script:steps[2].Matched | Should -BeTrue -Because $script:seen
+    }
+
+    It 'closes on Esc and installs nothing' {
+        $script:steps.Count | Should -Be 4 -Because $script:seen
+        $script:steps[3].Matched | Should -BeTrue -Because $script:seen
         # The list is gone, and the owner's own screen is back.
-        @(@($script:steps[2].Screen) -match $script:listRow).Count | Should -Be 0 -Because $script:seen
+        @(@($script:steps[3].Screen) -match $script:listRow).Count | Should -Be 0 -Because $script:seen
     }
 }

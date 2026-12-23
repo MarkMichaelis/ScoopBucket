@@ -130,3 +130,12 @@ function Get-PackageDescription {
 $script:PickerCompanionGroups = @{
     'Microsoft 365 Apps for Enterprise' = 'Microsoft 365 Add-in Apps'
 }
+
+# What else stops working when an item is uninstalled, shown under it on the
+# review screen (#697), keyed by the name the picker shows.
+$script:PickerRemovalWarnings = @{
+    'OpenSSHServer'        = 'Your other PCs can no longer reach this PC over SSH.'
+    'RegisterBucketModule' = 'New PowerShell windows will no longer have Install-Package.'
+    'SshOwnerAccess'       = 'Your other PCs may no longer sign in to this PC over SSH.'
+    'Windows Terminal'     = 'If this window is Windows Terminal, it closes and the rest does not run.'
+}
