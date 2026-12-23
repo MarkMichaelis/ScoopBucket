@@ -200,6 +200,12 @@ Describe 'No route installs a second copy (#699)' -Tag 'Light', 'Module' {
         & $script:M { $script:ChocoVersion = $null; Get-ChocoLocalOnlyArgument; $script:ChocoVersion = $null } | Should -Be $Expected
     }
 
+    It 'asks Chocolatey for its version once per window' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket choco { '2.2.2' }
+        & $script:M { $script:ChocoVersion = $null; Get-ChocoLocalOnlyArgument; Get-ChocoLocalOnlyArgument; $script:ChocoVersion = $null }
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket choco -Times 1 -Exactly
+    }
+
     It 'previews an update of an app its engine does not have as installed another way' {
         (Invoke-PackageUpdate -Packages $script:spotify -Bundle 'T' -SkipCompletion -DryRun 6>$null).Status | Should -Be 'AlreadyInstalled'
     }
