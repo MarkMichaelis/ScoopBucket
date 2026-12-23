@@ -113,7 +113,9 @@ function Install-IntelliSdlcUpdater {
         $exitCode = $run.ExitCode
         $output = $run.Output
     } else {
-        $output = & $pwsh @arguments 2>&1 | Out-String
+        # As text: Out-String on its own can print each line of the error stream
+        # as a whole error record, which hides the reason.
+        $output = & $pwsh @arguments 2>&1 | ForEach-Object { "$_" } | Out-String
         $exitCode = $LASTEXITCODE
     }
     if ($output) { Write-Verbose $output }
