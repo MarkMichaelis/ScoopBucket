@@ -123,8 +123,9 @@ Describe 'Invoke-FeedPSModuleDailyUpdate' -Tag 'Light' {
         $script:usedList = $null
         $script:download = $script:goodList
         Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-WebRequest { Set-Content -LiteralPath $OutFile -Value $script:download }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Install-FeedPSModule {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-FeedPSModuleRun {
             $script:usedList = $ListPath
+            $script:keptMessage = $KeptMessage
             Write-Host 'Installed Alpha 1.2.3.'
             Write-Warning 'one warning'
         }
@@ -137,6 +138,7 @@ Describe 'Invoke-FeedPSModuleDailyUpdate' -Tag 'Light' {
     It 'updates from the newest list on GitHub, logs what happened, and returns 0' {
         Invoke-Daily | Should -Be 0
         $script:usedList | Should -Be (Join-Path $script:logRoot 'FeedPSModules.json')
+        $script:keptMessage | Should -BeNullOrEmpty
         Get-Log | Should -Match 'Installed Alpha 1\.2\.3\.'
         Get-Log | Should -Match 'WARNING: one warning'
         Get-Log | Should -Match 'Finished \(exit 0\)'
@@ -147,6 +149,7 @@ Describe 'Invoke-FeedPSModuleDailyUpdate' -Tag 'Light' {
         Invoke-Daily | Should -Be 0
         (Resolve-Path $script:usedList).Path | Should -Be (Resolve-Path (Join-Path $PSScriptRoot '..\FeedPSModules.json')).Path
         Get-Log | Should -Match 'WARNING: .*No such host'
+        $script:keptMessage | Should -Match 'newest module list'
     }
 
     It 'refuses a downloaded list that <Why>' -ForEach @(
@@ -171,7 +174,7 @@ Describe 'Invoke-FeedPSModuleDailyUpdate' -Tag 'Light' {
     }
 
     It 'logs a failure and returns 1' {
-        Mock -ModuleName MarkMichaelis.ScoopBucket Install-FeedPSModule { throw 'No GitHub token' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-FeedPSModuleRun { throw 'No GitHub token' }
         Invoke-Daily | Should -Be 1
         Get-Log | Should -Match 'ERROR: No GitHub token'
         Get-Log | Should -Match 'Finished \(exit 1\)'
@@ -222,6 +225,7 @@ Describe 'Ending the daily task ends its run (#713)' -Tag 'Light' {
         function script:Start-Run([string]$Dir, [int]$LauncherId, [string]$Tail) {
             New-Item -ItemType Directory -Path $Dir | Out-Null
             Set-Content -LiteralPath "$Dir/run.ps1" -Value @"
+`$env:LOCALAPPDATA = '$Dir/local'
 `$launcher = Get-Process -Id $LauncherId
 `$null = `$launcher.Handle
 Import-Module '$script:manifest'
@@ -229,8 +233,8 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
     param(`$launcher)
     function Get-FeedPSModuleLauncherToWatch { param(`$Parent) `$Parent }
     function Save-FeedPSModuleLatestList { 'list.json' }
-    function Install-FeedPSModule {
-        param(`$ListPath)
+    function Invoke-FeedPSModuleRun {
+        param(`$ListPath, `$KeptMessage, `$Log)
         `$child = & { $script:startPwsh } '$script:pwshExe' '-NoProfile', '-Command', 'Start-Sleep -Seconds 600'
         Set-Content -LiteralPath '$Dir/child.tmp' -Value `$child.Id
         Move-Item -LiteralPath '$Dir/child.tmp' -Destination '$Dir/child.pid'
@@ -266,6 +270,9 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
             Start-Sleep -Seconds 1
             Get-Process -Id $child -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
             Get-Content -LiteralPath "$dir/PSModules.log" -Raw | Should -Match "ERROR: the scheduled task was ended \(its console host, pid $($launcher.Id), exited\); stopping this run and \d+ child"
+            $status = Get-Content -LiteralPath "$dir/local/MachineUpdaters/psmodules.json" -Raw | ConvertFrom-Json
+            $status.result | Should -Be 'failed'
+            $status.message | Should -Match 'ended before the update finished'
         } finally { Stop-Leftover $launcher.Id, $run.Id, $child }
     }
 
@@ -289,13 +296,16 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
         Stop-Process -Id $launcher.Id -Force
         $launcher.WaitForExit()
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleLauncherToWatch { $Parent }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Install-FeedPSModule { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-FeedPSModuleRun { }
+        $script:earlyStatus = Join-Path $TestDrive 'early-status' 'psmodules.json'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleStatusPath { $script:earlyStatus }
         $root = Join-Path $TestDrive 'early'
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ root = $root; launcher = $launcher } {
             Invoke-FeedPSModuleDailyUpdate -LogRoot $root -LaunchedBy $launcher
         } | Should -Be 1
-        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-FeedPSModule -Times 0 -Exactly
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Invoke-FeedPSModuleRun -Times 0 -Exactly
         Get-Content -LiteralPath (Join-Path $root 'PSModules.log') -Raw | Should -Match 'before the run started'
+        (Get-Content -LiteralPath $script:earlyStatus -Raw | ConvertFrom-Json).result | Should -Be 'failed'
     }
 
     It 'watches only a console host, so a run by hand is never tied to its shell' {

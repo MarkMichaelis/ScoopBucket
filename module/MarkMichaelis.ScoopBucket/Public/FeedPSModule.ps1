@@ -11,7 +11,8 @@
 #   Set-FeedPSModuleProfile  -- ConfigScript: put the local module root first
 #                               on PSModulePath in the user's profile.
 #
-# FeedPSModuleUpdateTask.ps1 holds the daily update (#683).
+# FeedPSModuleUpdateTask.ps1 holds the daily update (#683), and
+# Private\FeedPSModuleStatus.ps1 the status file every run writes (#714).
 #
 # The modules go to %LOCALAPPDATA%\PowerShell\Modules, not the CurrentUser
 # module path under Documents: Documents is often OneDrive-synced, and binary
@@ -259,6 +260,9 @@ function Install-FeedPSModule {
         Under the SYSTEM account it skips with a warning: the modules belong
         to the user who runs them.
 
+        Records the result in %LOCALAPPDATA%\MachineUpdaters\psmodules.json
+        (#714), unless ModulesRoot is another folder than the default.
+
     .PARAMETER ModulesRoot
         Where modules go. Defaults to %LOCALAPPDATA%\PowerShell\Modules.
 
@@ -271,10 +275,24 @@ function Install-FeedPSModule {
         [string]$ModulesRoot = (Get-FeedPSModuleDefaultRoot),
         [string]$ListPath = $script:FeedPSModuleListPath
     )
+    Invoke-FeedPSModuleRun -ModulesRoot $ModulesRoot -ListPath $ListPath
+}
+
+function Invoke-FeedPSModuleInstall {
+    <#
+    .SYNOPSIS
+        The work of Install-FeedPSModule, without the status file. Throws when
+        a module failed. Otherwise returns one object with Result and Message:
+        'ok'; 'kept' (a feed was unreachable, so an installed version stays);
+        'noAccess' (no access to the feeds and no module installed); or
+        'skipped' (the SYSTEM account).
+    #>
+    [CmdletBinding()]
+    param([string]$ModulesRoot, [string]$ListPath)
 
     if (Test-FeedPSModuleRunningAsSystem) {
         Write-Warning 'PSModules installs per user; skipping under the SYSTEM account. Rerun as the user who will use the modules.'
-        return
+        return [pscustomobject]@{ Result = 'skipped'; Message = '' }
     }
     if (-not $ModulesRoot) { throw 'No module root: LOCALAPPDATA is not set for this account.' }
 
@@ -295,7 +313,7 @@ function Install-FeedPSModule {
         if (-not $anyInstalled) {
             Write-Warning "PSModules: no GitHub token, so no modules were installed from the private feeds. $signInHint"
             Set-FeedPSModuleNoAccess -ModulesRoot $ModulesRoot -Reason 'No GitHub token.'
-            return
+            return [pscustomobject]@{ Result = 'noAccess'; Message = '' }
         }
         throw "No GitHub token to read the module feeds. $signInHint"
     }
@@ -306,6 +324,8 @@ function Install-FeedPSModule {
     Clear-FeedPSModuleLeftover -ModulesRoot $ModulesRoot
 
     $failures = [Collections.Generic.List[string]]::new()
+    $kept = [Collections.Generic.List[string]]::new()
+    $unreachable = [Collections.Generic.SortedSet[string]]::new()
     $accessDenied = 0
     foreach ($module in @($list.modules)) {
         $name = [string]$module.name
@@ -321,6 +341,8 @@ function Install-FeedPSModule {
             $kind = Get-FeedPSModuleErrorKind -Message $message
             if ($kind -eq 'Unreachable' -and $installed) {
                 Write-Warning "Could not reach feed '$repository' for $name ($message); keeping installed version $($installed[0].Name)."
+                $kept.Add("$name $($installed[0].Name)")
+                $unreachable.Add("'$repository'") | Out-Null
             } else {
                 # GitHub can answer 404 to a token that cannot see a private package.
                 if ($kind -in 'Access', 'NotFound') { $accessDenied++ }
@@ -378,12 +400,16 @@ function Install-FeedPSModule {
         -not (Test-FeedPSModuleInstalled -ModulesRoot $ModulesRoot -ListPath $ListPath)) {
         Write-Warning "PSModules: the feeds refused access, so no modules were installed. $signInHint`n  $($failures -join "`n  ")"
         Set-FeedPSModuleNoAccess -ModulesRoot $ModulesRoot -Reason 'The feeds refused access.'
-        return
+        return [pscustomobject]@{ Result = 'noAccess'; Message = '' }
     }
     Remove-Item -LiteralPath (Get-FeedPSModuleNoAccessMarker -ModulesRoot $ModulesRoot) -Force -ErrorAction Ignore
     if ($failures.Count) {
         throw "PSModules: $($failures.Count) module(s) failed:`n  $($failures -join "`n  ")"
     }
+    if ($kept.Count) {
+        return [pscustomobject]@{ Result = 'kept'; Message = "Could not reach feed $($unreachable -join ', '); kept $($kept -join ', ')." }
+    }
+    [pscustomobject]@{ Result = 'ok'; Message = '' }
 }
 
 function Set-FeedPSModuleProfile {

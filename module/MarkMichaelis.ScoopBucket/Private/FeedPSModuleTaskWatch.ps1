@@ -25,16 +25,18 @@ function Start-FeedPSModuleLauncherWatch {
     <#
     .SYNOPSIS
         When the launcher exits, log it, stop this process's child processes,
-        and end this process with exit code 1. Runs on a background thread;
-        returns the thread job.
+        record the run as failed (#714), and end this process with exit code 1.
+        Runs on a background thread; returns the thread job.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Diagnostics.Process]$Launcher,
         [Parameter(Mandatory)][string]$Log
     )
-    Start-ThreadJob -ArgumentList $Launcher, $Log, $PID -ScriptBlock {
-        param($Launcher, $Log, $ProcessId)
+    # The thread has its own runspace, without this module: pass the function's text.
+    $writer = ${function:Write-FeedPSModuleStatus}.ToString()
+    Start-ThreadJob -ArgumentList $Launcher, $Log, $PID, $writer, (Get-FeedPSModuleStatusPath) -ScriptBlock {
+        param($Launcher, $Log, $ProcessId, $Writer, $StatusPath)
         # Poll, never block: pwsh stops every job before it exits, and a job
         # blocked inside WaitForExit() cannot be stopped, so a finished run
         # would never exit. If the wait itself fails, the launcher's state is
@@ -53,6 +55,9 @@ function Start-FeedPSModuleLauncherWatch {
             $line = '{0:yyyy-MM-dd HH:mm:ss} ERROR: the scheduled task was ended (its console host, pid {1}, exited); stopping this run and {2} child process(es).' -f (Get-Date), $Launcher.Id, $descendants.Count
             Add-Content -LiteralPath $Log -Value $line -ErrorAction SilentlyContinue
             $descendants | Stop-Process -Force -ErrorAction SilentlyContinue
+            if ($StatusPath) {
+                & ([scriptblock]::Create($Writer)) -Path $StatusPath -Result failed -Message 'The scheduled task was ended before the update finished.' -Log $Log
+            }
         } finally {
             [Environment]::Exit(1)
         }
