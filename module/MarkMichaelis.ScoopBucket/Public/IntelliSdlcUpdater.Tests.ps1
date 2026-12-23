@@ -72,6 +72,27 @@ Describe 'Install-IntelliSdlcUpdater' -Tag 'Light' {
         { Install-IntelliSdlcUpdater } | Should -Throw $Expected
         Test-IntelliSdlcUpdaterPackage | Should -BeFalse
     }
+
+    It 'only warns when a step of the updater failed but its task is registered' -Skip:(-not $IsWindows) {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-AsSignedInUser {
+            $script:installed = $true
+            @{ Ran = $true; ExitCode = 1; Output = 'plugin: Failed'; Reason = $null }
+        }
+        Install-IntelliSdlcUpdater -WarningVariable warnings -WarningAction SilentlyContinue
+        $warnings.Message | Should -Match 'plugin: Failed.*tries again'
+    }
+
+    It 'runs the install in a child process of a normal window, and fails with its output' -Skip:(-not $IsWindows) {
+        $script:elevated = $false
+        $script:stub = Join-Path $TestDrive 'stub.ps1'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-IntelliSdlcUpdaterInstallScript { $script:stub }
+        Set-Content -LiteralPath $script:stub -Value "Set-Content -LiteralPath '$TestDrive/ran.txt' -Value yes"
+        Install-IntelliSdlcUpdater
+        Join-Path $TestDrive 'ran.txt' | Should -Exist
+        Set-Content -LiteralPath $script:stub -Value "[Console]::Error.WriteLine('no network'); exit 3"
+        { Install-IntelliSdlcUpdater } | Should -Throw '*exited 3*no network*'
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Invoke-AsSignedInUser -Times 0 -Exactly
+    }
 }
 
 Describe 'Test-IntelliSdlcUpdaterInstalled' -Tag 'Light' {

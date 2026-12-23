@@ -34,6 +34,10 @@ function Test-SignedInOnDesktop {
     return [bool](Get-Process -Name explorer -IncludeUserName -ErrorAction Ignore | Where-Object UserName -eq $user)
 }
 
+function Get-IntelliSdlcUpdaterInstallScript {
+    Join-Path (Split-Path -Parent $PSScriptRoot) 'Scripts' 'Install-IntelliSdlcUpdater.ps1'
+}
+
 function Get-IntelliSdlcUpdaterSkipReason {
     <#
     .SYNOPSIS
@@ -51,7 +55,7 @@ function Get-IntelliSdlcUpdaterSkipReason {
     )
     if ($missing) { return "this PC does not have $($missing -join ', ')" }
     if ((Test-IsElevated) -and -not (Test-SignedInOnDesktop)) {
-        return 'this window is elevated, and its account is not signed in on the desktop'
+        return 'this window is elevated, and its account is not signed in on the desktop (use a normal PowerShell window)'
     }
 }
 
@@ -83,7 +87,7 @@ function Install-IntelliSdlcUpdater {
         Skips with a warning when git, PowerShell 7.5 or Claude Code is
         missing, under SYSTEM, and in an elevated window whose account is not
         signed in on the desktop. The next update tries again. Throws when the
-        install itself fails.
+        install fails, unless it still registered the updater's task.
     #>
     [CmdletBinding()]
     param()
@@ -94,13 +98,12 @@ function Install-IntelliSdlcUpdater {
     }
     $skip = Get-IntelliSdlcUpdaterSkipReason
     if ($skip) {
-        Write-Warning "IntelliSDLC.ai: not installed, because $skip. To install it later, run 'Install-Package IntelliSDLC.ai' in a normal PowerShell window."
+        Write-Warning "IntelliSDLC.ai: not installed, because $skip. Once that is fixed, run 'Install-Package IntelliSDLC.ai'; a bucket update also tries again."
         return
     }
 
     $pwsh = (Get-Process -Id $PID).Path
-    $script = Join-Path (Split-Path -Parent $PSScriptRoot) 'Scripts' 'Install-IntelliSdlcUpdater.ps1'
-    $arguments = '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script
+    $arguments = '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Get-IntelliSdlcUpdaterInstallScript)
     Write-Host 'Installing the IntelliSDLC.ai updater; this can take a few minutes.'
     if (Test-IsElevated) {
         # The clone, the settings and the scheduled task must belong to the
@@ -115,6 +118,10 @@ function Install-IntelliSdlcUpdater {
     }
     if ($output) { Write-Verbose $output }
     if ($exitCode -ne 0) {
-        throw "IntelliSDLC.ai: the install exited $exitCode.$(Get-CapturedOutputTail $output)"
+        $problem = "IntelliSDLC.ai: the install exited $exitCode.$(Get-CapturedOutputTail $output)"
+        # The updater registers its task even when one of its steps fails, and
+        # the task tries those steps again.
+        if (-not (Test-IntelliSdlcUpdaterInstalled)) { throw $problem }
+        Write-Warning "$problem Its scheduled task is registered and tries again."
     }
 }
