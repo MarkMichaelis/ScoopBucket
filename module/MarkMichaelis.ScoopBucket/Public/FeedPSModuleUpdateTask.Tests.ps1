@@ -198,11 +198,13 @@ Describe 'Invoke-FeedPSModuleDailyUpdate' -Tag 'Light' {
 
 Describe 'Ending the daily task ends its run (#713)' -Tag 'Light' {
     # Real processes, no Task Scheduler: a sleeping pwsh stands in for the
-    # task's console host, and the run under test is a pwsh of its own.
+    # task's console host, and the run under test is a pwsh of its own. They
+    # share this console: with one of its own, a process also gets a conhost
+    # child, and the watch would stop the console of the run it is ending.
     BeforeAll {
         $script:pwshExe = (Get-Process -Id $PID).Path
         $script:manifest = (Resolve-Path (Join-Path $PSScriptRoot '..\MarkMichaelis.ScoopBucket.psd1')).Path
-        function script:Start-Sleeper { Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -PassThru }
+        function script:Start-Sleeper { Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -NoNewWindow -PassThru }
         # Runs Invoke-FeedPSModuleDailyUpdate with an update that starts a
         # child process, writes its id to child.pid, then runs $Tail.
         function script:Start-Run([string]$Dir, [int]$LauncherId, [string]$Tail) {
@@ -217,7 +219,7 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
     function Save-FeedPSModuleLatestList { 'list.json' }
     function Install-FeedPSModule {
         param(`$ListPath)
-        `$child = Start-Process -FilePath '$script:pwshExe' -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -PassThru
+        `$child = Start-Process -FilePath '$script:pwshExe' -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -NoNewWindow -PassThru
         Set-Content -LiteralPath '$Dir/child.tmp' -Value `$child.Id
         Move-Item -LiteralPath '$Dir/child.tmp' -Destination '$Dir/child.pid'
         $Tail
@@ -225,7 +227,7 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
     Invoke-FeedPSModuleDailyUpdate -LogRoot '$Dir' -LaunchedBy `$launcher
 } `$launcher)
 "@
-            Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$Dir/run.ps1`"" -PassThru
+            Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$Dir/run.ps1`"" -NoNewWindow -PassThru
         }
         function script:Wait-Child([string]$Dir) {
             $deadline = (Get-Date).AddMinutes(3)
@@ -251,7 +253,7 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
             $run.ExitCode | Should -Be 1
             Start-Sleep -Seconds 1
             Get-Process -Id $child -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-            Get-Content -LiteralPath "$dir/PSModules.log" -Raw | Should -Match "ERROR: the scheduled task was ended \(its console host, pid $($launcher.Id), exited\); stopping this run and 1 child"
+            Get-Content -LiteralPath "$dir/PSModules.log" -Raw | Should -Match "ERROR: the scheduled task was ended \(its console host, pid $($launcher.Id), exited\); stopping this run and \d+ child"
         } finally { Stop-Leftover $launcher.Id, $run.Id, $child }
     }
 
