@@ -131,3 +131,30 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./bucket/Invoke-Tests.ps1 -Tag Light
+
+  removal:
+    # Really uninstalls an app through the package list (#697). The Light suite
+    # never installs or removes anything, so this has a machine of its own.
+    name: Uninstall through the package list (Windows)
+    needs: verify-versions
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+
+      - name: Refresh winget sources
+        shell: pwsh
+        run: |
+          winget source reset --force --disable-interactivity
+          winget source update --accept-source-agreements --disable-interactivity
+          winget source list
+
+      - name: Run the removal test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./bucket/Invoke-Tests.ps1 -Pattern PackagePickerRemovalReal -Tag Install

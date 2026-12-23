@@ -307,6 +307,17 @@ function Test-PickerLocked {
     -not $State.HasData -and $State.Personal.Contains($Identity)
 }
 
+function Get-PickerAlways {
+    # The Required items this run handles: every one of them (#559), unless the
+    # owner only uninstalls. Then one that is installed is left as it is:
+    # removing an app must not update Git (#697).
+    param([Parameter(Mandatory)][object]$State)
+    $onlyRemoves = $State.Removed.Count -gt 0 -and $State.Selected.Count -eq 0
+    foreach ($id in $State.Always) {
+        if (-not ($onlyRemoves -and (Test-PickerInstalled -State $State -Identity $id))) { $id }
+    }
+}
+
 function Update-PickerRequired {
     # What the checked packages pull in (DependsOn / Companions), per the
     # bundle that installs each of them.
@@ -315,10 +326,11 @@ function Update-PickerRequired {
     # locked item unchecked: Space on it, a group, its package, m or a (#649).
     foreach ($id in @($State.Personal)) { if (Test-PickerLocked -State $State -Identity $id) { [void]$State.Selected.Remove($id) } }
     $State.Required.Clear()
-    foreach ($id in $State.Always) { if (-not $State.Selected.Contains($id)) { [void]$State.Required.Add($id) } }
+    $always = @(Get-PickerAlways -State $State)
+    foreach ($id in $always) { if (-not $State.Selected.Contains($id)) { [void]$State.Required.Add($id) } }
     foreach ($name in $State.Catalog.Order) {
         $info = $State.Catalog.Bundles[$name]
-        $names = @(foreach ($id in @($State.Selected) + @($State.Always)) {
+        $names = @(foreach ($id in @($State.Selected) + $always) {
                 $o = $State.Owner[$id]
                 if ($o -and $o.Bundle -eq $name) { $o.Name }
             })
@@ -417,7 +429,7 @@ function Switch-PickerRemoval {
     # to [=]. Its companions are unchecked with it, as Space does, but stay
     # installed: only what the owner marks is uninstalled.
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][object]$Node)
-    if ($Node.Kind -ne 'Group' -and $State.Removed.Remove($Node.Identity)) { return }
+    if ($Node.Kind -ne 'Group' -and $State.Removed.Remove($Node.Identity)) { Update-PickerRequired -State $State; return }
     $State.Message = Get-PickerRemovalBlock -State $State -Node $Node
     if ($State.Message) { return }
     $id = $Node.Identity
@@ -433,6 +445,7 @@ function Switch-PickerRemoval {
         return
     }
     [void]$State.Removed.Add($id)
+    Update-PickerRequired -State $State   # the first mark changes what else runs
 }
 
 function Get-PickerRemovalNotes {
@@ -798,7 +811,7 @@ function Get-PickerPlan {
     $byBundle = @{}
     $manifests = [System.Collections.Generic.List[string]]::new()
     $wanted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($id in @($State.Selected) + @($State.Always)) { [void]$wanted.Add($id) }
+    foreach ($id in @($State.Selected) + @(Get-PickerAlways -State $State)) { [void]$wanted.Add($id) }
     # A needed bare manifest (Chocolatey) is installed when it is missing, and
     # FIRST: the packages that need it are installed with it.
     $first = [System.Collections.Generic.List[string]]::new()
