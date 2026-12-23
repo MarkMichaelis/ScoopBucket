@@ -235,6 +235,33 @@ Describe 'Update engine dispatchers' -Tag 'Light','Module' {
             $script:captured[0] | Should -Be 'update'
         }
 
+        It 'turns off scoop''s commit list first, once per session, unless the owner set it (<Value>) (#701)' -ForEach @(
+            @{ Value = "'show_update_log' is not set"; Expected = @('config show_update_log', 'config show_update_log false', 'update', 'update') }
+            @{ Value = 'True';                         Expected = @('config show_update_log', 'update', 'update') }
+        ) {
+            & (Get-Module MarkMichaelis.ScoopBucket) { $script:ScoopQuietUpdateChecked = $false }
+            $script:calls = [System.Collections.Generic.List[string]]::new()
+            $script:value = $Value
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
+                $script:calls.Add($args -join ' ')
+                $global:LASTEXITCODE = 0
+                # scoop answers with Write-Host, not on the output stream.
+                if ($args[0] -eq 'config') { Write-Host $script:value }
+            }
+            1..2 | ForEach-Object { (& $script:Engine).State | Should -Be 'Refreshed' }
+            $script:calls | Should -Be $Expected
+        }
+
+        It 'still updates when scoop''s setting cannot be read (#701)' {
+            & (Get-Module MarkMichaelis.ScoopBucket) { $script:ScoopQuietUpdateChecked = $false }
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
+                if ($args[0] -eq 'config') { throw 'config.json is locked' }
+                $global:LASTEXITCODE = 0
+            }
+            (& $script:Engine).State | Should -Be 'Refreshed'
+            & (Get-Module MarkMichaelis.ScoopBucket) { $script:ScoopQuietUpdateChecked } | Should -BeFalse -Because 'the next call tries again'
+        }
+
         It 'returns Skipped when scoop CLI is not on PATH' {
             Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { return $null } -ParameterFilter { $Name -eq 'scoop' }
             $r = & $script:Engine

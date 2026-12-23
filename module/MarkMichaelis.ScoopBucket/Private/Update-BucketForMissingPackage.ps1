@@ -147,7 +147,11 @@ function Invoke-ElevatedBucketRefresh {
     $log = if ($useSudo) { $null } else { Join-Path ([System.IO.Path]::GetTempPath()) "ScoopBucket-refresh-$([guid]::NewGuid().ToString('N')).txt" }
     $tee = if ($log) { " *>&1 | Tee-Object -LiteralPath $(& $q $log)" } else { '' }
     # Start from a failure, so a pipeline that never ran scoop does not exit 0.
-    $command = "`$global:LASTEXITCODE = 1; `$env:SCOOP = $(& $q (Resolve-ScoopRoot)); & $(& $q $entry) update$tee; exit `$LASTEXITCODE"
+    # The commit list is off for that account too: Set-ScoopQuietUpdate (#701),
+    # spelled out because the elevated process does not load this module.
+    $run = "& $(& $q $entry)"
+    $quiet = "try { if ((`$($run config show_update_log *>&1) | Out-String) -match 'is not set') { `$null = $run config show_update_log false *>&1 } } catch { }"
+    $command = "`$env:SCOOP = $(& $q (Resolve-ScoopRoot)); $quiet; `$global:LASTEXITCODE = 1; $run update$tee; exit `$LASTEXITCODE"
     $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
     $exit = Invoke-ElevatedProcess -Context $Context -EncodedCommand $encoded -UseSudo:$useSudo
     $tail = ''

@@ -125,6 +125,23 @@ Describe 'Install-Package refreshes the bucket when a name is missing (#684)' -T
             Should -Throw -ExpectedMessage '*Refreshing the bucket failed*no network*'
     }
 
+    It 'turns off the commit list in the elevated account before it updates (<State>) (#701)' -ForEach @(
+        @{ State = 'not set';       Reply = "'show_update_log' is not set"; Expected = @('config show_update_log', 'config show_update_log false', 'update') }
+        @{ State = 'set by owner';  Reply = 'True';                         Expected = @('config show_update_log', 'update') }
+    ) {
+        $log = Join-Path $script:root 'calls.txt'
+        Set-Content -LiteralPath (Join-Path $script:root 'scoop.ps1') -Value @"
+Add-Content -LiteralPath '$log' -Value (`$args -join ' ')
+if (`$args.Count -eq 2) { Write-Host "$Reply" }
+exit 0
+"@
+        $null = & (Get-Module MarkMichaelis.ScoopBucket) { Invoke-ElevatedBucketRefresh -Context (Get-ElevationContext) }
+        # Runs the real command, in a process that has no module, as elevated.
+        $null = & (Get-Process -Id $PID).Path -NoProfile -EncodedCommand $script:encoded
+        $LASTEXITCODE | Should -Be 0
+        Get-Content -LiteralPath $log | Should -Be $Expected
+    }
+
     Context 'when a normal window cannot write to the Scoop clones (#517)' {
         BeforeEach {
             Mock -ModuleName MarkMichaelis.ScoopBucket Test-GitCloneWritable { $false }

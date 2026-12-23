@@ -139,3 +139,19 @@ $script:PickerRemovalWarnings = @{
     'SshOwnerAccess'       = 'Your other PCs may no longer sign in to this PC over SSH.'
     'Windows Terminal'     = 'If this window is Windows Terminal, it closes and the rest does not run.'
 }
+
+# Packages that only act on a program already on the PC (#701): the package's
+# name, then the installed-program name it needs. Without that program, the
+# list and Install-Package -Name '*' leave the package out.
+$script:PackageTargetPrograms = @{
+    'McAfeeUninstall' = '*McAfee*'   # also 'WebAdvisor by McAfee'
+}
+
+function Test-PackageTargetPresent {
+    # $false only for a package above whose program is not on this PC.
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Name)
+    if (-not $script:PackageTargetPrograms.ContainsKey($Name)) { return $true }
+    # An uninstall entry that cannot be read must not stop the list.
+    [bool](Get-Program $script:PackageTargetPrograms[$Name] -ErrorAction SilentlyContinue)
+}

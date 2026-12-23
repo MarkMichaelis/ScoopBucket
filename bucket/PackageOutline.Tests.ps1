@@ -18,6 +18,8 @@ BeforeAll {
     # The outline is the owner's machine, where $env:Data is set: without it
     # the owner's personal items start unchecked (#628).
     $savedData = $env:Data
+    # McAfeeUninstall is offered only where McAfee is installed (#701).
+    Mock -ModuleName MarkMichaelis.ScoopBucket Get-Program { [pscustomobject]@{ Name = 'McAfee LiveSafe' } }
     try {
         $env:Data = 'C:\Data'
         $script:State = & $script:M {
@@ -154,6 +156,39 @@ Describe 'The picker shows the owner''s outline (#563)' -Tag 'Light', 'Picker' {
 
         It 'turns on <_>' -ForEach @('TotalCommander', 'McAfeeUninstall') {
             Test-Checked (Get-Child $script:OS $_) | Should -BeTrue
+        }
+    }
+
+    Context 'McAfeeUninstall on a PC without McAfee (#701)' {
+        BeforeAll {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Program { }
+            $catalog = $script:State.Catalog
+            $script:StateNoMcAfee = & $script:M { param($c) New-PickerState -Catalog $c } $catalog
+            $id = 'scoop|MarkMichaelis/McAfeeUninstall'
+            $script:StateToolInstalled = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $catalog @{ $id = $true }
+        }
+
+        It 'does not list it, and d and a do not check it' {
+            $os = $script:StateNoMcAfee.Catalog.Roots | Where-Object Name -eq 'OS Base Packages'
+            $os.Children.Name | Should -Contain 'EnableSudo'
+            $os.Children.Name | Should -Not -Contain 'McAfeeUninstall'
+            foreach ($mode in 'Defaults', 'All') {
+                & $script:M { param($s, $m) Set-PickerSelection -State $s -Mode $m } $script:StateNoMcAfee $mode
+                $script:StateNoMcAfee.Selected | Should -Not -Contain 'scoop|MarkMichaelis/McAfeeUninstall'
+            }
+        }
+
+        It 'does not list it after it has run and McAfee is gone' {
+            $os = $script:StateToolInstalled.Catalog.Roots | Where-Object Name -eq 'OS Base Packages'
+            $os.Children.Name | Should -Not -Contain 'McAfeeUninstall'
+        }
+    }
+
+    Context 'What no bundle installs (#701)' {
+        It 'is listed directly in its group, with no "Also available" level' {
+            Get-AllNames | Should -Not -Contain 'Also available'
+            (Get-Root 'OS Base Packages').Children.Name | Should -Contain 'OpenSSHServer'
+            (Get-Root 'Developer Base Packages').Children.Name | Should -Contain 'Avalonia Developer Tools'
         }
     }
 

@@ -12,11 +12,11 @@
 #   - Nested: a bundle that is not top-level and that another bundle pulls in,
 #     either through a package that links to it (Installer 'scoop', Id
 #     'MarkMichaelis/<bundle>') or through the parent manifest's `depends`.
-#   - Also available: declarative bundles and bare manifests that no bundle
-#     uses go under the top-level group their folder is named after (ai ->
-#     AIAgents, client -> ClientBasePackages, ...), in a group of their own.
-#     A folder no top-level bundle's name starts with becomes a top-level
-#     group itself (admin).
+#   - Declarative bundles and bare manifests that no bundle uses are items of
+#     the top-level group their folder is named after (ai -> AIAgents, client
+#     -> ClientBasePackages, ...), after the group's own items (#701). A folder
+#     no top-level bundle's name starts with becomes a top-level group itself
+#     (admin).
 #
 # Companions of a package named in $script:PickerCompanionGroups
 # (PackageDescriptions.ps1) get a group of their own beside that package,
@@ -370,7 +370,7 @@ function Get-PackageCatalog {
         $byFolder[$key].Add($Node)
     }
     # An unused bundle whose one package the tree already lists is the same
-    # checkbox; it is not offered again under "Also available".
+    # checkbox; it is not offered again.
     $listed = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
     $seenKeys = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
     $collect = {
@@ -400,12 +400,7 @@ function Get-PackageCatalog {
         # A plain, case-insensitive prefix: a folder name is never a wildcard.
         $match = @($rootInfo | Where-Object { $first -and $_.Bundle.StartsWith($first, [System.StringComparison]::OrdinalIgnoreCase) })
         if ($match.Count -eq 1) {
-            $extra = [pscustomobject]@{
-                Kind = 'Group'; Name = 'Also available'; Key = "extras:$($match[0].Bundle)"; Bundle = $null
-                Children = [System.Collections.Generic.List[object]]::new()
-            }
-            foreach ($n in $items) { $extra.Children.Add($n) }
-            $groups[$match[0].Bundle].Children.Add($extra)
+            foreach ($n in $items) { $groups[$match[0].Bundle].Children.Add($n) }
         } else {
             $own = [pscustomobject]@{
                 Kind = 'Group'; Name = (Get-Culture).TextInfo.ToTitleCase($entry.Key); Key = "folder:$($entry.Key)"; Bundle = $null

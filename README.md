@@ -305,7 +305,7 @@ otherwise). Sign-in stays at the Windows default: your Windows password or an
 SSH key, with an administrator account's keys in
 `C:\ProgramData\ssh\administrators_authorized_keys`. It opens a port, so no
 bundle declares it and `Install-Package '*'` never adds it; the picker lists it
-under OS Base Packages, "Also available". Install it from an elevated shell:
+under OS Base Packages. Install it from an elevated shell:
 
 ```powershell
 sudo scoop install MarkMichaelis/OpenSSHServer
@@ -412,7 +412,6 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
       +[x] AI Agents  14/14
        [x] Notion
       +[x] Microsoft Office 365  5/5
-      +[ ] Also available  0/5
     +[~] Developer Base Packages  10/23
     +[~] OS Base Packages  19/26
     +[ ] Admin  0/3
@@ -425,11 +424,13 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
     items;
   - a bundle another one pulls in (Office 365 in Client Base) is nested under
     it;
-  - what no bundle installs goes under **Also available** in the top-level
+  - what no bundle installs is listed after the other items of the top-level
     group its folder is named after (`client` -> Client Base Packages, `ai` ->
     AI Agents, ...); a folder no group matches (`admin`) is a group of its own.
 - It starts with the default set (see `Default` below) plus everything already
   installed, so `d` (defaults) selects what `Install-Package -Name '*'` installs.
+- `McAfeeUninstall` is listed, and installed by `'*'`, only where McAfee is
+  installed.
 - The legend under the keys explains every box. A `✓` before the box marks an
   installed item: `[*]` is checked and will be upgraded, `[=]` is unchecked and
   is left exactly as it is, and `[R]` will be uninstalled.

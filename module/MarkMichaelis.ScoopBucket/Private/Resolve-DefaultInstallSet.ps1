@@ -17,6 +17,8 @@
 #     bundle named in full -- are not requested again.
 #   - An optional package that a requested package needs (DependsOn or
 #     Companions) is installed with it, not reported as skipped.
+#   - A package for a program that is not on this PC (McAfeeUninstall without
+#     McAfee) is left out unless it is named, as the picker leaves it out (#701).
 #   - A bundle that cannot be planned (e.g. a DependsOn naming a package it
 #     does not declare) yields a Failed row; the other bundles still converge
 #     (the #272 / #451 resilience contract).
@@ -137,6 +139,7 @@ function Resolve-DefaultInstallSet {
         }
         $full = $b.BundlePath -in $FullBundlePath
         $explicit = @(if ($Requested.ContainsKey($b.BundlePath)) { $Requested[$b.BundlePath] })
+        $packages = @($packages | Where-Object { $explicit -contains $_.Name -or (Test-PackageTargetPresent -Name $_.Name) })
         foreach ($p in $packages) {
             if ($full -or $explicit -contains $p.Name) { [void]$claimed.Add((& $identityOf $p $b.Bundle)) }
         }
