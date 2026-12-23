@@ -308,6 +308,13 @@ Read the log to see a failure, such as a GitHub sign-in without
 or its 30-minute limit, also stops the update that it started. The task does
 not replace `UpdateBucketOnWindowsUpdate`, which updates every package.
 
+Every module update, by the task or by hand, also records its result in
+`%LOCALAPPDATA%\MachineUpdaters\psmodules.json`, in the
+[updater status format](https://github.com/IntelliTect-Samples/IntelliSDLC.ai/blob/deployed/docs/updater-status.md)
+that the Claude Code session-start check of IntelliSDLC.ai reads. A PC without
+access to the feeds has no such file. Neither does one where you disabled the
+task: the next `Update-Package PSModules` removes it.
+
 #### Accept SSH connections (opt-in)
 
 `OpenSSHServer` lets other machines connect to this one over SSH. It adds the

@@ -230,6 +230,8 @@ function Invoke-FeedPSModuleDailyUpdate {
     $launcher = Get-FeedPSModuleLauncherToWatch -Parent $LaunchedBy
     if ($launcher -and $launcher.HasExited) {
         & $write "ERROR: the scheduled task was ended (its console host, pid $($launcher.Id), exited) before the run started; nothing was done."
+        $statusPath = Get-FeedPSModuleStatusPath
+        if ($statusPath) { Write-FeedPSModuleStatus -Path $statusPath -Result failed -Message 'The scheduled task was ended before the update started.' -Log $log }
         return 1
     }
 
@@ -244,7 +246,8 @@ function Invoke-FeedPSModuleDailyUpdate {
         }
         & {
             $listPath = Save-FeedPSModuleLatestList -Folder $LogRoot
-            Install-FeedPSModule -ListPath $listPath
+            $keptMessage = if ($listPath -eq $script:FeedPSModuleListPath) { "Could not get the newest module list; used the bucket clone's copy." }
+            Invoke-FeedPSModuleRun -ListPath $listPath -KeptMessage $keptMessage -Log $log
         } *>&1 | ForEach-Object {
             if ($_ -is [Management.Automation.WarningRecord]) { & $write "WARNING: $($_.Message)" }
             else { & $write ([string]$_) }
