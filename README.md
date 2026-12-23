@@ -453,11 +453,15 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
     their package, and can each be turned off; the install then skips them.
     The Claude add-ins for Office do the same from a group beside it,
     **Microsoft 365 Add-in Apps**.
-  - **dependencies** (`DependsOn`), such as Node.js under the AI agents that
-    need it, stay installed while a package that needs them is checked (`[!]`).
-    A dependency another group lists as its own item (Node.js in Developer
-    Base) is shown only as a sub-item here.
+  - **dependencies** (`DependsOn`) stay installed while a package that needs
+    them is checked (`[!]`). A dependency another group lists as its own item
+    is shown only as a sub-item here.
   - **Chocolatey**, under every package installed with choco.
+- Two prerequisites are kept out of the way. Node.js has one row, in Developer
+  Base Packages, and none under the packages that need it. Playwright has no
+  row: it installs with MCP Server Configuration, or by name with
+  `Install-Package -Name Playwright`. The review names both when something you
+  checked needs them.
 - A package declared `Required` (Git) is always installed and says
   `(required)`. A run that only uninstalls leaves an installed one as it is.
 - Keys: arrows move, Right/Left open and close a group, `/` filters by name
