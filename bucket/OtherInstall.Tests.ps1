@@ -235,7 +235,7 @@ Describe 'A preview sees what scoop has (#699)' -Tag 'Light', 'Module' {
         $seen = & $script:M {
             function scoop {
                 if ($WhatIfPreference) { throw 'previewed' }
-                elseif ($args[0] -eq 'status') { 'Name    Installed Version Latest Version Missing Dependencies Info'; 'spotify 1.0               1.1' }
+                elseif ($args[0] -eq 'status') { [pscustomobject]@{ Name = 'spotify'; 'Installed Version' = '1.0'; 'Latest Version' = '1.1'; Info = '' } }
                 else { [pscustomobject]@{ Name = 'spotify'; Version = '1.0' } }
             }
             $spotify = [Package]@{ Name = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify' }

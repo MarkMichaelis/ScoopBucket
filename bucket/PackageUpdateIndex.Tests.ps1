@@ -6,7 +6,7 @@
 .DESCRIPTION
     These helpers make `Update-Package -WhatIf` accurate (Updated only when a
     newer version really exists) and feed the `from -> to` version column. The
-    parsers are pure (text/JSON -> hashtable) and pinned here against canned
+    parsers are pure (text/JSON/objects -> hashtable) and pinned here against canned
     CLI fixtures so a winget/choco/scoop output-format tweak is caught by a
     failing test rather than a silently-wrong summary.
 #>
@@ -21,7 +21,7 @@ BeforeAll {
     }
 }
 
-Describe 'ConvertFrom-WingetVersionTable' {
+Describe 'ConvertFrom-WingetVersionTable' -Tag 'Light', 'Module' {
     It 'extracts Installed and Available for an upgradable row and leaves Available empty for a current row' {
         $fixture = @(
             'Name              Id                       Version      Available    Source',
@@ -66,7 +66,7 @@ Describe 'ConvertFrom-WingetVersionTable' {
     }
 }
 
-Describe 'ConvertFrom-ChocoOutdated' {
+Describe 'ConvertFrom-ChocoOutdated' -Tag 'Light', 'Module' {
     It 'parses the pipe-delimited machine-readable rows' {
         $fixture = @(
             'nodejs|22.14.0|22.15.0|false',
@@ -80,7 +80,7 @@ Describe 'ConvertFrom-ChocoOutdated' {
     }
 }
 
-Describe 'ConvertFrom-NpmOutdated' {
+Describe 'ConvertFrom-NpmOutdated' -Tag 'Light', 'Module' {
     It 'maps current and latest from the JSON object' {
         $json = '{ "typescript": { "current": "5.3.0", "wanted": "5.3.3", "latest": "5.4.2" } }'
         $map = InModule { param($j) ConvertFrom-NpmOutdated $j } @($json)
@@ -95,21 +95,62 @@ Describe 'ConvertFrom-NpmOutdated' {
     }
 }
 
-Describe 'ConvertFrom-ScoopStatus' {
-    It 'extracts Installed and Latest for an outdated app' {
-        $fixture = @(
-            'Name    Installed Version Latest Version Missing Dependencies Info',
-            '----    ----------------- -------------- -------------------- ----',
-            'ripgrep 14.1.0            14.1.1'
-        )
-        $map = InModule { param($l) ConvertFrom-ScoopStatus $l } @(, $fixture)
+Describe 'Outdated scoop apps are read from what scoop status returns (#711)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        # Rows as scoop builds them, after a message it writes to the host.
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
+            Write-Host "WARN  Scoop bucket(s) out of date. Run 'scoop update' to get the latest changes."
+            foreach ($row in $script:rows) {
+                [pscustomobject][ordered]@{ Name = $row[0]; 'Installed Version' = $row[1]; 'Latest Version' = $row[2]; 'Missing Dependencies' = ''; Info = $row[3] } |
+                    Add-Member -TypeName ScoopStatus -PassThru
+            }
+        }
+        $script:GetIndex = { InModule { (Get-PackageUpdateIndex -Installers 'scoop')['scoop'] } }
+    }
 
+    It 'finds each outdated app with both versions, whatever the length of its name' {
+        $script:rows = @(@('ripgrep', '14.1.0', '14.1.1', ''), @('VisualStudio2026Enterprise', '1.106.000', '1.107.000', ''))
+        $map = & $script:GetIndex
+        $map.Keys.Count | Should -Be 2
         $map['ripgrep'].Installed | Should -Be '14.1.0'
         $map['ripgrep'].Available | Should -Be '14.1.1'
+        $map['visualstudio2026enterprise'].Available | Should -Be '1.107.000'
+    }
+
+    It 'counts an app once when it is listed as a global and as a user install, even if only one is outdated' {
+        $script:rows = @(@('adb', '36.0.0', '37.0.0', ''), @('adb', '37.0.0', '', 'Install failed'))
+        $map = & $script:GetIndex
+        $map.Keys.Count | Should -Be 1
+        $map['adb'].Available | Should -Be '37.0.0'
+    }
+
+    It 'leaves out an app that has nothing to update: <Info>' -ForEach @(
+        @{ Latest = ''; Info = 'Install failed, Manifest removed' }
+        @{ Latest = '2.0'; Info = 'Held package' }
+    ) {
+        $script:rows = @(, @('tool', '1.0', $Latest, $Info))
+        (& $script:GetIndex).Keys.Count | Should -Be 0
+    }
+
+    It 'is empty when scoop has only a message' {
+        $script:rows = @()
+        (& $script:GetIndex).Keys.Count | Should -Be 0
+    }
+
+    It 'Update-Package previews the update instead of calling the app up to date' {
+        $script:rows = @(, @('ripgrep', '14.1.0', '14.1.1', ''))
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-OtherInstall { }
+        $packages = @([Package]@{ Name = 'ripgrep'; Installer = 'scoop'; Id = 'main/ripgrep' }, [Package]@{ Name = 'jq'; Installer = 'scoop'; Id = 'main/jq' })
+        $results = InModule { param($p) Invoke-PackageUpdate -Packages $p -Bundle 'T' -WhatIf 6>$null } @(, $packages)
+        $outdated = $results | Where-Object Name -EQ 'ripgrep'
+        $outdated.Status | Should -Be 'Updated'
+        $outdated.VersionFrom | Should -Be '14.1.0'
+        $outdated.VersionTo | Should -Be '14.1.1'
+        ($results | Where-Object Name -EQ 'jq').Status | Should -Be 'AlreadyLatest'
     }
 }
 
-Describe 'Resolve-PackageVersionInfo' {
+Describe 'Resolve-PackageVersionInfo' -Tag 'Light', 'Module' {
     BeforeAll {
         $script:index = @{
             winget = @{

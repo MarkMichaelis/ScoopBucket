@@ -137,56 +137,23 @@ function ConvertFrom-NpmOutdated {
 }
 
 function ConvertFrom-ScoopStatus {
-    # Parse `scoop status` fixed-width table. Newer scoop emits columns:
-    #   Name  Installed Version  Latest Version  Missing Dependencies  Info
-    # Only apps with an available update are listed. Returns
-    # @{ '<app>' = @{ Installed; Available } } keyed by bare app name.
+    # `scoop status` returns one object per app that needs attention. Read its
+    # properties: its text is empty, and a printed table cuts long names (#711,
+    # #704). Returns @{ '<app>' = @{ Installed; Available } } for the apps with
+    # a newer version, keyed by bare app name.
     [OutputType([hashtable])]
     [CmdletBinding()]
-    param([Parameter(Position = 0)][string[]]$Lines)
+    param([Parameter(Position = 0)][object[]]$Rows)
 
     $map = @{}
-    if (-not $Lines) { return $map }
-
-    $headerIdx = -1
-    for ($i = 0; $i -lt $Lines.Count; $i++) {
-        if ($Lines[$i] -match 'Installed Version' -and $Lines[$i] -match 'Latest Version') {
-            $headerIdx = $i; break
-        }
-    }
-    if ($headerIdx -lt 0) { return $map }
-
-    $header = $Lines[$headerIdx]
-    $colName      = $header.IndexOf('Name')
-    $colInstalled = $header.IndexOf('Installed Version')
-    $colLatest    = $header.IndexOf('Latest Version')
-    if ($colName -lt 0 -or $colInstalled -lt 0 -or $colLatest -lt 0) { return $map }
-
-    # Column after Latest Version (Missing Dependencies / Info) bounds the slice.
-    $colAfter = $header.IndexOf('Missing Dependencies')
-    if ($colAfter -lt 0) { $colAfter = $header.IndexOf('Info') }
-
-    for ($i = $headerIdx + 1; $i -lt $Lines.Count; $i++) {
-        $line = $Lines[$i]
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        if ($line -match '^[-\u2500\s]+$') { continue }
-        if ($line.Length -le $colName) { continue }
-
-        $slice = {
-            param($start, $end)
-            if ($start -lt 0 -or $start -ge $line.Length) { return '' }
-            $stop = [Math]::Min($end, $line.Length)
-            if ($stop -le $start) { return '' }
-            return $line.Substring($start, $stop - $start).Trim()
-        }
-
-        $name = & $slice $colName $colInstalled
-        if (-not $name) { continue }
-        $installed = & $slice $colInstalled $colLatest
-        $latestEnd = if ($colAfter -ge 0) { $colAfter } else { [int]::MaxValue }
-        $latest = & $slice $colLatest $latestEnd
-
-        $map[$name.ToLowerInvariant()] = @{ Installed = $installed; Available = $latest }
+    foreach ($row in $Rows) {
+        # Scoop's messages have no such property. An app listed only for a
+        # failed install or a missing manifest leaves it empty.
+        if (-not $row.'Latest Version') { continue }
+        # `scoop update` leaves a held app alone, so there is nothing to offer.
+        if ($row.Info -match 'Held package') { continue }
+        # An app can be listed twice, as a global and as a user install.
+        $map[$row.Name.ToLowerInvariant()] = @{ Installed = [string]$row.'Installed Version'; Available = [string]$row.'Latest Version' }
     }
     return $map
 }
@@ -269,7 +236,7 @@ function Get-PackageUpdateIndex {
     if ($want.Contains('scoop') -and (Get-Command scoop -ErrorAction SilentlyContinue)) {
         try {
             $out = & scoop status *>&1
-            $index['scoop'] = ConvertFrom-ScoopStatus @($out | ForEach-Object { $_.ToString() })
+            $index['scoop'] = ConvertFrom-ScoopStatus @($out)
         } catch { Write-Verbose "Get-PackageUpdateIndex/scoop: $($_.Exception.Message)"; $index['scoop'] = @{} }
     }
 
