@@ -154,7 +154,7 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
     It 'refuses an app that is not installed, or was installed another way' {
         $state = New-State @{ 'winget|Test.Suite' = 'Elsewhere' }
         $null = Send-Key $state R 'r' -On 'suite'
-        $state.Message | Should -Match 'another way'
+        $state.Message | Should -Match 'remove it in Windows Settings'
         $null = Send-Key $state R 'r' -On 'runtime'
         $state.Message | Should -Match 'not installed'
         $state.Removed.Count | Should -Be 0

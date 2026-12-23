@@ -446,9 +446,10 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
 - The legend under the keys explains every box. A `✓` before the box marks an
   installed item: `[*]` is checked and will be upgraded, `[=]` is unchecked and
   is left exactly as it is, and `[R]` will be uninstalled.
-- `(installed another way)` marks an app that is here but did not come from the
-  engine the bucket declares. It stays `[=]` and cannot be checked, because no
-  app is installed twice; uninstall it first to switch.
+- An app that is here, but that the engine the bucket declares did not install,
+  stays `[=]` and cannot be checked, because no app is installed twice;
+  uninstall it first to switch. The line at the bottom says so when the cursor
+  is on it.
 - A group counts an item as done when it is installed or checked (`9/9`). A `✓`
   before a group means that everything in it is installed; its box is `[=]`
   when none of it is checked. `[~]` means that some of it is still missing.
@@ -457,8 +458,10 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
 - Space on an item toggles it. Space on a group steps through three states:
   everything in it, then only what is installed (so you can add new installs
   one by one), then back to how it was. The footer says which comes next.
-- A package declared in two top-level groups is one checkbox, so the row says
-  where else it appears, dimmed: `(also in Developer Base Packages)`.
+- An app listed in several places is one checkbox: a change on one row changes
+  them all. Each row says where else it is, dimmed:
+  `(also in Developer Base Packages)`. A note too long for the row is shortened,
+  down to `(duplicate)`, and the line at the bottom has all of it.
 - A package unfolds (`+[x]`) to show its sub-items, taken from its declaration:
   - **companions** (`Companions`), such as Git settings for Beyond Compare or
     DbxCli for Dropbox, are on by their own default, go off and back on with
