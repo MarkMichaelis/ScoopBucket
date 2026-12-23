@@ -6,6 +6,15 @@
 # (Default = $false) is present and should be upgraded, so the two answers can
 # never drift apart.
 
+function Get-ChocoLocalOnlyArgument {
+    # `choco list` searches the online catalog too in Chocolatey 1.x, unless
+    # told otherwise. Version 2 lists only what is installed and rejects the
+    # argument, which made every Chocolatey package look absent (#699).
+    [OutputType([string])]
+    param()
+    if ([string](& choco --version 2>$null | Select-Object -Last 1) -match '^[01]\.') { '--local-only' }
+}
+
 function Get-PackagePresence {
     <#
     .SYNOPSIS
@@ -53,7 +62,8 @@ function Get-PackagePresence {
                 if (-not (Test-ChocolateyAvailable)) {
                     return @{ Present = $false; Reason = 'Chocolatey is not installed.' }
                 }
-                $listOut = & choco list $id --local-only --no-progress 2>$null
+                $local = @(Get-ChocoLocalOnlyArgument)
+                $listOut = & choco list $id @local --no-progress 2>$null
                 if ($listOut | Where-Object { $_ -match "^\s*$([regex]::Escape($id))\s" }) {
                     return @{ Present = $true; Reason = "choco list $id returned a row." }
                 }

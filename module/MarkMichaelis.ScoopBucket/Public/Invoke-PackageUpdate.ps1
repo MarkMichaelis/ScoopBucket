@@ -359,7 +359,9 @@ function Invoke-PackageUpdate {
 
         # Here, but not from the declared engine (#699): not missing, so
         # Update-Package does not offer to install a second copy.
-        if ($state -eq 'NotInstalled') {
+        # A preview cannot tell a missing scoop or npm app from a current one,
+        # so it asks about both.
+        if ($state -eq 'NotInstalled' -or $isWhatIf) {
             $otherInstall = . $findOther
             if ($otherInstall) { $state = 'AlreadyInstalled'; $reason = $otherInstall }
         }

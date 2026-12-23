@@ -1,6 +1,6 @@
 # Chocolatey engine: installs a single Package via `choco install -y`.
 #
-# AlreadyInstalled probe parses `choco list <id> --local-only --no-progress`.
+# AlreadyInstalled probe parses `choco list <id> --no-progress`.
 # Scope is meaningless for choco (it installs machine-wide); the Scope
 # field on Package is ignored here.
 

@@ -34,18 +34,18 @@ $script:OtherInstallNames = @{
     'AdobeLightroomClassic'             = @('adobe lightroom classic')
     # Any Click-to-Run Office suite (#668), not a lone Visio or Project.
     'Microsoft 365 Apps for Enterprise' = @(
-        'microsoft 365', 'microsoft 365 apps for \w+',
+        'microsoft 365', 'microsoft 365 apps .+',
         'microsoft office (ltsc )?(home|professional|standard|personal)\b.*'
     )
 }
 
 # Ids of rows that are not the app they are named after:
 #   - A website installed as an app. Chromium browsers name its uninstall entry
-#     after an id of 32 letters a-p (cut short in a narrow console); Edge
+#     after an MD5 hash, 32 hex digits (cut short in a narrow console); Edge
 #     packages it as an MSIX named after the site ('MSIX\www.notion.so-6F2A1B3C_...').
 #   - Launchers preinstalled with Windows: the Office hub, once named
 #     "Microsoft 365 (Office)", and the old consumer Teams.
-$script:NotTheAppId = '^ARP\\User\\.*\\(_crx_)?[a-p]{8,32}$|^MSIX\\[a-z0-9.-]+\.[a-z]{2,}-[0-9A-F]{8}_|^MSIX\\(Microsoft\.MicrosoftOfficeHub|MicrosoftTeams)_'
+$script:NotTheAppId = '^ARP\\User\\.*\\(_crx_)?[0-9a-f]{8,32}$|^MSIX\\[a-z0-9.-]+\.[a-z]{2,}-[0-9A-F]{8}_|^MSIX\\(Microsoft\.MicrosoftOfficeHub|MicrosoftTeams)_'
 
 function Get-ComparableAppName {
     # An installed app's display name without what varies between copies of the
@@ -56,7 +56,7 @@ function Get-ComparableAppName {
     $text = ([string]$Name).ToLowerInvariant()
     $text = $text -replace '\s+-\s+[a-z]{2,3}-[a-z]{2,4}$', ''
     $text = $text -replace '\s*\([^)]*\)', ' '
-    $text = $text -replace '(?<=\s)(x64|x86|arm64|(32|64)[- ]?bit)(?=\s|$)', ' '
+    $text = $text -replace '(?<=\s)(x64|x86|arm64|(64\+)?(32|64)[- ]?bit)(?=\s|$)', ' '
     $text = $text.Trim() -replace '\s+(version\s+)?v?\d+(\.\d+)+\S*$', '' -replace '\s+20\d\d$', ''
     ($text -replace '\s+', ' ').Trim()
 }
@@ -72,12 +72,14 @@ function Test-OtherInstallCheckable {
             Microsoft.DotNet.SDK.10): another version is another app;
           - this bucket's own manifests, unless the package has commands or an
             entry in $OtherInstallNames: the rest are links to a bundle, whose
-            packages are checked one by one, or only change settings.
+            packages are checked one by one, or only change settings. Aspire
+            is such a link even though it names the command of one of them.
     #>
     [OutputType([bool])]
     param([Parameter(Mandatory)][object]$Package)
     if ($Package.CustomInstallScript -or [string]$Package.Installer -in '', 'custom') { return $false }
     if ($Package.Installer -eq 'winget' -and [string]$Package.Id -match '\.\d+$') { return $false }
+    if ($Package.Id -eq 'MarkMichaelis/Aspire') { return $false }
     if ((Get-PickerLinkTarget -Package $Package) -and -not $script:OtherInstallNames.ContainsKey([string]$Package.Name) -and
         @($Package.CliCommands | Where-Object { $_ }).Count -eq 0) { return $false }
     $true

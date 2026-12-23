@@ -120,7 +120,8 @@ function Split-InstallPlanByElevation {
         An app installed another way (#699) needs no admin: nothing will be
         installed. It stays in this window, whose account also sees its own
         per-user apps; the elevated child may run as another account. -App
-        (Get-InstalledAppRow) and -EngineRoot feed that check.
+        (Get-InstalledAppRow) and -EngineRoot feed that check;
+        -InstalledManifest names the bare manifests it holds for.
 
         Returns:
           Admin   - Entries (BundlePath, Bundle, Names, Skip), First and
@@ -133,6 +134,7 @@ function Split-InstallPlanByElevation {
         [object[]]$Entry = @(),
         [string[]]$Manifest = @(),
         [string[]]$First = @(),
+        [string[]]$InstalledManifest = @(),
         [AllowNull()][AllowEmptyCollection()][object[]]$App,
         [AllowNull()][hashtable]$EngineRoot
     )
@@ -166,9 +168,10 @@ function Split-InstallPlanByElevation {
         foreach ($p in $ordered) { $byName[$p.Name] = $p }
         $admin = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $queue = [System.Collections.Generic.Queue[string]]::new()
-        foreach ($p in $ordered) { if ((Test-PackageNeedsAdmin -Package $p) -and -not (Find-OtherInstall -Package $p -App $App -EngineRoot $EngineRoot)) { $queue.Enqueue($p.Name) } }
+        foreach ($p in $ordered) { if (Test-PackageNeedsAdmin -Package $p) { $queue.Enqueue($p.Name) } }
         while ($queue.Count -gt 0) {
             $cur = $queue.Dequeue()
+            if ($admin.Contains($cur) -or (Find-OtherInstall -Package $byName[$cur] -App $App -EngineRoot $EngineRoot)) { continue }
             if (-not $admin.Add($cur)) { continue }
             foreach ($dep in @($byName[$cur].DependsOn)) {
                 if ($dep -and $byName.ContainsKey($dep)) { $queue.Enqueue($dep) }
@@ -199,6 +202,8 @@ function Split-InstallPlanByElevation {
 
     $manifests = @($Manifest | Where-Object { $_ })
     $total += $manifests.Count
+    $inPlace = @($manifests | Where-Object { $InstalledManifest -contains $_ })
+    $manifests = @($manifests | Where-Object { $InstalledManifest -notcontains $_ })
     foreach ($m in $manifests) { $labels.Add($m) }
 
     [pscustomobject]@{
@@ -210,7 +215,7 @@ function Split-InstallPlanByElevation {
         }
         User = [pscustomobject]@{
             Entries   = $userEntries.ToArray()
-            Manifests = @()
+            Manifests = $inPlace
         }
         Total = $total
     }

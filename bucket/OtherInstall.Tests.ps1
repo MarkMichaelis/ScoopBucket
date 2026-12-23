@@ -29,6 +29,8 @@ Describe 'Get-OtherInstall (#699)' -Tag 'Light', 'Module' {
         @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'SPOTIFY 1.2.50.335' }
         @{ Package = 'Zoom'; Installer = 'scoop'; Id = 'extras/zoom'; Listed = 'Zoom Workplace (64-bit)' }
         @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'Spotify - Music and Podcasts' }
+        @{ Package = 'TotalCommander'; Installer = 'winget'; Id = 'Ghisler.TotalCommander'; Listed = 'Total Commander 64+32-bit (Remove or Repair)' }
+        @{ Package = 'Microsoft 365 Apps for Enterprise'; Installer = 'choco'; Id = 'Office365ProPlus'; Listed = 'Microsoft 365 Apps para Grandes Empresas - pt-pt' }
         @{ Package = '7-Zip'; Installer = 'winget'; Id = '7Zip.7Zip'; Listed = '7-Zip 24.08 (x64)' }
         @{ Package = 'Beyond Compare'; Installer = 'scoop'; Id = 'extras/beyondcompare'; Listed = 'Beyond Compare 5.1.2' }
         @{ Package = 'calibre'; Installer = 'winget'; Id = 'calibre.calibre'; Listed = 'calibre 64bit' }
@@ -54,7 +56,8 @@ Describe 'Get-OtherInstall (#699)' -Tag 'Light', 'Module' {
         # Website shortcuts from a browser.
         @{ Package = 'Notion'; Installer = 'winget'; Id = 'Notion.Notion'; Listed = 'Notion'; ListedId = 'MSIX\www.notion.so-6F2A1B3C_1.0.0.0_neutral__abc' }
         @{ Package = 'Zoom'; Installer = 'scoop'; Id = 'extras/zoom'; Listed = 'Zoom'; ListedId = 'MSIX\app.zoom.us-6F2A1B3C_1.0.0.0_neutral__abc' }
-        @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'Spotify'; ListedId = 'ARP\User\X64\pjibgclleladliembfgfagdaldikeohf' }
+        @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'Spotify'; ListedId = 'ARP\User\X64\5e8d0ca0bbd1cbbaa6e3bd24f19c07aa' }
+        @{ Package = 'Aspire'; Installer = 'scoop'; Id = 'MarkMichaelis/Aspire'; Listed = 'Aspire'; ListedId = 'X' }
         # Another version line is another app.
         @{ Package = 'Python'; Installer = 'winget'; Id = 'Python.Python.3.14'; Listed = 'Python 3.12.4 (64-bit)'; ListedId = 'X' }
         # A link to a bundle of settings and other packages.
@@ -173,6 +176,32 @@ Describe 'No route installs a second copy (#699)' -Tag 'Light', 'Module' {
             $script:spotify, [Package]@{ Name = 'Notion'; Installer = 'winget'; Id = 'Notion.Notion' }) $script:Roots
         $split.Admin.Labels | Should -Be 'Notion'
         $split.User.Entries.Names | Should -Be 'Spotify'
+    }
+
+    It 'keeps an app that is already here out of the admin batch when an admin package needs it' {
+        $split = & $script:M { param($p, $r) Split-InstallPlanByElevation -EngineRoot $r -App @(@{ Name = 'Spotify'; Id = 'X' }) -Entry @(
+                [pscustomobject]@{ BundlePath = 'T.ps1'; Bundle = 'T'; Names = @('Notion'); Skip = @(); Packages = $p }) } @(
+            $script:spotify, [Package]@{ Name = 'Notion'; Installer = 'winget'; Id = 'Notion.Notion'; DependsOn = @('Spotify') }) $script:Roots
+        $split.Admin.Labels | Should -Be 'Notion'
+        $split.Admin.Entries.Skip | Should -Be 'Spotify'
+    }
+
+    It 'keeps a bare manifest that is already here out of the admin batch' {
+        $split = & $script:M { Split-InstallPlanByElevation -Manifest 'GeoSetter', 'Other' -InstalledManifest 'GeoSetter' }
+        $split.Admin.Labels | Should -Be 'Other'
+        $split.User.Manifests | Should -Be 'GeoSetter'
+    }
+
+    It 'asks Chocolatey <Version> in the words it accepts' -ForEach @(
+        @{ Version = '2.2.2'; Expected = $null }
+        @{ Version = '1.4.0'; Expected = '--local-only' }
+    ) {
+        Mock -ModuleName MarkMichaelis.ScoopBucket choco { $Version }
+        & $script:M { Get-ChocoLocalOnlyArgument } | Should -Be $Expected
+    }
+
+    It 'previews an update of an app its engine does not have as installed another way' {
+        (Invoke-PackageUpdate -Packages $script:spotify -Bundle 'T' -SkipCompletion -DryRun 6>$null).Status | Should -Be 'AlreadyInstalled'
     }
 
     It 'the list asks the declared engine before it locks a row' {

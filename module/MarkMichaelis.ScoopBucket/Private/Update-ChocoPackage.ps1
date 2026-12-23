@@ -27,7 +27,8 @@ function Update-ChocoPackage {
 
     if (-not $WhatIf) {
         try {
-            $listOut = & choco list $id --local-only --no-progress 2>$null
+            $local = @(Get-ChocoLocalOnlyArgument)
+            $listOut = & choco list $id @local --no-progress 2>$null
             if (-not ($listOut | Where-Object { $_ -match "^\s*$([regex]::Escape($id))\s" })) {
                 return @{ State = 'NotInstalled'; Reason = "choco list $id returned no row." }
             }
