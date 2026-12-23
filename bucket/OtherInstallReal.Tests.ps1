@@ -22,7 +22,7 @@ Describe 'Install-Package does not install an app twice (#699)' -Tag 'Install' -
             $null = winget list --id $Id --exact --source winget --accept-source-agreements --disable-interactivity 2>&1
             $LASTEXITCODE -eq 0
         }
-        $script:inScoop = { param($App) [bool]((scoop list $App 6>$null | Out-String) -match "(?im)^\s*$App\s+\S+") }
+        $script:inScoop = { param($App) (scoop list $App 6>$null).Name -contains $App }
         $output = winget install --id Zoom.Zoom --exact --source winget --scope machine --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1
         if (-not (& $script:inWinget 'Zoom.Zoom')) { throw "Setup could not install Zoom: $($output -join "`n")" }
         $output = scoop install main/fzf *>&1

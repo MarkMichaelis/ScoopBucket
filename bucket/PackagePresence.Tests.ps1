@@ -44,7 +44,7 @@ Describe 'Get-PackagePresence (#454)' -Tag 'Light', 'Module' {
 
     Context 'scoop' {
         It 'reports installed when scoop list returns a row for the app, ignoring the bucket prefix' {
-            Mock -ModuleName MarkMichaelis.ScoopBucket scoop { "Name    Version`n----    -------`nripgrep 14.1.0" }
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop { [pscustomobject]@{ Name = 'ripgrep'; Version = '14.1.0' } }
             $r = & $script:Probe -Package ([Package]@{ Name = 'rg'; Installer = 'scoop'; Id = 'main/ripgrep' })
             $r.Present | Should -BeTrue
         }
@@ -52,7 +52,7 @@ Describe 'Get-PackagePresence (#454)' -Tag 'Light', 'Module' {
         It 'keeps scoop list''s "Installed apps matching" header off the host (#672)' {
             Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
                 Write-Host "Installed apps matching 'ripgrep':"
-                "Name    Version`n----    -------`nripgrep 14.1.0"
+                [pscustomobject]@{ Name = 'ripgrep'; Version = '14.1.0' }
             }
             # 6>&1 folds anything written to the host into the output.
             $out = @(& $script:Probe -Package ([Package]@{ Name = 'rg'; Installer = 'scoop'; Id = 'main/ripgrep' }) 6>&1)

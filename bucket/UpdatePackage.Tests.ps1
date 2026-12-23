@@ -174,7 +174,7 @@ Describe 'Update engine dispatchers' -Tag 'Light','Module' {
             # `scoop` wrapper; the mutating `scoop update` goes out of process
             # via Invoke-ScoopCommand (#451), so capture it there.
             Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
-                if ($args[0] -eq 'list') { return "ripgrep 13.0.0" }
+                if ($args[0] -eq 'list') { return [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
                 $global:LASTEXITCODE = 0
                 return ''
             }
@@ -203,7 +203,7 @@ Describe 'Update engine dispatchers' -Tag 'Light','Module' {
 
         It 'maps "latest version" output to AlreadyLatest' {
             Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
-                if ($args[0] -eq 'list') { return "ripgrep 13.0.0" }
+                if ($args[0] -eq 'list') { return [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
                 $global:LASTEXITCODE = 0
                 return ''
             }
@@ -860,7 +860,7 @@ Describe 'Update engines hide installer output by default (#276)' -Tag 'Light','
         InModuleScope MarkMichaelis.ScoopBucket {
             Mock Get-Command { $true } -ParameterFilter { $Name -eq 'scoop' }
             function scoop {
-                'ripgrep 14.0.0'; $global:LASTEXITCODE = 0
+                [pscustomobject]@{ Name = 'ripgrep'; Version = '14.0.0' }; $global:LASTEXITCODE = 0
             }
             function Invoke-ScoopCommand {
                 'ripgrep: 14.0.0 (latest version)'; $global:LASTEXITCODE = 0
@@ -881,7 +881,7 @@ Describe 'Update engines hide installer output by default (#276)' -Tag 'Light','
         InModuleScope MarkMichaelis.ScoopBucket {
             Mock Get-Command { $true } -ParameterFilter { $Name -eq 'scoop' }
             function scoop {
-                'ripgrep 14.0.0'; $global:LASTEXITCODE = 0
+                [pscustomobject]@{ Name = 'ripgrep'; Version = '14.0.0' }; $global:LASTEXITCODE = 0
             }
             function Invoke-ScoopCommand {
                 'Could not download manifest'; $global:LASTEXITCODE = 1

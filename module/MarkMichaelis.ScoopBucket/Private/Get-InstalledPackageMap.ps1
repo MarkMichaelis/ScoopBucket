@@ -52,10 +52,9 @@ function Get-InstalledPackageMap {
     # installed another way (#625).
     $bulk = @(@('winget') + @($wanted | Where-Object { $_ -in 'choco', 'dotnetTool' }))
     if ($bulk) { try { $index = Get-PackageUpdateIndex -Installers $bulk } catch { Write-Verbose "Get-InstalledPackageMap: $($_.Exception.Message)" } }
-    $scoopList = $null
+    $scoopApps = $null
     if ('scoop' -in $wanted -and (Get-Command scoop -ErrorAction SilentlyContinue)) {
-        # 6>$null: scoop prints an "Installed apps:" banner to the host.
-        try { $scoopList = & scoop list 2>$null 6>$null | Out-String } catch { $scoopList = $null }
+        try { $scoopApps = @(Get-ScoopInstalledAppName) } catch { $scoopApps = $null }
     }
     $npmList = $null
     if ('npmGlobal' -in $wanted -and (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
@@ -76,9 +75,9 @@ function Get-InstalledPackageMap {
                 # bootstraps did, #559): choco.exe on PATH is what counts, not
                 # the module's always-present `choco` wrapper function (#624).
                 if ($n.Kind -eq 'Manifest' -and $n.Name -eq 'Chocolatey') { Test-ChocolateyAvailable; break }
-                if ($null -eq $scoopList) { $null; break }
+                if ($null -eq $scoopApps) { $null; break }
                 $app = if ($n.Kind -eq 'Manifest') { $n.Name } else { ($n.Package.Id -split '/')[-1] }
-                $scoopList -match "(?im)^\s*$([regex]::Escape($app))\s+\S+"
+                $scoopApps -contains $app
             }
             'npmGlobal' {
                 if ($null -eq $npmList) { $false; break }

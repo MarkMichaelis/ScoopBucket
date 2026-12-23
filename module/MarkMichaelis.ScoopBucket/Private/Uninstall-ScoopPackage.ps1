@@ -21,8 +21,7 @@ function Uninstall-ScoopPackage {
 
     if (-not $WhatIf) {
         try {
-            $listOut = & scoop list $appName 2>$null 6>$null | Out-String
-            if ($listOut -notmatch "(?im)^\s*$([regex]::Escape($appName))\s+\S+") {
+            if (-not (Get-ScoopInstalledAppName -AppName $appName)) {
                 return @{ State = 'NotInstalled'; Reason = "scoop list $appName returned no row." }
             }
         } catch {

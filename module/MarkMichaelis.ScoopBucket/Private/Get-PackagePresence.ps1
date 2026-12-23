@@ -52,13 +52,10 @@ function Get-PackagePresence {
                 return @{ Present = [bool]$probe.Installed; Reason = $probe.Reason }
             }
             'scoop' {
-                # Keyed by app name, without the bucket prefix. Stays in-process:
-                # `scoop list` is read-only and cannot run a manifest script, so
-                # it cannot trigger the #451 session-state teardown.
+                # Keyed by app name, without the bucket prefix.
                 $bucket, $appName = $id -split '/', 2
                 if (-not $appName) { $appName = $bucket }
-                $listOut = & scoop list $appName 2>$null 6>$null | Out-String
-                if ($listOut -match "(?im)^\s*$([regex]::Escape($appName))\s+\S+") {
+                if (Get-ScoopInstalledAppName -AppName $appName) {
                     return @{ Present = $true; Reason = "scoop list $appName returned a row." }
                 }
                 return @{ Present = $false; Reason = "scoop list $appName returned no row." }
