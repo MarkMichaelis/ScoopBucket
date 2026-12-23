@@ -228,6 +228,18 @@ step. A name that is found never causes a refresh.
 - `-DryRun` never refreshes, and neither does a bucket folder that Scoop does
   not manage, such as a repository checkout.
 
+#### When the buckets cannot be refreshed
+
+`Update-Package` refreshes the buckets before it looks for newer versions, and
+warns when that did not work, naming the buckets that were left behind (#703).
+It then continues with the definitions it has.
+
+- When Scoop is machine-wide (`C:\ProgramData\scoop`), a normal window asks
+  first, because the refresh needs admin (one Windows prompt).
+- A session that cannot answer, or `-Confirm:$false`, does not refresh and
+  warns instead.
+- `-SkipBucketRefresh` and `-DryRun` neither refresh nor warn.
+
 #### Make the module available on any machine (opt-in)
 
 The bare `Install-Package <name>` wrapper only wins the name clash with

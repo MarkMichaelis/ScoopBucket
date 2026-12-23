@@ -1,4 +1,5 @@
-# Install-Package's one refresh of the bucket when it cannot find a name (#684).
+# Refreshing the bucket: once when Install-Package cannot find a name (#684), and
+# before Update-Package looks for newer versions (#703).
 #
 # The local clone may be older than the package. `scoop update` fixes that, but
 # two things get in the way:
@@ -166,6 +167,90 @@ function Invoke-ElevatedBucketRefresh {
     }
 }
 
+function Get-ScoopBucketClones {
+    <#
+    .SYNOPSIS
+        Every bucket clone `scoop update` pulls (<scoopRoot>\buckets\<name>).
+    #>
+    [OutputType([string])]
+    param()
+    $root = try { Resolve-ScoopRoot } catch { $null }
+    if (-not $root) { return }
+    $buckets = Join-Path $root 'buckets'
+    if (-not (Test-Path -LiteralPath $buckets)) { return }
+    Get-ChildItem -LiteralPath $buckets -Directory |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') } |
+        ForEach-Object FullName
+}
+
+function Invoke-BucketRefresh {
+    <#
+    .SYNOPSIS
+        Run `scoop update` once, elevated when this window cannot write to the
+        clones, and check that these clones really were updated.
+    .DESCRIPTION
+        Shared by Install-Package (#684) and Update-Package (#703). Asks before
+        it elevates, and never asks when nobody can answer.
+    .OUTPUTS
+        PSCustomObject with State, Reason, Elevated and Stale (the clones left
+        behind). State is one of:
+          Refreshed  every clone is current
+          Stale      scoop reported no error, but the clones in Stale are old
+          Failed     the refresh failed; Reason says why
+          Declined   the user answered no
+          CannotAsk  it needs admin and nobody can answer
+          Skipped    there is no scoop
+    #>
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Clone,
+        [Parameter(Mandatory)][string]$Question,
+        # Do not ask (-Confirm:$false): a refresh that needs admin is not run.
+        [switch]$NoPrompt
+    )
+
+    $needsAdmin = $false
+    $result = {
+        param([string]$State, [string]$Reason, [string[]]$Stale = @())
+        [pscustomobject]@{ State = $State; Reason = $Reason; Elevated = $needsAdmin; Stale = $Stale }
+    }
+
+    if ($Clone.Count -gt 0) {
+        $context = Get-ElevationContext
+        $scoopApp = Join-Path (Resolve-ScoopRoot) 'apps\scoop\current'
+        $needsAdmin = -not $context.Elevated -and
+            @(@($scoopApp) + $Clone | Where-Object { -not (Test-GitCloneWritable -Path $_) }).Count -gt 0
+    }
+    if ($needsAdmin) {
+        if ($NoPrompt -or $context.Ssh -or -not $context.Interactive) { return & $result 'CannotAsk' }
+        try {
+            $answer = [string](Read-Host $Question)
+        } catch [System.Management.Automation.PipelineStoppedException] {
+            throw
+        } catch {
+            return & $result 'CannotAsk'
+        }
+        if ($answer -notmatch '^\s*(y(es)?)?\s*$') { return & $result 'Declined' }
+    }
+
+    $before = @{}
+    foreach ($path in $Clone) { $before[$path] = Get-CloneFetchTime -Path $path }
+    try {
+        $refresh = if ($needsAdmin) { Invoke-ElevatedBucketRefresh -Context $context } else { Update-ScoopBucket }
+    } catch [System.Management.Automation.PipelineStoppedException] {
+        throw
+    } catch {
+        $refresh = @{ State = 'Failed'; Reason = $_.Exception.Message }
+    } finally {
+        # Close the live status bar before the prompts and messages that follow.
+        Write-UpdateStatus -Completed
+    }
+    if ($refresh.State -ne 'Refreshed') { return & $result $refresh.State $refresh.Reason }
+
+    $stale = @($Clone | Where-Object { -not (Test-CloneUpdated -Path $_ -Since $before[$_]) })
+    & $result $(if ($stale.Count) { 'Stale' } else { 'Refreshed' }) $refresh.Reason $stale
+}
+
 function Update-BucketForMissingPackage {
     <#
     .SYNOPSIS
@@ -190,43 +275,42 @@ function Update-BucketForMissingPackage {
     }
 
     Write-Host "Not in the local copy of the bucket: $($Name -join ', ')."
-    $context = Get-ElevationContext
-    $scoopApp = Join-Path (Resolve-ScoopRoot) 'apps\scoop\current'
-    $needsAdmin = -not $context.Elevated -and
-        -not ((Test-GitCloneWritable -Path $scoopApp) -and (Test-GitCloneWritable -Path $clone))
-
-    $cannotAsk = "The local copy of the bucket may be out of date, and refreshing it needs admin. Run 'scoop update' in an elevated window, then try again."
-    if ($needsAdmin -and ($context.Ssh -or -not $context.Interactive)) { return & $result $false $cannotAsk }
-    if ($needsAdmin) {
-        try {
-            $answer = [string](Read-Host 'It may be out of date. Refresh it as admin and look again (one Windows prompt)? [Y/n]')
-        } catch [System.Management.Automation.PipelineStoppedException] {
-            throw
-        } catch {
-            return & $result $false $cannotAsk
+    $refresh = Invoke-BucketRefresh -Clone $clone -Question 'It may be out of date. Refresh it as admin and look again (one Windows prompt)? [Y/n]'
+    switch ($refresh.State) {
+        'Refreshed' { return & $result $true 'The bucket was refreshed first, so check the spelling.' }
+        'Stale' {
+            $where = if ($refresh.Elevated) { 'there in an elevated window' } else { 'there' }
+            return & $result $true "Scoop ran its update, but the copy in '$clone' was not brought up to date, so it may be old. Run 'git pull' $where to see why.$($refresh.Reason)"
         }
-        if ($answer -and $answer -notmatch '^\s*(y(es)?)?\s*$') {
-            return & $result $false 'The bucket was not refreshed, so the local copy may be out of date.'
-        }
+        'CannotAsk' { return & $result $false "The local copy of the bucket may be out of date, and refreshing it needs admin. Run 'scoop update' in an elevated window, then try again." }
+        'Declined' { return & $result $false 'The bucket was not refreshed, so the local copy may be out of date.' }
+        default { return & $result $false "Refreshing the bucket failed, so the local copy may be out of date: $($refresh.Reason)" }
     }
+}
 
-    $before = Get-CloneFetchTime -Path $clone
-    try {
-        $refresh = if ($needsAdmin) { Invoke-ElevatedBucketRefresh -Context $context } else { Update-ScoopBucket }
-    } catch [System.Management.Automation.PipelineStoppedException] {
-        throw
-    } catch {
-        $refresh = @{ State = 'Failed'; Reason = $_.Exception.Message }
-    } finally {
-        # Close the live status bar before the prompts and errors that follow.
-        Write-UpdateStatus -Completed
+function Update-BucketForPackageUpdate {
+    <#
+    .SYNOPSIS
+        Refresh every bucket before Update-Package looks for newer versions,
+        and warn when that did not work (#703): the updates that follow then
+        compare against old package definitions.
+    #>
+    [OutputType([void])]
+    param([switch]$NoPrompt)
+
+    $refresh = Invoke-BucketRefresh -Clone @(Get-ScoopBucketClones) -NoPrompt:$NoPrompt `
+        -Question 'Checking for new versions needs admin on this PC (one Windows prompt). Refresh the buckets now? [Y/n]'
+    $where = if ($refresh.Elevated) { ' in an elevated window' } else { '' }
+    $problem = switch ($refresh.State) {
+        'Stale' {
+            $names = @($refresh.Stale | ForEach-Object { Split-Path -Leaf $_ }) -join ', '
+            "scoop did not bring these buckets up to date: $names. To see why, run 'git pull'$where in $($refresh.Stale -join ' and ').$($refresh.Reason)"
+        }
+        'CannotAsk' { "the bucket refresh needs admin and was not run. Run 'scoop update' in an elevated window, then try again." }
+        'Declined' { 'the bucket refresh was not run.' }
+        'Failed' { "the bucket refresh failed ($($refresh.Reason))." }
     }
-    if ($refresh.State -ne 'Refreshed') {
-        return & $result $false "Refreshing the bucket failed, so the local copy may be out of date: $($refresh.Reason)"
+    if ($problem) {
+        Write-Warning "Update-Package: $problem Newer versions may be missed, and an update may use an old package definition."
     }
-    if (-not (Test-CloneUpdated -Path $clone -Since $before)) {
-        $where = if ($needsAdmin) { 'there in an elevated window' } else { 'there' }
-        return & $result $true "Scoop ran its update, but the copy in '$clone' was not brought up to date, so it may be old. Run 'git pull' $where to see why.$($refresh.Reason)"
-    }
-    & $result $true 'The bucket was refreshed first, so check the spelling.'
 }

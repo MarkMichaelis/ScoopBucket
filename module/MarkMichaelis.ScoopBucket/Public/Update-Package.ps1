@@ -57,6 +57,9 @@ function Update-Package {
         scoop bucket clones under ~/scoop/buckets/<name> are refreshed
         once (`scoop update` with no args) so that per-app updates see
         the latest manifests rather than a stale local mirror. See #267.
+        When Scoop is machine-wide, a normal window asks first, because the
+        refresh needs admin. A refresh that did not happen, or that left a
+        bucket behind, is a warning, and the updates continue (#703).
         Suppress with -SkipBucketRefresh.
 
     .PARAMETER Name
@@ -326,10 +329,7 @@ function Update-Package {
             }
         }
         if ($scoopInScope) {
-            $refresh = Update-ScoopBucket
-            if ($refresh.State -eq 'Failed') {
-                Write-Warning "Update-Package: scoop bucket refresh failed ($($refresh.Reason)); per-app updates may use stale manifests."
-            }
+            Update-BucketForPackageUpdate -NoPrompt:($ConfirmPreference -eq 'None')
         }
     }
 

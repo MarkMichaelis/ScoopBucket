@@ -1013,6 +1013,8 @@ Describe 'Update-Package dispatcher' -Tag 'Light','Module' {
         BeforeEach {
             Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-PackageUpdate { }
             Mock -ModuleName MarkMichaelis.ScoopBucket Update-ScoopBucket { return @{ State = 'Refreshed'; Reason = $null } }
+            # Never the clones of the machine that runs the tests.
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-ScoopBucketClones { }
             Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-BucketPath { return $null }
         }
 
