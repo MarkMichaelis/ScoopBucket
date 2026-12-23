@@ -234,10 +234,11 @@ Describe 'The picker shows the owner''s outline (#563)' -Tag 'Light', 'Picker' {
         It 'lists Node.js once, in Developer Base Packages' {
             @(Get-AllNames | Where-Object { $_ -eq 'Node.js' }).Count | Should -Be 1
             $s = & $script:NewState
-            $s.TopGroups[$script:NodeId] | Should -Be @('Developer Base Packages')
             $s.Filter = 'Node.js'
             $rows = & $script:M { param($s) Get-PickerRows -State $s } $s
-            @($rows | Where-Object { $_.Node.Name -eq 'Node.js' }).Count | Should -Be 1
+            $found = @($rows | Where-Object { $_.Node.Name -eq 'Node.js' })
+            $found.Count | Should -Be 1
+            $found[0].Parent | Should -Be '/bundle:DeveloperBasePackages'
         }
 
         It 'still installs both with MCP Server Configuration, and names them in the review' {
