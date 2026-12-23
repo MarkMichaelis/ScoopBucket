@@ -74,7 +74,9 @@
         'Install-FeedPSModule',
         'Set-FeedPSModuleProfile',
         'Test-FeedPSModulePackage',
-        'Register-FeedPSModuleUpdateTask'
+        'Register-FeedPSModuleUpdateTask',
+        'Install-IntelliSdlcUpdater',
+        'Test-IntelliSdlcUpdaterPackage'
     )
     CmdletsToExport   = @()
     VariablesToExport = @()

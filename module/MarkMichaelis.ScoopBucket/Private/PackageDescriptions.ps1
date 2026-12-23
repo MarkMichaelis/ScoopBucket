@@ -69,6 +69,7 @@ $script:PackageDescriptions = @{
     'ChatGPT'                          = 'OpenAI''s ChatGPT desktop app.'
     'Claude Code CLI'                  = 'Anthropic''s Claude Code: an AI coding agent for the terminal.'
     'Claude Desktop'                   = 'Anthropic''s Claude desktop app.'
+    'IntelliSDLC.ai'                   = 'Keeps the shared IntelliSDLC.ai working rules for AI coding agents current on this PC.'
     'Codex CLI'                        = 'OpenAI''s Codex: an AI coding agent for the terminal.'
     'Gemini'                           = 'Google''s Gemini desktop app.'
     'Grok Bot'                         = 'xAI''s Grok desktop agent app (needs a paid Grok plan).'

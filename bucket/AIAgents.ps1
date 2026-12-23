@@ -320,6 +320,17 @@ Register-ArgumentCompleter -Native -CommandName claude -ScriptBlock {
         }
     }
     [Package]@{
+        Name        = 'IntelliSDLC.ai'
+        Installer   = 'custom'
+        Scope       = 'user'
+        DependsOn   = @('Claude Code CLI')
+        CISkip      = 'Per-user: needs an account that is signed in on the desktop, and changes its Claude Code settings.'
+        Notes       = 'Installs the IntelliSDLC.ai machine updater (github.com/IntelliTect-Samples/IntelliSDLC.ai), a per-user scheduled task that keeps the shared working rules for AI coding agents current. Only installs it; afterwards the updater keeps itself current. Runs as the signed-in user, never elevated. Skips with a warning when git, PowerShell 7.5 or Claude Code is missing, or under SYSTEM (#715).'
+        UpdateMode  = 'Reinstall'  # rerun the install; it does nothing once the updater is there.
+        CustomInstallScript = { Install-IntelliSdlcUpdater }
+        VerifyScript        = { Test-IntelliSdlcUpdaterPackage }
+    }
+    [Package]@{
         Name        = 'Codex CLI'
         # #553: declared under winget, the engine that installs codex.exe (a
         # portable zip, so the #547 set-aside lets it upgrade while codex runs),
