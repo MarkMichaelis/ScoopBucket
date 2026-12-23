@@ -4,7 +4,7 @@
 # R in the package list marks an installed app for removal (#697). Nothing here
 # uninstalls anything: the engines are mocked, or the run is -DryRun.
 #
-# Fixture: Main.ps1 at the bucket root, and four bare manifests in main\ that
+# Fixture: Main.ps1 at the bucket root, and five bare manifests in main\ that
 # differ in whether scoop can undo them.
 #   runtime   winget            tool      npm, DependsOn runtime
 #   suite     winget, Companions addin    addin     npm, DependsOn suite
@@ -47,6 +47,8 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'Main'
     & $manifest (Join-Path $folder 'OneWay.json') @{ installer = $script }
     & $manifest (Join-Path $folder 'Portable.json') @{ bin = 'x.exe' }
     & $manifest (Join-Path $folder 'OpenSSHServer.json') @{ installer = $script; uninstaller = $script }
+
+    & $manifest (Join-Path $folder 'NeedsSsh.json') @{ installer = $script; depends = @('OpenSSHServer') }
 
     $script:catalog = & $script:M { param($b) Get-PackageCatalog -BucketPath $b } $script:bucket
     $script:allInstalled = @{
@@ -171,7 +173,25 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
         $null = Send-Key $script:state R 'r' -On 'runtime'
         $null = Send-Key $script:state Spacebar -On 'tool'
         $script:state.Removed.Count | Should -Be 0
-        $script:state.Message | Should -Match 'runtime stays'
+        $script:state.Message | Should -Match 'Not removing runtime:'
+    }
+
+    It 'never removes what scoop installs for a checked manifest (depends), whichever key comes first' {
+        $null = Send-Key $script:state R 'r' -On 'OpenSSHServer'
+        $null = Send-Key $script:state Spacebar -On 'NeedsSsh'
+        $script:state.Removed.Count | Should -Be 0
+        $script:state.Message | Should -Match 'Not removing OpenSSHServer:'
+        $null = Send-Key $script:state R 'r' -On 'OpenSSHServer'
+        $script:state.Removed.Count | Should -Be 0
+        $script:state.Message | Should -Match 'Uncheck NeedsSsh first'
+    }
+
+    It 'names every mark that one check takes off' {
+        $null = Send-Key $script:state R 'r' -On 'runtime'
+        $null = Send-Key $script:state R 'r' -On 'suite'
+        $null = & $script:M { param($s) foreach ($n in 'tool', 'addin') { [void]$s.Selected.Add("npmGlobal|$n") }; Update-PickerRequired -State $s } $script:state
+        $script:state.Message | Should -Match 'runtime'
+        $script:state.Message | Should -Match 'suite'
     }
 
     It 'unchecks the companions of a marked app but does not remove them' {
@@ -237,6 +257,13 @@ Describe 'The review lists removals before anything is uninstalled (#697)' -Tag 
             $manifest = Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -Filter "$name.json"
             [bool]($declared -or $manifest) | Should -BeTrue -Because $name
         }
+    }
+
+    It 'warns about an installed manifest that depends on a removed one' {
+        $state = New-State ($script:allInstalled + @{ 'manifest|NeedsSsh' = $true })
+        $null = Send-Key $state R 'r' -On 'OpenSSHServer'
+        $null = Send-Key $state Enter
+        (Get-Screen $state).Text -join "`n" | Should -Match 'Still needed by NeedsSsh,'
     }
 
     It 'does not warn about an app that is removed too' {
@@ -357,6 +384,18 @@ Describe 'The removal batch (#697)' -Tag 'Light', 'Module' {
             $rows = @(Invoke-RemovalBatch -Batch $batch -SkipCompletion 6>$null)
             $rows.Name | Should -Be @('suite', 'Portable')
             $rows.Reason | Should -Be @('Test.Suite', 'MarkMichaelis/Portable user')
+        }
+    }
+
+    It 'uninstalls nothing for an empty list of names, and reports a name the bundle lacks' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Main = (Join-Path $script:bucket 'Main.ps1') } {
+            param($Main)
+            Mock Invoke-PackageUninstall { throw 'must not run' }
+            $batch = { param($names) [pscustomobject]@{ Entries = @([pscustomobject]@{ BundlePath = $Main; Bundle = 'Main'; Names = $names }); Manifests = @() } }
+            @(Invoke-RemovalBatch -Batch (& $batch @())).Count | Should -Be 0
+            $rows = @(Invoke-RemovalBatch -Batch (& $batch @('gone')))
+            $rows.Status | Should -Be @('Failed')
+            $rows.Name | Should -Be @('gone')
         }
     }
 

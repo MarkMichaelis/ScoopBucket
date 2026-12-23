@@ -64,14 +64,21 @@ function Invoke-RemovalBatch {
 
     $run = {
         param([object[]]$Packages, [string]$Bundle, [string[]]$Names)
+        # No names would mean the whole bundle to Invoke-PackageUninstall, and
+        # it says nothing about a name that it does not know.
+        $known = @($Names | Where-Object { $_ -and $Packages.Name -contains $_ })
+        foreach ($n in @($Names | Where-Object { $_ -and $known -notcontains $_ })) {
+            New-BundleDispatchFailure -Bundle $Bundle -Name $n -Operation 'Uninstall' -Message "bundle '$Bundle' does not declare it"
+        }
+        if ($known.Count -eq 0) { return }
         try {
             # Silent: the caller reports each Failed row as an error, once.
-            Invoke-PackageUninstall -Packages $Packages -Bundle $Bundle -Name $Names -DryRun:$DryRun -SkipCompletion:$SkipCompletion -ErrorAction SilentlyContinue |
+            Invoke-PackageUninstall -Packages $Packages -Bundle $Bundle -Name $known -DryRun:$DryRun -SkipCompletion:$SkipCompletion -ErrorAction SilentlyContinue |
                 ForEach-Object { if ($_ -and $_.GetType().Name -eq 'PackageResult') { $_ } else { $_ | Out-Host } }
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {
-            foreach ($n in $Names) { New-BundleDispatchFailure -Bundle $Bundle -Name $n -Operation 'Uninstall' -Message $_.Exception.Message }
+            foreach ($n in $known) { New-BundleDispatchFailure -Bundle $Bundle -Name $n -Operation 'Uninstall' -Message $_.Exception.Message }
         }
     }
     foreach ($e in @($Batch.Entries | Where-Object { $_ })) {

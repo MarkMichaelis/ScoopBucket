@@ -260,6 +260,7 @@ function Get-PackageCatalog {
             # own table comes first, then the manifest's description (#645).
             Description = Get-PackageDescription -Name $Package.Name -Fallback $(if ($own) { $own.Description } else { '' })
             Personal = [bool]($own -and $own.Personal)
+            Depends = @(if ($own) { $own.Depends })
             Removable = if ($own) { $own.Removable } elseif ($Package.Installer -eq 'custom') { [bool]$Package.CustomUninstallScript } else { $true }
             Kind = 'Package'; Name = $Package.Name; Key = "pkg:$Bundle/$($Package.Name)"
             Bundle = $Bundle; BundlePath = $info.BundlePath
@@ -304,7 +305,7 @@ function Get-PackageCatalog {
             Kind = 'Manifest'; Name = $Manifest.Name; Key = "manifest:$($Manifest.Name)"
             Identity = $identity; Default = $false; Folder = $Manifest.Folder
             Description = Get-PackageDescription -Name $Manifest.Name -Fallback $Manifest.Description; Personal = $Manifest.Personal
-            Removable = $Manifest.Removable
+            Removable = $Manifest.Removable; Depends = @($Manifest.Depends)
         }
     }
     function Get-BundleNode([string]$Name) {

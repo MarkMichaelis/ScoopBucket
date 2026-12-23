@@ -342,12 +342,43 @@ function Update-PickerRequired {
     }
     # Every change to the checks ends here, so an item is never installed and
     # uninstalled in one run (#697).
-    foreach ($id in @($State.Removed)) {
+    $stays = @(foreach ($id in @($State.Removed)) {
         if ($State.Selected.Contains($id)) { [void]$State.Removed.Remove($id) }
-        elseif ($State.Required.Contains($id)) {
+        elseif (Test-PickerNeeded -State $State -Identity $id) {
             [void]$State.Removed.Remove($id)
-            $State.Message = "$($State.Leaves[$id].Name) stays: something you checked needs it."
+            $State.Leaves[$id].Name
         }
+    })
+    if ($stays) { $State.Message = "Not removing $($stays -join ', '): something you checked needs it." }
+}
+
+function Test-PickerNeeded {
+    # Will this run install the item for something checked? Required covers
+    # what packages declare. Scoop itself also installs what a manifest lists
+    # under "depends" (SshOwnerAccess: OpenSSHServer).
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $queue = [System.Collections.Generic.Queue[string]]::new()
+    $queue.Enqueue($Identity)
+    while ($queue.Count -gt 0) {
+        $id = $queue.Dequeue()
+        if (-not $seen.Add($id)) { continue }
+        if ($State.Required.Contains($id) -or ($id -ne $Identity -and $State.Selected.Contains($id))) { return $true }
+        foreach ($by in (Get-PickerManifestDependents -State $State -Identity $id)) { $queue.Enqueue($by) }
+    }
+    $false
+}
+
+function Get-PickerManifestDependents {
+    # The items whose manifest lists this one under "depends".
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    $leaf = $State.Leaves[$Identity]
+    $name = if ($leaf.Kind -eq 'Manifest') { $leaf.Name } else { Get-PickerLinkTarget -Package $leaf.Package }
+    if (-not $name) { return }
+    # A dependency can name its bucket: 'MarkMichaelis/OpenSSHServer'.
+    foreach ($other in $State.Leaves.Values) {
+        if (@($other.Depends | Where-Object { $_ -and ($_ -split '/')[-1] -eq $name }).Count -gt 0) { $other.Identity }
     }
 }
 
@@ -363,6 +394,7 @@ function Get-PickerDependents {
             if (@($p.DependsOn | Where-Object { $names -contains $_ }).Count -gt 0) { [void]$found.Add((Get-PickerIdentity -Package $p -Bundle $name)) }
         }
     }
+    foreach ($by in (Get-PickerManifestDependents -State $State -Identity $Identity)) { [void]$found.Add($by) }
     @($found | Where-Object { $State.Leaves.ContainsKey($_) } | Sort-Object)
 }
 
@@ -393,7 +425,7 @@ function Switch-PickerRemoval {
     [void]$State.Selected.Remove($id)
     if ($State.Companions.ContainsKey($id)) { foreach ($c in $State.Companions[$id]) { [void]$State.Selected.Remove($c) } }
     Update-PickerRequired -State $State
-    if ($State.Required.Contains($id)) {
+    if (Test-PickerNeeded -State $State -Identity $id) {
         foreach ($b in $before) { [void]$State.Selected.Add($b) }
         Update-PickerRequired -State $State
         $by = @(Get-PickerDependents -State $State -Identity $id | Where-Object { $State.Selected.Contains($_) } | ForEach-Object { $State.Leaves[$_].Name })
