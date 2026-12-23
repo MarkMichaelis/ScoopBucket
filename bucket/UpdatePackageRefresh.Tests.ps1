@@ -81,6 +81,19 @@ Describe 'Update-Package reports a bucket refresh that failed (#703)' -Tag 'Ligh
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Read-Host -Times 0 -Exactly
     }
 
+    It 'does not count a folder whose .git is a file as a clone' {
+        Set-Content -LiteralPath (Join-Path $script:root 'buckets' 'plain' '.git') -Value 'gitdir: elsewhere'
+        Invoke-Update
+        $script:warnings | Should -BeNullOrEmpty
+    }
+
+    It 'warns that it could not check when no clone is found' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopRoot { throw 'no scoop root' }
+        $script:pull = @()
+        Invoke-Update
+        $script:warnings | Should -Match 'could not be checked'
+    }
+
     Context 'when a normal window cannot write to a clone' {
         BeforeEach {
             # Only one of them, so every clone has to be checked.

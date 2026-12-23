@@ -178,8 +178,10 @@ function Get-ScoopBucketClones {
     if (-not $root) { return }
     $buckets = Join-Path $root 'buckets'
     if (-not (Test-Path -LiteralPath $buckets)) { return }
-    Get-ChildItem -LiteralPath $buckets -Directory |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') } |
+    # A folder that cannot be listed must not end the update; the caller warns
+    # when it gets no clones. '.git' is a file in a git worktree: not a clone.
+    Get-ChildItem -LiteralPath $buckets -Directory -ErrorAction Ignore |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') -PathType Container } |
         ForEach-Object FullName
 }
 
@@ -298,7 +300,8 @@ function Update-BucketForPackageUpdate {
     [OutputType([void])]
     param([switch]$NoPrompt)
 
-    $refresh = Invoke-BucketRefresh -Clone @(Get-ScoopBucketClones) -NoPrompt:$NoPrompt `
+    $clones = @(Get-ScoopBucketClones)
+    $refresh = Invoke-BucketRefresh -Clone $clones -NoPrompt:$NoPrompt `
         -Question 'Checking for new versions needs admin on this PC (one Windows prompt). Refresh the buckets now? [Y/n]'
     $where = if ($refresh.Elevated) { ' in an elevated window' } else { '' }
     $problem = switch ($refresh.State) {
@@ -309,6 +312,9 @@ function Update-BucketForPackageUpdate {
         'CannotAsk' { "the bucket refresh needs admin and was not run. Run 'scoop update' in an elevated window, then try again." }
         'Declined' { 'the bucket refresh was not run.' }
         'Failed' { "the bucket refresh failed ($($refresh.Reason))." }
+        'Refreshed' {
+            if ($clones.Count -eq 0) { "scoop's bucket folders were not found, so the refresh could not be checked." }
+        }
     }
     if ($problem) {
         Write-Warning "Update-Package: $problem Newer versions may be missed, and an update may use an old package definition."
