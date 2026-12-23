@@ -202,13 +202,13 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
 )
 'Microsoft 365 Apps' = @(
     # Office and the Claude Office add-ins (#663). MicrosoftOffice365 shows the
-    # add-ins under Office; AIAgents shows them under Claude Desktop, with
+    # add-ins in a group beside Office (#695); AIAgents shows them under Claude Desktop, with
     # Office as the Excel/PowerPoint/Word add-in's dependency.
     [Package]@{
         Name      = 'Microsoft 365 Apps for Enterprise'
         Installer = 'choco'
         Id        = 'Office365ProPlus'
-        # The Claude add-ins are shown under Office and installed with it (#663).
+        # The Claude add-ins are installed with Office (#663).
         Companions = @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook')
         CISkip    = 'Requires GUI session and license activation (choco exit 17004); skipped in CI.'
         Notes     = 'Choco package is the only unattended path; winget Office IDs require an interactive sign-in. Re-confirmed in #465: winget does publish Microsoft.Office (16.0.20228.20124), but it is an Office Deployment Tool wrapper that needs configuration XML and tenant sign-in, so README rule 3 (last resort) is correctly invoked here. Deployment-specific -- do not reclassify without checking the tenant''s activation story.'
