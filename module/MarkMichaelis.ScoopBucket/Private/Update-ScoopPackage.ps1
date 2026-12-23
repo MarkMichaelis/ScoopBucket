@@ -51,6 +51,13 @@ function Update-ScoopPackage {
     $out = Invoke-ScoopCommand @updateArgs *>&1
     $exit = $LASTEXITCODE
     $joined = ($out | ForEach-Object { $_.ToString() }) -join "`n"
+    # An app installed for all users, in a folder of its own, is updated only
+    # with --global. Without it scoop does nothing, says so, and returns 0.
+    if ($joined -match 'Try again with the --global') {
+        $out = Invoke-ScoopCommand update --global $appName *>&1
+        $exit = $LASTEXITCODE
+        $joined = ($out | ForEach-Object { $_.ToString() }) -join "`n"
+    }
     # Mirror scoop's own output to the verbose stream only (hidden by default,
     # revealed by -Verbose) instead of the host — see #276.
     if ($joined) { Write-Verbose $joined }
@@ -61,6 +68,10 @@ function Update-ScoopPackage {
         # marker in its output. Surface that as AlreadyLatest.
         if ($joined -match '(?im)latest version|is already installed') {
             return @{ State = 'AlreadyLatest'; Reason = 'scoop reported already at latest version.' }
+        }
+        # Also 0 when scoop leaves a running app alone.
+        if ($joined -match 'Running process detected, skip updating') {
+            return @{ State = 'Failed'; Reason = "scoop did not update $appName because it is running. Close it and update again." }
         }
         return @{ State = 'Updated'; Reason = $null }
     }
