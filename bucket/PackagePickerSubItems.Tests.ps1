@@ -163,6 +163,22 @@ Describe 'An app listed in several places (#705)' -Tag 'Light', 'Module' {
         (& $script:line $width)[0] | Should -Match '\(also in First and 2 more\)$'
     }
 
+    It 'names each other place once, the least nested first' {
+        # x is in Top, twice in Top > Mid (once in other casing), and in Top >
+        # Mid > Low, so one place can lie on the way to another.
+        $app = { param($key, $id) [pscustomobject]@{ Kind = 'Package'; Name = $key; Key = $key; Identity = $id; Children = [System.Collections.Generic.List[object]]::new() } }
+        $group = { param($name, $children) [pscustomobject]@{ Kind = 'Group'; Name = $name; Key = $name; Children = [System.Collections.Generic.List[object]]@($children) } }
+        $low = & $group 'Low' @(& $app 'x4' 'winget|X')
+        $mid = & $group 'Mid' @($low, (& $app 'x2' 'winget|X'), (& $app 'x3' 'winget|x'))
+        $catalog = [pscustomobject]@{ Roots = @((& $group 'Top' @($mid, (& $app 'x1' 'winget|X'))), (& $group 'Side' @(& $app 'x5' 'winget|X'))) }
+        $alsoIn = & $script:M { param($c) Get-PickerAlsoIn -Catalog $c } $catalog
+        $alsoIn['/Top/x1'] | Should -Be @('Side', 'Mid')
+        $alsoIn['/Top/Mid/x2'] | Should -Be @('Top', 'Side', 'Low')
+        $alsoIn['/Top/Mid/x3'] | Should -Be @('Top', 'Side', 'Low')
+        $alsoIn['/Top/Mid/Low/x4'] | Should -Be @('Top', 'Side', 'Mid')
+        $alsoIn['/Side/x5'] | Should -Be @('Top')
+    }
+
     It 'has no note on an app listed once' {
         $script:state.AlsoIn.ContainsKey((Get-RowsOf $script:state 'Test.Agent')[0].Path) | Should -BeFalse
     }

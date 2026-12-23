@@ -354,8 +354,8 @@ function Get-PickerElsewhereReason {
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
     $leaf = $State.Leaves[$Identity]
     $engine = if ($leaf.Kind -eq 'Manifest') { 'scoop' } else { [string]$leaf.Package.Installer }
-    $by = switch ($engine) { 'scoop' { 'Scoop' } 'choco' { 'Chocolatey' } 'winget' { 'winget' } 'npm' { 'npm' } default { 'this list' } }
-    "Already on this PC, but $by did not install it, so this list cannot update or remove it."
+    $by = switch ($engine) { 'scoop' { 'Scoop' } 'choco' { 'Chocolatey' } 'winget' { 'winget' } 'npmGlobal' { 'npm' } 'dotnetTool' { 'dotnet' } default { 'this list' } }
+    "Not installed by $by, so this list cannot update or remove it."
 }
 
 function Test-PickerLocked {
@@ -743,7 +743,7 @@ function Switch-PickerNode {
         # A locked item (#649) cannot be checked, so Space on it does nothing.
         if (Test-PickerLocked -State $State -Identity $Node.Identity) { return }
         if (Test-PickerInstalledElsewhere -State $State -Identity $Node.Identity) {
-            $State.Message = "$($Node.Name) is already here, so it stays as it is."
+            $State.Message = "$($Node.Name) is here already; to switch, uninstall it."
             return
         }
         $on = -not $State.Selected.Contains($Node.Identity)
@@ -1133,8 +1133,8 @@ function Format-PickerScreen {
             # Too long for the row: a short note, and the bottom line has it all.
             if ($note -and ($text + $note).Length -gt $Width) {
                 if ($i -eq $State.Cursor) { $cutNote = "Also in $($alsoIn -join ', ')." }
-                $note = "  (also in $($alsoIn[0]) and $($alsoIn.Count - 1) more)"
-                if ($alsoIn.Count -eq 1 -or ($text + $note).Length -gt $Width) { $note = '  (duplicate)' }
+                if ($alsoIn.Count -gt 1) { $note = "  (also in $($alsoIn[0]) and $($alsoIn.Count - 1) more)" }
+                if (($text + $note).Length -gt $Width) { $note = '  (duplicate)' }
             }
             # The "also in" note is a side remark: dimmed, unless the cursor
             # row's highlight already draws the whole line in one color.
