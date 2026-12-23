@@ -204,7 +204,19 @@ Describe 'Ending the daily task ends its run (#713)' -Tag 'Light' {
     BeforeAll {
         $script:pwshExe = (Get-Process -Id $PID).Path
         $script:manifest = (Resolve-Path (Join-Path $PSScriptRoot '..\MarkMichaelis.ScoopBucket.psd1')).Path
-        function script:Start-Sleeper { Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -NoNewWindow -PassThru }
+        # Not Start-Process -NoNewWindow: in the full suite on Windows it failed
+        # with "The filename, directory name, or volume label syntax is
+        # incorrect". This names the working folder instead of inheriting it.
+        $script:startPwsh = {
+            param([string]$Exe, [string[]]$Argument)
+            $info = [Diagnostics.ProcessStartInfo]::new($Exe)
+            $info.UseShellExecute = $false
+            # PowerShell's own folder, so that no test folder stays in use.
+            $info.WorkingDirectory = $PSHOME
+            foreach ($a in $Argument) { $info.ArgumentList.Add($a) }
+            [Diagnostics.Process]::Start($info)
+        }
+        function script:Start-Sleeper { & $script:startPwsh $script:pwshExe '-NoProfile', '-Command', 'Start-Sleep -Seconds 600' }
         # Runs Invoke-FeedPSModuleDailyUpdate with an update that starts a
         # child process, writes its id to child.pid, then runs $Tail.
         function script:Start-Run([string]$Dir, [int]$LauncherId, [string]$Tail) {
@@ -219,7 +231,7 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
     function Save-FeedPSModuleLatestList { 'list.json' }
     function Install-FeedPSModule {
         param(`$ListPath)
-        `$child = Start-Process -FilePath '$script:pwshExe' -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -NoNewWindow -PassThru
+        `$child = & { $script:startPwsh } '$script:pwshExe' '-NoProfile', '-Command', 'Start-Sleep -Seconds 600'
         Set-Content -LiteralPath '$Dir/child.tmp' -Value `$child.Id
         Move-Item -LiteralPath '$Dir/child.tmp' -Destination '$Dir/child.pid'
         $Tail
@@ -227,7 +239,7 @@ exit (& (Get-Module MarkMichaelis.ScoopBucket) {
     Invoke-FeedPSModuleDailyUpdate -LogRoot '$Dir' -LaunchedBy `$launcher
 } `$launcher)
 "@
-            Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$Dir/run.ps1`"" -NoNewWindow -PassThru
+            & $script:startPwsh $script:pwshExe '-NoProfile', '-NonInteractive', '-File', "$Dir/run.ps1"
         }
         function script:Wait-Child([string]$Dir) {
             $deadline = (Get-Date).AddMinutes(3)
