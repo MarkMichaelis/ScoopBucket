@@ -222,6 +222,30 @@ Describe 'No route installs a second copy (#699)' -Tag 'Light', 'Module' {
     }
 }
 
+Describe 'A preview sees what scoop has (#699)' -Tag 'Light', 'Module' {
+    It 'reads scoop list, scoop status and the list''s own inventory for real' {
+        # Stands in for scoop, which prints blocks instead of a table when its
+        # layout is only previewed.
+        $seen = & $script:M {
+            function scoop {
+                if ($WhatIfPreference) { 'Name : spotify' }
+                elseif ($args[0] -eq 'status') { 'Name    Installed Version Latest Version Missing Dependencies Info'; 'spotify 1.0               1.1' }
+                else { 'spotify 1.0 extras' }
+            }
+            $spotify = [Package]@{ Name = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify' }
+            function Get-PickerSubItems { @() }
+            function Get-InstalledAppRow { }
+            function Get-EngineRootMap { $null }
+            $WhatIfPreference = $true
+            (Get-PackagePresence -Package $spotify).Present
+            (Get-PackageUpdateIndex -Installers 'scoop')['scoop'].ContainsKey('spotify')
+            $node = [pscustomobject]@{ Kind = 'Package'; Name = 'Spotify'; Key = 'k'; Identity = 'scoop|extras/spotify'; Package = $spotify; Bundle = 'T' }
+            (Get-InstalledPackageMap -Catalog @{ Roots = @($node); Bundles = @{}; Order = @() })['scoop|extras/spotify']
+        }
+        $seen | Should -Be @($true, $true, $true)
+    }
+}
+
 Describe 'A bare manifest is not a way around it (#699)' -Tag 'Light', 'Module' {
     BeforeEach {
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true; Interactive = $false; Ssh = $false; SudoPath = $null; SudoMode = $null; PwshPath = 'pwsh' } }

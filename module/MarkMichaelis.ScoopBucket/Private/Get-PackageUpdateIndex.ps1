@@ -218,6 +218,7 @@ function Get-PackageUpdateIndex {
     [CmdletBinding()]
     param([string[]]$Installers)
 
+    $WhatIfPreference = $false   # only reads; see Get-PackagePresence
     $index = @{}
     $want = [System.Collections.Generic.HashSet[string]]::new(
         [string[]]@($Installers), [System.StringComparer]::OrdinalIgnoreCase)

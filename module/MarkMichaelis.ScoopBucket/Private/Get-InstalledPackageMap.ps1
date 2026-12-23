@@ -25,6 +25,8 @@ function Get-InstalledPackageMap {
     [OutputType([hashtable])]
     param([Parameter(Mandatory)][object]$Catalog)
 
+    $WhatIfPreference = $false   # only reads; see Get-PackagePresence
+
     # One sample node per identity.
     $nodes = @{}
     $seen = [System.Collections.Generic.HashSet[string]]::new()
