@@ -283,7 +283,7 @@ function Test-WingetInstalled {
 function Test-ChocoInstalled {
     param([Parameter(Mandatory)][string]$Name)
     try {
-        $result = Invoke-WithTimeout -Command "choco list --local-only --exact $Name --limit-output --no-color" -TimeoutSeconds 60
+        $result = Invoke-WithTimeout -Command "choco list --exact $Name --limit-output --no-color" -TimeoutSeconds 60
         return (-not [string]::IsNullOrWhiteSpace($result.Output) -and $result.Output -match "^$([regex]::Escape($Name))\|")
     } catch { return $false }
 }

@@ -197,7 +197,7 @@ Describe 'No route installs a second copy (#699)' -Tag 'Light', 'Module' {
         @{ Version = '1.4.0'; Expected = '--local-only' }
     ) {
         Mock -ModuleName MarkMichaelis.ScoopBucket choco { $Version }
-        & $script:M { Get-ChocoLocalOnlyArgument } | Should -Be $Expected
+        & $script:M { $script:ChocoVersion = $null; Get-ChocoLocalOnlyArgument; $script:ChocoVersion = $null } | Should -Be $Expected
     }
 
     It 'previews an update of an app its engine does not have as installed another way' {

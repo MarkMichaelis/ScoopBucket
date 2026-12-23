@@ -12,7 +12,8 @@ function Get-ChocoLocalOnlyArgument {
     # argument, which made every Chocolatey package look absent (#699).
     [OutputType([string])]
     param()
-    if ([string](& choco --version 2>$null | Select-Object -Last 1) -match '^[01]\.') { '--local-only' }
+    if (-not $script:ChocoVersion) { $script:ChocoVersion = [string](& choco --version 2>$null | Select-Object -Last 1) }
+    if ($script:ChocoVersion -match '^[01]\.') { '--local-only' }
 }
 
 function Get-PackagePresence {
