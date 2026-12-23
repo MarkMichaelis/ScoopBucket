@@ -12,19 +12,12 @@ BeforeAll {
     $script:LongName = 'VisualStudio2026Enterprise'
     $script:Long = [Package]@{ Name = 'Visual Studio'; Installer = 'scoop'; Id = "MarkMichaelis/$script:LongName" }
 
-    # Scoop's own table layout for its app rows, so a printed table is cut
-    # exactly as scoop's is.
-    $format = Join-Path $TestDrive 'SlowScoop.Format.ps1xml'
-    $columns = 'Name', 'Version', 'Source', 'Updated', 'Info' | ForEach-Object { "<TableColumnItem><PropertyName>$_</PropertyName></TableColumnItem>" }
-    "<Configuration><ViewDefinitions><View><Name>SlowScoop</Name><ViewSelectedBy><TypeName>SlowScoopApps</TypeName></ViewSelectedBy><TableControl><TableRowEntries><TableRowEntry><TableColumnItems>$columns</TableColumnItems></TableRowEntry></TableRowEntries></TableControl></View></ViewDefinitions></Configuration>" |
-        Set-Content -LiteralPath $format
-    Update-FormatData -PrependPath $format
-
+    # Four properties: PowerShell prints such objects as a table, as it does scoop's.
     $script:SlowScoop = {
         Write-Host 'Installed apps:'
         foreach ($name in '7zip', 'git', 'VisualStudio2026EnterpriseTools', $script:LongName) {
             if ($args.Count -gt 1 -and $name -notmatch $args[1]) { continue }
-            [pscustomobject]@{ PSTypeName = 'SlowScoopApps'; Name = $name; Version = '1.0'; Source = 'MarkMichaelis'; Updated = [datetime]'2026-12-23'; Info = 'Global install' }
+            [pscustomobject]@{ Name = $name; Version = '1.0'; Source = 'MarkMichaelis'; Info = 'Global install' }
             Start-Sleep -Milliseconds 400
         }
     }

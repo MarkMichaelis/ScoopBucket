@@ -102,7 +102,7 @@ foreach ($app in $apps) { install_app $app }
         # update engine's presence probe needs.
         Set-Content -LiteralPath (Join-Path $libexec 'scoop-list.ps1') -Encoding utf8 -Value @'
 Write-Output 'Installed apps:'
-if ($env:SB451_STUB_LIST_ROW) { Write-Output "$env:SB451_STUB_LIST_ROW 1.0.0 stub" }
+if ($env:SB451_STUB_LIST_ROW) { [pscustomobject]@{ Name = $env:SB451_STUB_LIST_ROW; Version = '1.0.0'; Source = 'stub' } }
 '@
 
         # libexec\scoop-update.ps1 -- scoop reports per-app status with
