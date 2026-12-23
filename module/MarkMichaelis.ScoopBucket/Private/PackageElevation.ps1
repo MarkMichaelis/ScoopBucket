@@ -117,6 +117,11 @@ function Split-InstallPlanByElevation {
         batch: they are scripts that commonly change machine state, and the
         bucket's own notes say to install them elevated.
 
+        An app installed another way (#699) needs no admin: nothing will be
+        installed. It stays in this window, whose account also sees its own
+        per-user apps; the elevated child may run as another account. -App
+        (Get-InstalledAppRow) and -EngineRoot feed that check.
+
         Returns:
           Admin   - Entries (BundlePath, Bundle, Names, Skip), First and
                     Manifests for the elevated child; Labels for the prompt.
@@ -127,7 +132,9 @@ function Split-InstallPlanByElevation {
     param(
         [object[]]$Entry = @(),
         [string[]]$Manifest = @(),
-        [string[]]$First = @()
+        [string[]]$First = @(),
+        [AllowNull()][AllowEmptyCollection()][object[]]$App,
+        [AllowNull()][hashtable]$EngineRoot
     )
 
     $adminEntries = [System.Collections.Generic.List[object]]::new()
@@ -159,7 +166,7 @@ function Split-InstallPlanByElevation {
         foreach ($p in $ordered) { $byName[$p.Name] = $p }
         $admin = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $queue = [System.Collections.Generic.Queue[string]]::new()
-        foreach ($p in $ordered) { if (Test-PackageNeedsAdmin -Package $p) { $queue.Enqueue($p.Name) } }
+        foreach ($p in $ordered) { if ((Test-PackageNeedsAdmin -Package $p) -and -not (Find-OtherInstall -Package $p -App $App -EngineRoot $EngineRoot)) { $queue.Enqueue($p.Name) } }
         while ($queue.Count -gt 0) {
             $cur = $queue.Dequeue()
             if (-not $admin.Add($cur)) { continue }

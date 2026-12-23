@@ -867,6 +867,7 @@ Describe 'Update refuses to upgrade the copy that is not running' -Tag 'Light', 
         # up to date while running a stale binary.
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
             param($Roots)
+            Mock Get-PackagePresence   { @{ Present = $true; Reason = 'winget list: Rclone.Rclone' } }
             Mock Get-EngineRootMap     { $Roots }
             Mock Get-CommandSourcePath { 'C:\ProgramData\scoop\shims\rclone.exe' }
             Mock Update-WingetPackage  { @{ State = 'AlreadyLatest'; Reason = 'no applicable upgrade' } }

@@ -758,8 +758,7 @@ its package's, add that name to `$OtherInstallNames` in
 **Undeclared cross-engine duplicates are still caught**, just not fixed
 automatically: when both copies are here already, or only some of a package's
 commands come from a *different* engine, `Install-Package` refuses the install.
-`Update-Package` refuses the upgrade whenever a command comes from a different
-engine. Both name the evidence and the exact command to run:
+`Update-Package` refuses the upgrade in the same cases. Both name the evidence and the exact command to run:
 
 ```
 rclone: 'rclone' on PATH resolves to C:\ProgramData\scoop\shims\rclone.exe,
