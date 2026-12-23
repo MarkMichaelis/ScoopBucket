@@ -19,6 +19,17 @@ where worktrees live, the allowed merge method, the tech stack. A repository tha
 has pulled IntelliSDLC.ai carries a longer, stricter version of most of these
 rules. Follow that version, and follow any rule here that it does not cover.
 
+**Personal rules.** Put a rule that fits only one person in `agents/INSTRUCTIONS.md`
+in that person's private GitHub repository `<login>/personal-config`, because
+these shared rules are public. An example is which of their computers to use
+first. On each
+computer that runs the machine updater, that file loads beside these rules in
+every coding agent. A personal rule wins over a rule here, except the four commit
+guards, and yields to a repository's own instructions. If the user asks for a
+personal rule: change it in that repository. If the repository does not exist:
+offer to create it, as a private one. If you cannot reach it: give the user the
+text to add, under **Needs you**.
+
 **Repositories you do not own.** Filing issues, opening PRs and merging are
 outward-facing. Do them without asking only in repositories the user owns or
 maintains. In anyone else's repository, keep the local guards (worktree, feature
@@ -154,6 +165,24 @@ block handed to the user to paste is interactive by definition.
   reason. Omit the section when no item was answered or withdrawn. Keep **Needs you**
   for open items only. `R`, `A` and `Q` restart in
   each report. This applies to every end-of-turn report, whatever its layout.
+  A chat or thread message that reports work, asks the user for something, or
+  answers their question is an end-of-turn report, however short, because the
+  user answers its items by number too. Leave out an empty section, except
+  Assumptions, which then says "None". Example:
+  ```markdown
+  - **Results**:
+    - **R1.** The export button works in Safari again, and a test covers it.
+  - **Assumptions**:
+    - **A1.** Only Safari 17 and later matter, so older versions are untested.
+  - **Needs you**:
+    - **N1.** The library that writes the export files needs a paid license
+      from 1 March, and only you can buy it. Options: **1** buy it for $99 a
+      year; **2** use the free library, which cannot write PDF files. Recommend
+      **1**, because customers export PDF files. Your answer decides which
+      library the next release ships. Reply `N1: 1` or `N1: 2`.
+  - **Questions**:
+    - **Q1.** "Does export work offline?" Yes. It runs in the browser.
+  ```
 - **Answer the user's questions in a Questions section, last.** Order the list
   sections Results, Assumptions, Closed, Needs you, Questions: the user reads
   from the bottom up and often skips the first three. Open each `Q` item with
@@ -171,6 +200,14 @@ block handed to the user to paste is interactive by definition.
   ("reply N3: 2", or its buttons -- next bullet). A re-listed item repeats its
   full explanation every time -- never "unchanged" or "see above". Short, but
   complete. This too applies to every end-of-turn report.
+- **Keep one topic in one item.** When a result or an assumption leads to
+  something the user must decide or do, write it once, as the `N` item, with
+  the facts behind it, and leave out the separate `R` or `A` item, because a
+  topic split between two sections makes the user search for its other half.
+  Make an assumption an `N` item when later work depends on the user's answer;
+  otherwise it stays an `A` item. An assumption stated in an `N` item counts as
+  listed: when no other is left, Assumptions says "None beyond N2", with that
+  item's number. The PR description still mirrors it.
 - **Offer each Needs-you decision as buttons** when a user is present and the
   harness has a tool that shows clickable choices (in Claude Code,
   `AskUserQuestion`). Not in an unattended run or a subagent: there, the text
@@ -208,8 +245,52 @@ block handed to the user to paste is interactive by definition.
   commands or quoted output. Do not apply it to text a person publishes or
   sends as their own: that text keeps the person's own style.
 
-## Commands the User Runs
+## Requesting a Change to These Rules
 
+Any session, in any project, chat or agent, can ask for a change to these
+shared rules. File the request in `IntelliTect-Samples/IntelliSDLC.ai`, because
+a fix made there reaches every project. An edit to a local or generated copy is
+overwritten.
+
+- **Know when to file.** If the user asks for a change to these rules, or says
+  that a session did not follow one: correct the current work, then file. If
+  you find a gap yourself: suggest the change in your report, and file it when
+  the user agrees. If the rule fits only one project: put it in that project's
+  own instruction file instead. If it fits only one person: follow **Personal
+  rules** above. The rule in **Repositories you do not own**
+  still applies: ask before filing when the user does not maintain
+  IntelliSDLC.ai.
+- **Leave private details out**, because that repository is public. Describe
+  the situation in general terms, without the names of private projects,
+  people, customers or machines, and without private paths, links or content.
+  Reword a user's quote that holds any of them. Before you send, search the
+  title and body for the current project, repository, owner and machine names,
+  because a public post cannot be recalled. If one appears: reword it.
+- **Give three parts:** `Change` (what agents do today, and what to do
+  instead), `Why` (what went wrong), and `Source` (whether the user asked or
+  you suggest it, and which agent in which kind of session). If an open
+  `instruction-request` issue already covers it: comment there instead.
+- **Send it with GitHub access:**
+  `gh api repos/IntelliTect-Samples/IntelliSDLC.ai/issues -f 'title=<title>' -F 'body=@<file>' -f 'labels[]=instruction-request'`.
+  If the session's repository scope refuses it and a tool can attach a
+  repository (`add_repo` in a Claude cloud session): attach it and retry once.
+- **If you cannot read or file issues there, give the user a link** that opens the filled-in form, and ask
+  them to submit it. URL-encode each value, and keep the link under 6,000
+  characters, because GitHub rejects a long one:
+  `https://github.com/IntelliTect-Samples/IntelliSDLC.ai/issues/new?template=instruction-request.yml&title=<title>&change=<change>&why=<why>&source=<source>`.
+- **Report it.** List the filed issue's link and its text under Results, or the unsubmitted
+  form's link under Needs you.
+
+## Commands You Run or Hand to the User
+
+- **Run a command yourself when it needs no admin rights.** If you can reach
+  the machine it is for: request the permission through the harness's prompt, or
+  in the chat when the harness has none. Then run it there, because pasting a
+  block is work the user does not need to do. Give the user a block to paste
+  only in these cases, and say which one applies:
+  - the command needs admin rights;
+  - you cannot reach that machine or account;
+  - the command needs input that only the user can type.
 - **Commands to run go in one block.** When the user has to run more than one
   command, give all of them in a single code block they copy once and paste once
   -- never one block per command, even where the harness defaults to that. Make
@@ -225,24 +306,38 @@ block handed to the user to paste is interactive by definition.
   itself, as **A block elevates only its admin steps** below says.
 - **Describe a command; do not show it.** When you need the user's permission
   to run something, or ask whether to run it, describe it in words. The user
-  does not read the code by default. A permission prompt for your own command
-  shows the description you write for that command (in Claude Code, the Bash
-  tool's `description`), so write that description this way too, as far as
-  that field allows. Put the code in a collapsed block
+  decides from the description and rarely reads the code. A permission prompt
+  for your own command shows the description you write for that command (in
+  Claude Code, the `description` of the Bash or PowerShell tool). Write that
+  description this way too, even where the tool asks for a few words. If the
+  harness's prompt shows only the command, write the description in the chat
+  just before you make the call.
+  Example of a tool description: "Checks that last night's update finished,
+  because the report needs its result. Only reads. Runs on PC1 as PC1\me, not
+  as admin. Reads the update log. Reads the scheduled task."
+  In a message, put the code in a collapsed block
   (`<details><summary>Show the code</summary>`, a blank line, the code fence,
   `</details>`) where the surface renders one, and after the description where
   it does not. When the user must paste a block, put the description first and
-  give the code only as the thing to copy. The description:
+  give the code only as the thing to copy.
+  The description, in this order:
+  - says what the command accomplishes, and why the current task needs it;
+  - says whether it only reads, or what it changes;
   - says whether it runs as admin or not, on which machine, and as which account;
-  - gives one bullet per action when it does more than one thing;
+  - gives one bullet per action when it does more than one thing (one short
+    sentence per action where the field holds plain text);
   - lays out each condition, for example "If the key is already there: nothing
     changes. Otherwise: adds it."
-- **A command names its machine and account, and checks them.** Every command
-  handed to the user says which machine and which account it runs as. A block
-  meant for one computer checks both before it changes anything, and throws when
-  `$env:COMPUTERNAME` or the current account
+- **A command names its machine and account, and checks them.** This covers
+  every block the user pastes, and every command you run whose result or effect
+  depends on which computer it runs on. The description says which machine and
+  which account it runs as. The code checks both first, before it changes
+  anything, and throws when `$env:COMPUTERNAME` or the current account
   (`[Security.Principal.WindowsIdentity]::GetCurrent().Name`) is not the one
-  named. This stops a block pasted into the wrong window from running there.
+  named. On Linux or macOS, compare `hostname` and `id -un`, and stop with an
+  error. This stops a command sent to the wrong window or session from running
+  there. Leave the check out of a command you run that is right on any computer,
+  such as a build or `git status`, because there it adds only noise.
 - **A block elevates only its admin steps.** The user runs every block in a
   normal (non-elevated) PowerShell window. A block with admin steps handles
   elevation itself:
@@ -271,6 +366,10 @@ block handed to the user to paste is interactive by definition.
     with `-EncodedCommand`). That process pauses on a `Read-Host` (not
     `-NoExit`) so the user can read it, then exits with its status. The block
     throws if that `ExitCode` is not 0.
+  - Every admin step first checks that it is elevated, with the same `IsInRole`
+    test, and throws when it is not. This check goes inside the code that runs
+    elevated, in every branch here, so an admin step pasted or started without
+    elevation stops before it changes anything.
   - Only the admin steps run elevated, never the whole block, so files the
     user normally owns stay theirs. A file created elevated under
     `C:\ProgramData` becomes read-only to the user. This can mean more than one
