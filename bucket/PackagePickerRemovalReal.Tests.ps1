@@ -7,10 +7,14 @@
 #
 # It runs only on GitHub's throwaway machines, never on an owner's PC.
 
-BeforeDiscovery { $script:notThrowaway = -not $env:GITHUB_ACTIONS }
+BeforeDiscovery {
+    # RUNNER_ENVIRONMENT tells GitHub's own machines from a self-hosted runner.
+    $script:notThrowaway = -not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted')
+}
 
 Describe 'R in the package list really uninstalls (#697)' -Tag 'Install' -Skip:$script:notThrowaway {
     BeforeAll {
+        if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'This test uninstalls an app. It runs only on a machine GitHub hosts.' }
         $repoRoot = Split-Path -Parent $PSScriptRoot
         $psd1 = Join-Path $repoRoot 'module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1'
         $quote = { param($text) "'" + ($text -replace "'", "''") + "'" }
