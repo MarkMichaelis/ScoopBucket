@@ -196,6 +196,103 @@ Describe 'Invoke-FeedPSModuleDailyUpdate' -Tag 'Light' {
     }
 }
 
+Describe 'Ending the daily task ends its run (#713)' -Tag 'Light' {
+    # Real processes, no Task Scheduler: a sleeping pwsh stands in for the
+    # task's console host, and the run under test is a pwsh of its own.
+    BeforeAll {
+        $script:pwshExe = (Get-Process -Id $PID).Path
+        $script:manifest = (Resolve-Path (Join-Path $PSScriptRoot '..\MarkMichaelis.ScoopBucket.psd1')).Path
+        function script:Start-Sleeper { Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -PassThru }
+        # Runs Invoke-FeedPSModuleDailyUpdate with an update that starts a
+        # child process, writes its id to child.pid, then runs $Tail.
+        function script:Start-Run([string]$Dir, [int]$LauncherId, [string]$Tail) {
+            New-Item -ItemType Directory -Path $Dir | Out-Null
+            Set-Content -LiteralPath "$Dir/run.ps1" -Value @"
+`$launcher = Get-Process -Id $LauncherId
+`$null = `$launcher.Handle
+Import-Module '$script:manifest'
+exit (& (Get-Module MarkMichaelis.ScoopBucket) {
+    param(`$launcher)
+    function Get-FeedPSModuleLauncherToWatch { param(`$Parent) `$Parent }
+    function Save-FeedPSModuleLatestList { 'list.json' }
+    function Install-FeedPSModule {
+        param(`$ListPath)
+        `$child = Start-Process -FilePath '$script:pwshExe' -ArgumentList '-NoProfile', '-Command', '"Start-Sleep -Seconds 600"' -PassThru
+        Set-Content -LiteralPath '$Dir/child.tmp' -Value `$child.Id
+        Move-Item -LiteralPath '$Dir/child.tmp' -Destination '$Dir/child.pid'
+        $Tail
+    }
+    Invoke-FeedPSModuleDailyUpdate -LogRoot '$Dir' -LaunchedBy `$launcher
+} `$launcher)
+"@
+            Start-Process -FilePath $script:pwshExe -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$Dir/run.ps1`"" -PassThru
+        }
+        function script:Wait-Child([string]$Dir) {
+            $deadline = (Get-Date).AddMinutes(3)
+            while (-not (Test-Path -LiteralPath "$Dir/child.pid") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+            "$Dir/child.pid" | Should -Exist
+            [int](Get-Content -LiteralPath "$Dir/child.pid" -Raw)
+        }
+        function script:Stop-Leftover([object[]]$Process) {
+            foreach ($p in $Process) { if ($p) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue } }
+        }
+    }
+
+    It 'logs it, stops the child processes and exits 1 when the console host exits mid-run' {
+        $dir = Join-Path $TestDrive 'ended'
+        $launcher = Start-Sleeper
+        $run = $null; $child = $null
+        try {
+            $run = Start-Run $dir $launcher.Id 'Start-Sleep -Seconds 600'
+            $null = $run.Handle
+            $child = Wait-Child $dir
+            Stop-Process -Id $launcher.Id -Force
+            $run.WaitForExit(120000) | Should -BeTrue -Because 'the run must end with its task'
+            $run.ExitCode | Should -Be 1
+            Start-Sleep -Seconds 1
+            Get-Process -Id $child -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+            Get-Content -LiteralPath "$dir/PSModules.log" -Raw | Should -Match "ERROR: the scheduled task was ended \(its console host, pid $($launcher.Id), exited\); stopping this run and 1 child"
+        } finally { Stop-Leftover $launcher.Id, $run.Id, $child }
+    }
+
+    It 'lets a run that finishes normally exit with its own code while the console host lives on' {
+        $dir = Join-Path $TestDrive 'normal'
+        $launcher = Start-Sleeper
+        $run = $null; $child = $null
+        try {
+            $run = Start-Run $dir $launcher.Id 'Start-Sleep -Seconds 3'
+            $null = $run.Handle
+            $child = Wait-Child $dir
+            $run.WaitForExit(120000) | Should -BeTrue -Because 'the watch must not keep a finished run alive'
+            $run.ExitCode | Should -Be 0
+            Get-Content -LiteralPath "$dir/PSModules.log" -Raw | Should -Not -Match 'ERROR'
+        } finally { Stop-Leftover $launcher.Id, $run.Id, $child }
+    }
+
+    It 'updates nothing when the task was ended before the run started' {
+        $launcher = Start-Sleeper
+        $null = $launcher.Handle
+        Stop-Process -Id $launcher.Id -Force
+        $launcher.WaitForExit()
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-FeedPSModuleLauncherToWatch { $Parent }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Install-FeedPSModule { }
+        $root = Join-Path $TestDrive 'early'
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ root = $root; launcher = $launcher } {
+            Invoke-FeedPSModuleDailyUpdate -LogRoot $root -LaunchedBy $launcher
+        } | Should -Be 1
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-FeedPSModule -Times 0 -Exactly
+        Get-Content -LiteralPath (Join-Path $root 'PSModules.log') -Raw | Should -Match 'before the run started'
+    }
+
+    It 'watches only a console host, so a run by hand is never tied to its shell' {
+        InModuleScope MarkMichaelis.ScoopBucket {
+            (Get-FeedPSModuleLauncherToWatch -Parent ([pscustomobject]@{ ProcessName = 'conhost'; Id = 7 })).Id | Should -Be 7
+            Get-FeedPSModuleLauncherToWatch -Parent ([pscustomobject]@{ ProcessName = 'pwsh'; Id = 8 }) | Should -BeNullOrEmpty
+            Get-FeedPSModuleLauncherToWatch -Parent $null | Should -BeNullOrEmpty
+        }
+    }
+}
+
 Describe 'The registered task (real Task Scheduler)' -Tag 'Heavy' {
     It 'registers without elevation, runs its script, and survives a second registration' {
         $name = "ScoopBucket-Test-$([guid]::NewGuid().ToString('N'))"

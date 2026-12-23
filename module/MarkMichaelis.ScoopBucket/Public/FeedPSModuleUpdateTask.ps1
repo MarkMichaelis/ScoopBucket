@@ -206,10 +206,16 @@ function Invoke-FeedPSModuleDailyUpdate {
     .SYNOPSIS
         Update the modules with the newest module list, and log the run.
         Returns the exit code: 0, or 1 when the update failed.
+    .PARAMETER LaunchedBy
+        The process that launched this run. When it is the task's console
+        host, the run ends when that process does (#713).
     #>
     [CmdletBinding()]
     [OutputType([int])]
-    param([string]$LogRoot = (Get-FeedPSModuleLogRoot))
+    param(
+        [string]$LogRoot = (Get-FeedPSModuleLogRoot),
+        [AllowNull()][object]$LaunchedBy
+    )
 
     # Logging is best effort: a log another program holds must not stop the update.
     New-Item -ItemType Directory -Path $LogRoot -Force -ErrorAction Ignore | Out-Null
@@ -221,9 +227,21 @@ function Invoke-FeedPSModuleDailyUpdate {
         try { Add-Content -LiteralPath $log -Value ('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $Text) } catch { Write-Verbose $_ }
     }
 
+    $launcher = Get-FeedPSModuleLauncherToWatch -Parent $LaunchedBy
+    if ($launcher -and $launcher.HasExited) {
+        & $write "ERROR: the scheduled task was ended (its console host, pid $($launcher.Id), exited) before the run started; nothing was done."
+        return 1
+    }
+
     & $write 'Checking the feeds.'
     $exitCode = 0
+    $watch = $null
     try {
+        if ($launcher) {
+            # Without the watch the update still works; it only outlives an ended task.
+            try { $watch = Start-FeedPSModuleLauncherWatch -Launcher $launcher -Log $log }
+            catch { & $write "WARNING: could not watch the task's console host: $($_.Exception.Message)" }
+        }
         & {
             $listPath = Save-FeedPSModuleLatestList -Folder $LogRoot
             Install-FeedPSModule -ListPath $listPath
@@ -234,6 +252,9 @@ function Invoke-FeedPSModuleDailyUpdate {
     } catch {
         & $write "ERROR: $($_.Exception.Message)"
         $exitCode = 1
+    } finally {
+        # The run is over: the watch must not outlive it.
+        if ($watch) { $watch | Remove-Job -Force -ErrorAction SilentlyContinue }
     }
     & $write "Finished (exit $exitCode)."
     return $exitCode
