@@ -211,6 +211,32 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
         Get-Box $script:state 'Main' | Should -Be '[~]'
     }
 
+    It 'leaves the installed required app alone when the run only uninstalls' {
+        Get-Box $script:state 'git' | Should -Be '[*]'
+        $null = Send-Key $script:state R 'r' -On 'suite'
+        Get-Box $script:state 'git' | Should -Be '[=]'
+        $plan = Get-Plan $script:state
+        $plan.ByBundle.Count | Should -Be 0
+        $plan.Required | Should -BeNullOrEmpty
+        $plan.Kept | Should -Contain 'git'
+    }
+
+    It 'updates the required app again once <Case>' -ForEach @(
+        @{ Case = 'something is checked too';  Key = 'Spacebar'; Char = ' '; On = 'undoable' }
+        @{ Case = 'the last mark is taken off'; Key = 'R';        Char = 'r'; On = 'suite' }
+    ) {
+        $null = Send-Key $script:state R 'r' -On 'suite'
+        $null = Send-Key $script:state ([ConsoleKey]$Key) $Char -On $On
+        Get-Box $script:state 'git' | Should -Be '[*]'
+        (Get-Plan $script:state).ByBundle.Values.Names | Should -Contain 'git'
+    }
+
+    It 'still installs the required app when it is missing' {
+        $state = New-State @{ 'winget|Test.Suite' = $true }
+        $null = Send-Key $state R 'r' -On 'suite'
+        (Get-Plan $state).ByBundle.Values.Names | Should -Be @('git')
+    }
+
     It 'keeps removals out of everything the plan installs or keeps' {
         $null = Send-Key $script:state R 'r' -On 'suite'
         $null = Send-Key $script:state R 'r' -On 'Portable'
@@ -275,7 +301,6 @@ Describe 'The review lists removals before anything is uninstalled (#697)' -Tag 
 
     It 'can be confirmed with removals alone, after the held-Enter wait' {
         $state = New-State
-        $state.Always.Clear()
         $null = Send-Key $state R 'r' -On 'suite'
         $null = Send-Key $state Enter
         Send-Key $state Enter | Should -Be 'Continue'

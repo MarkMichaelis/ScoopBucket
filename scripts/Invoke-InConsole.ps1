@@ -107,6 +107,7 @@ public static class ConsoleReader
             var down = new KeyRecord { EventType = 1, KeyDown = 1, Repeat = 1, VirtualKey = virtualKey };
             if (virtualKey < 0x20) down.Char = virtualKey;   // Enter, Esc, Backspace, Tab
             if (virtualKey >= 'A' && virtualKey <= 'Z') down.Char = (ushort)(virtualKey + 32);   // typed in lower case
+            if (virtualKey == 0xBF) down.Char = '/';   // Oem2, on a US keyboard
             var up = down; up.KeyDown = 0;
             uint written;
             if (!WriteConsoleInputW(h, new[] { down, up }, 2, out written)) throw new Win32Exception(Marshal.GetLastWin32Error());

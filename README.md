@@ -455,7 +455,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
     Base) is shown only as a sub-item here.
   - **Chocolatey**, under every package installed with choco.
 - A package declared `Required` (Git) is always installed and says
-  `(required)`.
+  `(required)`. A run that only uninstalls leaves an installed one as it is.
 - Keys: arrows move, Right/Left open and close a group, `/` filters by name
   (a group whose name matches shows all of its items), `?` shows an item's
   engine, id and notes, `d` / `a` / `n` select the defaults, everything, or
