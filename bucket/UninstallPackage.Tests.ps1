@@ -85,7 +85,7 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
             # `scoop` wrapper; the mutating `scoop uninstall` goes out of
             # process via Invoke-ScoopCommand (#451).
             Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
-                if ($args[0] -eq 'list') { return "ripgrep 13.0.0" }
+                if ($args[0] -eq 'list') { return [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
                 $global:LASTEXITCODE = 0
                 return ''
             }

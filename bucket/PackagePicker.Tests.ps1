@@ -947,7 +947,7 @@ Describe 'Picker edge cases from review (#543)' -Tag 'Light', 'Module' {
 Describe 'Get-InstalledPackageMap (#543)' -Tag 'Light', 'Module' {
     It 'answers from one bulk query per engine' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackageUpdateIndex { @{ winget = @{ 'test.a1' = @{ Installed = '1.0'; Available = '' } } } }
-        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { "Name    Version`n----    -------`nTool    1.0" }
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { [pscustomobject]@{ Name = 'Tool'; Version = '1.0' } }
         $map = & $script:M { param($c) Get-InstalledPackageMap -Catalog $c } $script:catalog
         $map['winget|Test.A1']           | Should -Be $true
         $map['winget|Test.A2']           | Should -Be $false

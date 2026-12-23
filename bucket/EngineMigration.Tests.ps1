@@ -1005,7 +1005,7 @@ Describe 'Uninstall-ScoopPackage honors install scope' -Tag 'Light', 'Module' {
         # exits non-zero, so the migration above would leave BOTH copies.
         InModuleScope MarkMichaelis.ScoopBucket {
             Mock Invoke-ScoopCommand { $global:LASTEXITCODE = 0 }
-            Mock scoop { 'rclone 1.0 main' }
+            Mock scoop { [pscustomobject]@{ Name = 'rclone'; Version = '1.0' } }
 
             $pkg = [Package]@{ Name = 'rclone'; Installer = 'scoop'; Id = 'main/rclone'; Scope = 'global' }
             $null = Uninstall-ScoopPackage -Package $pkg
@@ -1019,7 +1019,7 @@ Describe 'Uninstall-ScoopPackage honors install scope' -Tag 'Light', 'Module' {
     It 'omits -g for a user-scope install' {
         InModuleScope MarkMichaelis.ScoopBucket {
             Mock Invoke-ScoopCommand { $global:LASTEXITCODE = 0 }
-            Mock scoop { 'rclone 1.0 main' }
+            Mock scoop { [pscustomobject]@{ Name = 'rclone'; Version = '1.0' } }
 
             $pkg = [Package]@{ Name = 'rclone'; Installer = 'scoop'; Id = 'main/rclone'; Scope = 'user' }
             $null = Uninstall-ScoopPackage -Package $pkg
