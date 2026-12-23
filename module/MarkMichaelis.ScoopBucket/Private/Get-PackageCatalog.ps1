@@ -18,6 +18,10 @@
 #     A folder no top-level bundle's name starts with becomes a top-level
 #     group itself (admin).
 #
+# Companions of a package named in $script:PickerCompanionGroups
+# (PackageDescriptions.ps1) get a group of their own beside that package,
+# instead of a place under it (#695).
+#
 # A package whose Id names a bare manifest of this bucket ('MarkMichaelis/Tool')
 # is an ordinary package: that manifest is how it installs, so the manifest is
 # not listed again as an extra.
@@ -257,6 +261,8 @@ function Get-PackageCatalog {
             Identity = Get-PickerIdentity -Package $Package -Bundle $Bundle
             Default = [bool]$Package.Default; Package = $Package; Role = $Role
             Children = [System.Collections.Generic.List[object]]::new()
+            # Companions shown in a group beside this package, not under it.
+            Grouped = [System.Collections.Generic.List[object]]::new()
         }
         $here = @($Path) + $Package.Name
         $byName = { param($n) $info.Packages | Where-Object { $_.Name -eq $n } | Select-Object -First 1 }
@@ -264,15 +270,19 @@ function Get-PackageCatalog {
             foreach ($n in $pair[0]) {
                 $sub = if ($n -and $here -notcontains $n) { & $byName $n }
                 if (-not $sub) { continue }
+                # Assigned outside an 'if' expression, which would unroll an
+                # empty list to $null.
+                $place = $node.Children
+                if ($pair[1] -eq 'Companion' -and $script:PickerCompanionGroups.ContainsKey($Package.Name)) { $place = $node.Grouped }
                 $target = Get-PickerLinkTarget -Package $sub
                 if ($target -and $bundles.ContainsKey($target)) {
                     # A sub-item that is another bundle: shown as that bundle
                     # (a copy, so the role is not written onto the shared node).
                     $linked = (Get-NestedNode $target).PSObject.Copy()
                     $linked | Add-Member -NotePropertyName Role -NotePropertyValue $pair[1] -Force
-                    $node.Children.Add($linked)
+                    $place.Add($linked)
                 } else {
-                    $node.Children.Add((New-PackageNode $sub $Bundle $pair[1] $here))
+                    $place.Add((New-PackageNode $sub $Bundle $pair[1] $here))
                 }
             }
         }
@@ -315,7 +325,14 @@ function Get-PackageCatalog {
             $sub = $subNames[$Name]
             if ($sub.Companions.Contains($p.Name)) { continue }
             if ($sub.Dependencies.Contains($p.Name) -and (& $isSubItemOnly (Get-SubItemKey $p $Name) $Name)) { continue }
-            $node.Children.Add((New-PackageNode $p $Name $null @()))
+            $item = New-PackageNode $p $Name $null @()
+            $node.Children.Add($item)
+            if ($item.Grouped.Count -gt 0) {
+                $node.Children.Add([pscustomobject]@{
+                        Kind = 'Group'; Name = $script:PickerCompanionGroups[$p.Name]; Key = "companions:$Name/$($p.Name)"
+                        Bundle = $null; Children = $item.Grouped
+                    })
+            }
         }
         foreach ($d in $info.Depends) {
             if ($bundles.ContainsKey($d)) { if (-not (& $showsOnTop $d)) { $node.Children.Add((Get-NestedNode $d)) } }

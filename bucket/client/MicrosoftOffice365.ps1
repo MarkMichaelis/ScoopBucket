@@ -10,7 +10,7 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 #endregion MarkMichaelis.ScoopBucket bundle module import
 
 # Microsoft 365 baseline: Office ProPlus + Teams + any Office Web Add-ins.
-# The Claude Office add-ins are Office's companions, shown under it; AIAgents
+# The Claude Office add-ins are Office's companions, shown beside it; AIAgents
 # also shows them under Claude Desktop (#663).
 
 $Packages = [Package[]]@(

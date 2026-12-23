@@ -8,7 +8,10 @@
 #   [ ]  not installed, not checked          [x]  will be installed
 #   [*]  installed, will be upgraded         [=]  installed, left as it is
 #   [!]  not checked, but something checked needs it (DependsOn/Companions)
-#   [~]  a group with some of its items checked
+#   [~]  a group with some of its items installed or checked
+#
+# A group counts an item as done when it is installed or checked (#695): all
+# done is [x], or [=] when every item is installed and none is checked.
 #
 # Install only: unchecking an installed item leaves it alone; nothing is ever
 # uninstalled from here.
@@ -199,6 +202,14 @@ function New-PickerState {
                 [void]$companions[$n.Identity].Add($c.Identity)
             }
             & $walkNodes $c
+        }
+        # Companions shown in a group beside the package (#695) still go with it.
+        if ($n.PSObject.Properties['Grouped']) {
+            foreach ($c in $n.Grouped) {
+                if (-not ($c.PSObject.Properties['Identity'] -and $c.Identity)) { continue }
+                if (-not $companions.ContainsKey($n.Identity)) { $companions[$n.Identity] = [System.Collections.Generic.HashSet[string]]::new($ignoreCase) }
+                [void]$companions[$n.Identity].Add($c.Identity)
+            }
         }
     }
     foreach ($root in $Catalog.Roots) { & $walkNodes $root }
@@ -586,15 +597,32 @@ function Get-PickerBoxColor {
     }
 }
 
+function Get-PickerGroupCount {
+    # How much of a group is done (#695): Checked items will be installed or
+    # upgraded, Installed ones are on this PC, and Done ones are either.
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][object]$Node)
+    $total = 0; $checked = 0; $installed = 0; $done = 0
+    foreach ($leaf in (Get-PickerLeaves -Node $Node)) {
+        $id = $leaf.Identity
+        $isChecked = $State.Selected.Contains($id) -or $State.Required.Contains($id)
+        $isInstalled = (Test-PickerInstalled -State $State -Identity $id) -or (Test-PickerInstalledElsewhere -State $State -Identity $id)
+        $total++
+        if ($isChecked) { $checked++ }
+        if ($isInstalled) { $installed++ }
+        if ($isChecked -or $isInstalled) { $done++ }
+    }
+    [pscustomobject]@{ Total = $total; Checked = $checked; Installed = $installed; Done = $done }
+}
+
 function Get-PickerBox {
     [OutputType([string])]
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][object]$Node)
     if ($Node.Kind -eq 'Group') {
-        $ids = @((Get-PickerLeaves -Node $Node) | ForEach-Object { $_.Identity })
-        $on = @($ids | Where-Object { $State.Selected.Contains($_) -or $State.Required.Contains($_) }).Count
-        if ($on -eq 0) { return '[ ]' }
-        if ($on -eq $ids.Count) { return '[x]' }
-        return '[~]'
+        $count = Get-PickerGroupCount -State $State -Node $Node
+        if ($count.Done -eq 0) { return '[ ]' }
+        if ($count.Done -lt $count.Total) { return '[~]' }
+        if ($count.Checked -eq 0) { return '[=]' }
+        return '[x]'
     }
     $id = $Node.Identity
     $wanted = $State.Selected.Contains($id) -or $State.Required.Contains($id)
@@ -855,15 +883,17 @@ function Format-PickerScreen {
             $fold = if (-not (Test-PickerOpenable -Node $row.Node)) { ' ' }
                     elseif ($State.Filter -or $State.Expanded.Contains($row.Path)) { '-' } else { '+' }
             if ($row.Node.Kind -eq 'Group') {
-                $ids = @((Get-PickerLeaves -Node $row.Node) | ForEach-Object { $_.Identity })
-                $on = @($ids | Where-Object { $State.Selected.Contains($_) -or $State.Required.Contains($_) }).Count
-                $suffix = "  $on/$($ids.Count)"
+                $count = Get-PickerGroupCount -State $State -Node $row.Node
+                $suffix = "  $($count.Done)/$($count.Total)"
+                $isInstalled = $count.Total -gt 0 -and $count.Installed -eq $count.Total
             } else {
                 # Installed is the checkmark column, and needed is the [!] box:
                 # a word after the name read as part of it (#563).
                 if ($State.Always.Contains($row.Node.Identity)) { $suffix += '  (required)' }
                 if ($row.Node.Kind -eq 'Manifest') { $suffix += '  (manifest)' }
-                if (Test-PickerInstalledElsewhere -State $State -Identity $row.Node.Identity) { $suffix += '  (installed another way)' }
+                $another = Test-PickerInstalledElsewhere -State $State -Identity $row.Node.Identity
+                if ($another) { $suffix += '  (installed another way)' }
+                $isInstalled = $another -or (Test-PickerInstalled -State $State -Identity $row.Node.Identity)
                 # The same package under another top-level group shares this checkbox.
                 $homeGroup = $State.RootNames[($row.Path -split '/')[1]]
                 $elsewhere = @($State.TopGroups[$row.Node.Identity] | Where-Object { $_ -ne $homeGroup })
@@ -871,8 +901,7 @@ function Format-PickerScreen {
             }
             $color = Get-PickerBoxColor -Box $box
             $marker = if ($i -eq $State.Cursor) { '>' } else { ' ' }
-            $mark = if ($row.Node.Kind -ne 'Group' -and ((Test-PickerInstalled -State $State -Identity $row.Node.Identity) -or
-                    (Test-PickerInstalledElsewhere -State $State -Identity $row.Node.Identity))) { $check } else { ' ' }
+            $mark = if ($isInstalled) { $check } else { ' ' }
             # The installed checkmark, then the fold marker against the box:
             # "✓ +[*] name" (#563).
             $text = "{0} {1}{2} {3}{4} {5}{6}" -f $marker, ('  ' * $row.Depth), $mark, $fold, $box, $row.Node.Name, $suffix

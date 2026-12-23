@@ -433,6 +433,9 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
 - The legend under the keys explains every box. A `✓` before the box marks an
   installed item: `[*]` is checked and will be upgraded, `[=]` is unchecked and
   is left exactly as it is.
+- A group counts an item as done when it is installed or checked (`9/9`). A `✓`
+  before a group means that everything in it is installed; its box is `[=]`
+  when none of it is checked. `[~]` means that some of it is still missing.
 - A `+` against the box (`+[x]`) means the row is folded and has more under
   it; `-` means it is open. Right and Left open and close it.
 - Space on an item toggles it. Space on a group steps through three states:
@@ -444,6 +447,8 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
   - **companions** (`Companions`), such as Git settings for Beyond Compare or
     DbxCli for Dropbox, are on by their own default, go off and back on with
     their package, and can each be turned off; the install then skips them.
+    The Claude add-ins for Office do the same from a group beside it,
+    **Microsoft 365 Add-in Apps**.
   - **dependencies** (`DependsOn`), such as Node.js under the AI agents that
     need it, stay installed while a package that needs them is checked (`[!]`).
     A dependency another group lists as its own item (Node.js in Developer

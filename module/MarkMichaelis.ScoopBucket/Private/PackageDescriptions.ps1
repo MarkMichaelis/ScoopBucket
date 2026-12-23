@@ -124,3 +124,9 @@ function Get-PackageDescription {
     $own = $script:PackageDescriptions[$Name]
     if ($own) { $own } elseif ($Fallback) { $Fallback } else { '' }
 }
+
+# Companions shown in a group of their own beside their package, instead of
+# under it: the package's name, then the group's (#695).
+$script:PickerCompanionGroups = @{
+    'Microsoft 365 Apps for Enterprise' = 'Microsoft 365 Add-in Apps'
+}
