@@ -174,15 +174,18 @@ function Get-ScoopBucketClones {
     #>
     [OutputType([string])]
     param()
-    $root = try { Resolve-ScoopRoot } catch { $null }
-    if (-not $root) { return }
-    $buckets = Join-Path $root 'buckets'
-    if (-not (Test-Path -LiteralPath $buckets)) { return }
-    # A folder that cannot be listed must not end the update; the caller warns
-    # when it gets no clones. '.git' is a file in a git worktree: not a clone.
-    Get-ChildItem -LiteralPath $buckets -Directory -ErrorAction Ignore |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') -PathType Container } |
-        ForEach-Object FullName
+    # Folders that cannot be read must not end the update; the caller warns when
+    # it gets no clones. '.git' is a file in a git worktree, which keeps its
+    # FETCH_HEAD elsewhere, so it cannot be checked.
+    try {
+        Get-ChildItem -LiteralPath (Join-Path (Resolve-ScoopRoot) 'buckets') -Directory -ErrorAction Stop |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') -PathType Container } |
+            ForEach-Object FullName
+    } catch [System.Management.Automation.PipelineStoppedException] {
+        throw
+    } catch {
+        Write-Verbose "Get-ScoopBucketClones: $($_.Exception.Message)"
+    }
 }
 
 function Invoke-BucketRefresh {
@@ -313,7 +316,7 @@ function Update-BucketForPackageUpdate {
         'Declined' { 'the bucket refresh was not run.' }
         'Failed' { "the bucket refresh failed ($($refresh.Reason))." }
         'Refreshed' {
-            if ($clones.Count -eq 0) { "scoop's bucket folders were not found, so the refresh could not be checked." }
+            if ($clones.Count -eq 0) { "no bucket clone could be read, so the refresh could not be checked." }
         }
     }
     if ($problem) {
