@@ -87,9 +87,11 @@ Describe 'Update-Package reports a bucket refresh that failed (#703)' -Tag 'Ligh
         $script:warnings | Should -BeNullOrEmpty
     }
 
-    It 'warns that it could not check when no clone is found' {
-        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopRoot { throw 'no scoop root' }
-        $script:pull = @()
+    It 'warns that it could not check when <Why>' -ForEach @(
+        @{ Why = 'the scoop root is not found';          Root = { throw 'no scoop root' } }
+        @{ Why = 'the bucket folders cannot be listed'; Root = { Join-Path $TestDrive 'missing' } }
+    ) {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopRoot $Root
         Invoke-Update
         $script:warnings | Should -Match 'could not be checked'
     }
