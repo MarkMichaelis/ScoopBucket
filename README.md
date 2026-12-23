@@ -304,7 +304,8 @@ Disable-ScheduledTask -TaskPath \MarkMichaelis.ScoopBucket\ -TaskName "UpdatePSM
 ```
 
 Read the log to see a failure, such as a GitHub sign-in without
-`read:packages`: Task Scheduler's Last Run Result is always 0. The task does
+`read:packages`: Task Scheduler's Last Run Result is always 0. Ending the task,
+or its 30-minute limit, also stops the update that it started. The task does
 not replace `UpdateBucketOnWindowsUpdate`, which updates every package.
 
 #### Accept SSH connections (opt-in)
