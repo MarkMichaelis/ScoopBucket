@@ -406,9 +406,11 @@ Describe 'Install refuses to create a second copy under a new engine' -Tag 'Ligh
         }
     }
 
-    It 'fails the package instead of installing a duplicate, and names the fix' {
+    # A lone copy from another engine counts as installed: OtherInstall.Tests.ps1 (#699).
+    It 'fails the package when both copies are here already, and names the fix' {
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Roots = $script:roots } {
             param($Roots)
+            Mock Get-PackagePresence   { @{ Present = $true; Reason = 'winget list: Rclone.Rclone' } }
             Mock Get-EngineRootMap     { $Roots }
             Mock Get-CommandSourcePath { 'C:\ProgramData\scoop\shims\rclone.exe' }
             Mock Install-WingetPackage { @{ State = 'Installed'; Reason = $null } }
@@ -748,9 +750,11 @@ Describe 'The bare-manifest dispatch path is gated too' -Tag 'Light', 'Module' {
         }
     }
 
+    # A lone copy from another engine counts as installed: OtherInstall.Tests.ps1 (#699).
     It 'refuses a manifest whose declaring package is shadowed by another engine' {
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ BucketDir = $script:bucketDir } {
             param($BucketDir)
+            Mock Get-PackagePresence   { @{ Present = $true; Reason = 'scoop list WidgetCli returned a row.' } }
             Mock Get-EngineRootMap     { @{ scoop = @('C:\ProgramData\scoop'); winget = @('C:\Program Files\WinGet') } }
             Mock Get-CommandSourcePath { 'C:\Program Files\WinGet\Links\widget.exe' }
             Mock Invoke-ScoopCommand   { $global:LASTEXITCODE = 0 }

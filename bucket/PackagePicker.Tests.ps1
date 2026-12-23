@@ -230,6 +230,28 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
         & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state (Find-Node -Nodes $rootB.Children -Name 'shared twin') | Should -Be '[x]'
     }
 
+    It 'never checks an app installed another way, and says why (#699)' {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.A1' = 'Elsewhere'; 'winget|Test.B2' = 'Elsewhere' } } $script:catalog
+        $a1 = Find-Node -Nodes $script:catalog.Roots -Name 'a1'
+        $box = { & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state $args[0] }
+        & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $a1
+        & $box $a1 | Should -Be '[=]' -Because 'Space does not check it'
+        $state.Message | Should -Match '^a1 is already installed another way'
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode All } $state
+        & $box $a1 | Should -Be '[=]' -Because 'neither does "a"'
+        $rootA = $script:catalog.Roots | Where-Object Name -eq 'Root A'
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $state
+        1..3 | ForEach-Object {
+            & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $rootA
+            & $box $a1 | Should -Be '[=]' -Because "nor step $_ on its group"
+        }
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode All } $state
+        $plan = & $script:M { param($s) Get-PickerPlan -State $s } $state
+        @($plan.ByBundle.Values.Names) | Should -Not -Contain 'a1'
+        $plan.Required | Should -Not -Contain 'b2' -Because 'what a checked package needs is here already'
+        $plan.Kept | Should -Contain 'b2'
+    }
+
     It 'locks on what a checked package needs' {
         & $script:box 'b2' | Should -Be '[!]'
     }

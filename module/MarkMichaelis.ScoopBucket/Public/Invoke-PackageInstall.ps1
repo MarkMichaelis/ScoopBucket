@@ -23,7 +23,8 @@ function Invoke-PackageInstall {
           2. Filter by -Name (transitive closure) / -Skip / CISkip-in-CI.
           3. Topologically sort by DependsOn (deterministic tie-break by
              original array order).
-          4. AlreadyInstalled probe (engine-specific).
+          4. AlreadyInstalled probe (engine-specific). An app that is here
+             but came another way counts too, and is left as it is (#699).
           5. Install via engine dispatcher OR CustomInstallScript.
           6. Refresh `$env:Path` from registry so freshly-installed shims
              resolve.
@@ -136,6 +137,10 @@ function Invoke-PackageInstall {
         Write-Warning "Invoke-PackageInstall: could not map engine directories ($($_.Exception.Message)); cross-engine install detection is unavailable this run."
     }
 
+    # Every installed app, for the check that none is installed twice (#699).
+    # Read once, and only when a package needs it.
+    $installedApps = $null
+
     $addState = {
         param($p, $st, $rs, $err)
         $states.Add([pscustomobject]@{ Pkg = $p; State = $st; Reason = $rs; Err = $err })
@@ -217,6 +222,19 @@ function Invoke-PackageInstall {
             }
         }
 
+        # --- Installed another way (#699) -----------------------------------
+        # The app is here, but not from the declared engine: install nothing.
+        # Its settings and completion below still apply.
+        $otherInstall = $null
+        if (-not ($conflict -and $conflict.Declared) -and (Test-OtherInstallCheckable -Package $pkg)) {
+            try {
+                if ($null -eq $installedApps) { $installedApps = @(Get-InstalledAppRow) }
+                $otherInstall = Find-OtherInstall -Package $pkg -App $installedApps -EngineRoot $engineRoots
+            } catch {
+                Write-Warning "  $($pkg.Name): could not check whether it is already installed another way ($($_.Exception.Message))."
+            }
+        }
+
         if ($conflict -and $conflict.Declared) {
             # The bucket predicted this migration (PreviousInstaller/PreviousId),
             # so the removal command is declared rather than inferred and can
@@ -237,8 +255,9 @@ function Invoke-PackageInstall {
             if (-not $isWhatIf) { Update-PathFromRegistry }
             $migratedFrom = $conflict.Engine
             $predecessorRemoved = (-not $isWhatIf) -and $removal.State -eq 'Uninstalled'
-        } elseif ($conflict) {
-            # Undeclared. The owning engine's id is not knowable from a path,
+        } elseif ($conflict -and -not $otherInstall) {
+            # Undeclared, and either both copies are here already or only some
+            # of the package's commands are. The owning engine's id is not knowable from a path,
             # so auto-removal would be a guess on a destructive operation.
             # Report loudly with the best command we can build and install
             # nothing -- a Failed row is unmissable where a Skipped row would
@@ -249,7 +268,10 @@ function Invoke-PackageInstall {
         }
 
         try {
-            if ($pkg.CustomInstallScript) {
+            if ($otherInstall) {
+                Write-UpdateStatus -Activity 'Install-Package' "  [skip] $($pkg.Name) -- $otherInstall"
+                $result = @{ State = 'AlreadyInstalled'; Reason = $otherInstall }
+            } elseif ($pkg.CustomInstallScript) {
                 if ($isWhatIf) {
                     Write-UpdateStatus -Activity 'Install-Package' "  [DryRun] CustomInstallScript"
                     $result = @{ State = 'Installed'; Reason = '(DryRun)' }
@@ -288,6 +310,7 @@ function Invoke-PackageInstall {
             # coupled to another product, so an unattended upgrade is the bug.
             # Installer='custom' has no engine upgrade path and is left alone.
             if ($result.State -eq 'AlreadyInstalled' -and
+                -not $otherInstall -and
                 -not $NoUpgrade -and
                 -not $pkg.CustomInstallScript -and
                 $pkg.Installer -ne 'custom') {

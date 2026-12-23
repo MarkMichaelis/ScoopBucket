@@ -89,6 +89,7 @@ function Invoke-PackageUpdate {
         Get-PackageUpdateIndex -Installers $nonCustomInstallers
     } else { @{} }
 
+    $installedApps = $null   # every installed app, read when first needed (#699)
     $states = New-Object System.Collections.Generic.List[object]
     $configFailures = New-Object System.Collections.Generic.List[object]
     $runStart = Get-Date
@@ -342,6 +343,19 @@ function Invoke-PackageUpdate {
         # NotInstalled / Skipped: the package is not present / not processed,
         # so there is nothing to configure -- no ConfigScript, no hooks.
         if ($state -in @('NotInstalled', 'Skipped')) {
+            # Here, but not from the declared engine (#699): not missing, so
+            # Update-Package does not offer to install a second copy.
+            if ($state -eq 'NotInstalled') {
+                try {
+                    if ($null -eq $installedApps) {
+                        $installedApps = @(if ($updateIndex['winget']) { $updateIndex['winget'].Values } else { Get-InstalledAppRow })
+                    }
+                    $otherInstall = Find-OtherInstall -Package $pkg -App $installedApps -EngineRoot $engineRoots
+                    if ($otherInstall) { $state = 'AlreadyInstalled'; $reason = $otherInstall }
+                } catch {
+                    Write-Warning "  $($pkg.Name): could not check whether it is already installed another way ($($_.Exception.Message))."
+                }
+            }
             & $addState $pkg $state $reason $null $from $to
             continue
         }

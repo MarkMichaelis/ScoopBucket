@@ -94,6 +94,8 @@ class PackageResult {
                 return $d
             }
             '^(AlreadyLatest|AlreadyInstalled)$' {
+                # Not from the declared engine, so its version is unknown (#699).
+                if ($this.Reason -like 'Installed another way*') { return [string]$this.Reason }
                 if ($from) { return "$from (latest)" }
                 return 'latest'
             }
