@@ -448,7 +448,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
   is left exactly as it is, and `[R]` will be uninstalled.
 - An app that is here, but that the engine the bucket declares did not install,
   stays `[=]` and cannot be checked, because no app is installed twice;
-  uninstall it first to switch. The line at the bottom says so when the cursor
+  uninstall it first to switch. The line at the bottom says why when the cursor
   is on it.
 - A group counts an item as done when it is installed or checked (`9/9`). A `✓`
   before a group means that everything in it is installed; its box is `[=]`
@@ -461,7 +461,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
 - An app listed in several places is one checkbox: a change on one row changes
   them all. Each row says where else it is, dimmed:
   `(also in Developer Base Packages)`. A note too long for the row is shortened,
-  down to `(duplicate)`, and the line at the bottom has all of it.
+  down to `(duplicate)`, and the line at the bottom has as much as fits.
 - A package unfolds (`+[x]`) to show its sub-items, taken from its declaration:
   - **companions** (`Companions`), such as Git settings for Beyond Compare or
     DbxCli for Dropbox, are on by their own default, go off and back on with
@@ -494,8 +494,8 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
     before you confirm there. It also warns about apps that stay but still need
     a removed one.
   - R says why when it cannot remove an item: a checked item needs it, it is
-    `Required`, it was installed another way, or it has no uninstaller (most
-    settings-only manifests).
+    `Required`, another installer put it there (use Windows Settings), or it has
+    no uninstaller (most settings-only manifests).
   - Removals run before installs. Those that need admin share the installs' one
     Windows prompt.
 
