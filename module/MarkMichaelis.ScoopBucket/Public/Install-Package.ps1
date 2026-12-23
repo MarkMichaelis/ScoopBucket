@@ -538,6 +538,22 @@ function Install-Package {
             continue
         }
 
+        # Installed another way (#699): the same check the driver makes.
+        if ($declaredBy) {
+            $otherInstall = $null
+            try {
+                $otherInstall = Find-OtherInstall -Package $declaredBy -App @(Get-InstalledAppRow) -EngineRoot $manifestEngineRoots
+            } catch {
+                Write-Warning "  ${n}: could not check whether it is already installed another way ($($_.Exception.Message))."
+            }
+            if ($otherInstall) {
+                $results.Add([PackageResult]@{
+                        Operation = 'Install'; Status = 'AlreadyInstalled'; Name = $declaredBy.Name; Installer = 'scoop'
+                        Id = $declaredBy.Id; Bundle = '(manifest)'; Reason = $otherInstall })
+                continue
+            }
+        }
+
         if ($declaredBy -and $manifestEngineRoots) {
             $conflict = $null
             try {

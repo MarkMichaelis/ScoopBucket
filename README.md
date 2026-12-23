@@ -433,6 +433,9 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
 - The legend under the keys explains every box. A `✓` before the box marks an
   installed item: `[*]` is checked and will be upgraded, `[=]` is unchecked and
   is left exactly as it is, and `[R]` will be uninstalled.
+- `(installed another way)` marks an app that is here but did not come from the
+  engine the bucket declares. It stays `[=]` and cannot be checked, because no
+  app is installed twice; uninstall it first to switch.
 - A group counts an item as done when it is installed or checked (`9/9`). A `✓`
   before a group means that everything in it is installed; its box is `[=]`
   when none of it is checked. `[~]` means that some of it is still missing.
@@ -742,11 +745,21 @@ Leave the pair in place permanently. Detection keys off what currently
 answers on `PATH`, so once the predecessor is gone the migration is a
 no-op and re-runs are unaffected.
 
-**Undeclared cross-engine installs are still caught**, just not fixed
-automatically: whenever a CLI a package promises resolves to a path owned
-by a *different* engine, `Install-Package` refuses the install and
-`Update-Package` refuses the upgrade, both naming the evidence and the
-exact command to run:
+**No app is installed twice** (#699). An app that is here but did not come from
+its declared engine (Spotify from its own installer, Office from Microsoft)
+counts as installed on every route: the list, `Install-Package`, bundles,
+unattended runs and `Update-Package`. The row says `Installed another way` and
+names what was found, by the app's name in `winget list` or by its commands on
+`PATH`. Its settings and tab completion still apply. To switch to the declared
+copy, uninstall the other one first. If an app is found under a name that is not
+its package's, add that name to `$OtherInstallNames` in
+`Private/OtherInstall.ps1`.
+
+**Undeclared cross-engine duplicates are still caught**, just not fixed
+automatically: when both copies are here already, or only some of a package's
+commands come from a *different* engine, `Install-Package` refuses the install.
+`Update-Package` refuses the upgrade whenever a command comes from a different
+engine. Both name the evidence and the exact command to run:
 
 ```
 rclone: 'rclone' on PATH resolves to C:\ProgramData\scoop\shims\rclone.exe,

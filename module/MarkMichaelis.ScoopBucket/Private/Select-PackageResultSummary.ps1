@@ -54,12 +54,13 @@ function Select-PackageResultSummary {
 
     $suppressed = @{}
     $shown = New-Object System.Collections.Generic.List[object]
+    $another = @($Result | Where-Object { $_.Status -eq 'AlreadyInstalled' -and $_.Reason -like "$($script:OtherInstallPrefix)*" })
     foreach ($r in $Result) {
         if ($changed -contains $r.Status) {
             [void]$shown.Add($r)
             continue
         }
-        $label = if ($labels.ContainsKey($r.Status)) { $labels[$r.Status] } else { $r.Status.ToLowerInvariant() }
+        $label = if ($another -contains $r) { 'installed another way' } elseif ($labels.ContainsKey($r.Status)) { $labels[$r.Status] } else { $r.Status.ToLowerInvariant() }
         if ($suppressed.ContainsKey($label)) { $suppressed[$label]++ } else { $suppressed[$label] = 1 }
     }
 
@@ -68,6 +69,8 @@ function Select-PackageResultSummary {
     # above the changed-only table (consistent with the dispatch messages the
     # drivers already emit). The object stream below stays clean for piping /
     # Export-Csv.
+    # Someone who asked for the app must see why nothing happened (#699).
+    foreach ($r in $another) { Write-Host "$($r.Name): $($r.Reason)" -ForegroundColor Yellow }
     if ($suppressed.Count -gt 0) {
         # Stable order: highest count first, then alphabetical, so the line
         # reads the same way run-to-run.

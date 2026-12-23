@@ -31,10 +31,11 @@ function Install-WingetPackage {
         if ($presence.Present) { return @{ State = 'AlreadyInstalled'; Reason = $presence.Reason } }
     }
 
-    # winget does not see the package, but its command may still be on PATH
-    # from another installer (Node.js from Chocolatey, #674). The installer
-    # often upgrades that copy in place, so the row says what was observed
-    # instead of claiming a "new install".
+    # winget does not see the package, but one of its commands may still be on
+    # PATH (#674). A complete copy never gets here (Find-OtherInstall, #699);
+    # this is a partial one, or a package for one version line (Python 3.13
+    # beside 3.14). The installer often upgrades it in place, so the row says
+    # what was observed instead of claiming a "new install".
     $existingCopy = $null
     if (-not $WhatIf) {
         foreach ($cli in @($Package.CliCommands)) {

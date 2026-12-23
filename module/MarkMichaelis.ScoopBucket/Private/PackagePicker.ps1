@@ -292,8 +292,7 @@ function Test-PickerInstalled {
 function Test-PickerInstalledElsewhere {
     # Installed, but not by the engine the bucket declares (#625): Spotify
     # from its own installer where the bucket declares the scoop package.
-    # Shown as installed and left alone by default; checking it installs the
-    # declared package as well.
+    # Shown as installed and never checked: an app is not installed twice (#699).
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
     # -is [string] first: $true -eq 'Elsewhere' is true in PowerShell.
     $State.Installed.ContainsKey($Identity) -and $State.Installed[$Identity] -is [string] -and $State.Installed[$Identity] -eq 'Elsewhere'
@@ -325,6 +324,8 @@ function Update-PickerRequired {
     # Every way of checking an item ends here, so this one guard keeps a
     # locked item unchecked: Space on it, a group, its package, m or a (#649).
     foreach ($id in @($State.Personal)) { if (Test-PickerLocked -State $State -Identity $id) { [void]$State.Selected.Remove($id) } }
+    # An app installed another way is kept unchecked the same way (#699).
+    foreach ($id in @($State.Selected)) { if (Test-PickerInstalledElsewhere -State $State -Identity $id) { [void]$State.Selected.Remove($id) } }
     $State.Required.Clear()
     $always = @(Get-PickerAlways -State $State)
     foreach ($id in $always) { if (-not $State.Selected.Contains($id)) { [void]$State.Required.Add($id) } }
@@ -345,6 +346,8 @@ function Update-PickerRequired {
         }
         foreach ($p in $closure) { Add-PickerRequired -State $State -Package $p -Bundle $name }
     }
+    # Something checked may need an app installed another way; it is here (#699).
+    foreach ($id in @($State.Required)) { if (Test-PickerInstalledElsewhere -State $State -Identity $id) { [void]$State.Required.Remove($id) } }
     # Every choco package needs Chocolatey.
     if ($State.ChocoId -and -not $State.Selected.Contains($State.ChocoId)) {
         foreach ($id in @($State.Selected) + @($State.Required)) {
@@ -618,14 +621,13 @@ function Get-PickerGroupTarget {
     foreach ($id in $Ids) {
         # Without $env:Data a personal item cannot run, so no step checks it (#649).
         if (Test-PickerLocked -State $State -Identity $id) { continue }
+        # Nor an app installed another way: it is here already (#699).
+        if (Test-PickerInstalledElsewhere -State $State -Identity $id) { continue }
         # An item marked for removal keeps its mark (#697).
         if ($State.Removed.Contains($id)) { continue }
         $installed = Test-PickerInstalled -State $State -Identity $id
-        # An app installed another way (#625) keeps its box like an installed
-        # one, but is not one this bucket can upgrade.
-        $elsewhere = Test-PickerInstalledElsewhere -State $State -Identity $id
         $on = switch ($Step) {
-            1 { if ($installed -or $elsewhere) { $State.Selected.Contains($id) } else { $true } }   # installed items keep their box
+            1 { if ($installed) { $State.Selected.Contains($id) } else { $true } }   # installed items keep their box
             2 { $true }
             3 { $installed -and $State.Leaves[$id].Kind -ne 'Manifest' }              # a config manifest is not re-run
             4 { $Before -contains $id }
@@ -680,6 +682,10 @@ function Switch-PickerNode {
     if ($Node.Kind -ne 'Group') {
         # A locked item (#649) cannot be checked, so Space on it does nothing.
         if (Test-PickerLocked -State $State -Identity $Node.Identity) { return }
+        if (Test-PickerInstalledElsewhere -State $State -Identity $Node.Identity) {
+            $State.Message = "$($Node.Name) is already installed another way. To switch, uninstall it in Windows Settings first."
+            return
+        }
         $on = -not $State.Selected.Contains($Node.Identity)
         if ($on) { [void]$State.Selected.Add($Node.Identity) } else { [void]$State.Selected.Remove($Node.Identity) }
         # A package's companions go with it: off with it, and back on by

@@ -29,3 +29,5 @@ function Invoke-EngineUpdate {
         default      { throw "Invoke-EngineUpdate: unknown Installer '$($Package.Installer)' for '$($Package.Name)'." }
     }
 }
+
+# version-bump probe

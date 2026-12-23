@@ -9,9 +9,9 @@
 #
 # An app installed another way -- Spotify from its own installer where the
 # bucket declares the scoop package -- is invisible to the declared engine,
-# but `winget list` lists every installed app. A package its engine does not
-# find but winget lists under exactly the package's name maps to 'Elsewhere'
-# (#625): the picker shows it installed and leaves it alone.
+# but Get-OtherInstall finds it, with the check the install itself makes
+# (#699). It maps to 'Elsewhere' (#625): the picker shows it installed and does
+# not let it be checked.
 
 function Get-InstalledPackageMap {
     <#
@@ -86,18 +86,14 @@ function Get-InstalledPackageMap {
         }
     }
 
-    # Installed another way (#625): winget lists an app under exactly the
-    # package's name, but the declared engine does not have it.
-    $byName = @{}
-    if ($index.ContainsKey('winget')) {
-        foreach ($row in $index['winget'].Values) {
-            if ($row.Name) { $byName[([string]$row.Name).ToLowerInvariant()] = $true }
-        }
-    }
+    # Installed another way (#625, #699).
+    $apps = @(if ($index.ContainsKey('winget')) { $index['winget'].Values })
+    $engineRoots = $null
+    try { $engineRoots = Get-EngineRootMap } catch { Write-Verbose "Get-InstalledPackageMap: $($_.Exception.Message)" }
     foreach ($id in @($map.Keys)) {
         $n = $nodes[$id]
         if ($map[$id] -eq $true -or $n.Kind -eq 'Manifest' -or -not $n.Name) { continue }
-        if ($byName.ContainsKey(([string]$n.Name).ToLowerInvariant())) { $map[$id] = 'Elsewhere' }
+        if (Get-OtherInstall -Package $n.Package -App $apps -EngineRoot $engineRoots) { $map[$id] = 'Elsewhere' }
     }
     $map
 }
