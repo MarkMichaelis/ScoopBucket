@@ -69,7 +69,8 @@ Describe 'Avalonia manifest' -Tag 'Light' {
     }
 
     It 'ships a non-empty version in the major.minor.patch shape the README mandates' {
-        [string]$script:Manifest.version | Should -Match '^\d+\.\d{2}\.\d{3}$'
+        # At least two digits: the minor grows past 99, as in 1.100.000.
+        [string]$script:Manifest.version | Should -Match '^\d+\.\d{2,}\.\d{3}$'
     }
 
     It 'points its url at its own bundle script' {
