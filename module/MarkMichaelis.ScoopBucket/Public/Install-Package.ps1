@@ -368,8 +368,14 @@ function Install-Package {
             }
             $roots = $null
             try { $roots = Get-EngineRootMap } catch { Write-Verbose "Install-Package: $($_.Exception.Message)" }
+            $apps = @(if ($merged.Count -or $manifestNames.Count) { Get-InstalledAppRow })
+            $installedManifests = @(foreach ($n in $manifestNames) {
+                    $declaration = $bundles | ForEach-Object { $_.Packages } |
+                        Where-Object { $_.Installer -ieq 'scoop' -and ([string]$_.Id -split '/')[-1] -ieq $n } | Select-Object -First 1
+                    if ($declaration -and (Find-OtherInstall -Package $declaration -App $apps -EngineRoot $roots)) { $n }
+                })
             $split = Split-InstallPlanByElevation -Entry @($merged.Values) -Manifest @($manifestNames) -First $firstManifests `
-                -App $(if ($merged.Count) { @(Get-InstalledAppRow) }) -EngineRoot $roots
+                -InstalledManifest $installedManifests -App $apps -EngineRoot $roots
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {
@@ -457,7 +463,7 @@ function Install-Package {
                 $byBundle = @{}
                 foreach ($u in @($split.User.Entries | Where-Object { @($_.Names).Count })) { $byBundle[$u.BundlePath] = $u }
                 $fullBundles = [System.Collections.Generic.List[object]]::new()
-                $manifestNames = New-Object System.Collections.Generic.List[string]
+                $manifestNames = [System.Collections.Generic.List[string]]::new([string[]]@($split.User.Manifests))
                 $firstManifests = @()
             }
         }

@@ -121,7 +121,8 @@ function Test-ChocolateyPackageInstalled {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PackageName)
 
-    $installed = choco list $PackageName --local-only --no-progress | Where-Object {
+    $local = @(Get-ChocoLocalOnlyArgument)
+    $installed = choco list $PackageName @local --no-progress | Where-Object {
         $_ -match "$PackageName\s.*"
     }
     Write-Output (@($installed).Count -gt 0)

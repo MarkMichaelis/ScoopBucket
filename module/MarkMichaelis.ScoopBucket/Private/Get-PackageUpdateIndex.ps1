@@ -204,7 +204,7 @@ function Get-PackageUpdateIndex {
         @{ Installed; Available; UpdateAvailable }.
 
           - winget : `winget list` (Available column populated when outdated)
-          - choco  : `choco list -lo -r` (installed) + `choco outdated -r` (available)
+          - choco  : `choco list -r` (installed) + `choco outdated -r` (available)
           - scoop  : `scoop status` (only outdated apps)
           - npmGlobal : `npm outdated -g --json`
           - dotnetTool: `dotnet tool list -g` (installed only; Available unknown)
@@ -230,8 +230,10 @@ function Get-PackageUpdateIndex {
             # (e.g. Warp's "v0.2026.05.27.15.44.stable_01") survive intact, then
             # restore it. Guarded -- a headless / redirected host where the
             # buffer can't be set just falls back to winget's default width.
+            # Not tried at all when redirected: a caller's -ErrorVariable
+            # collects even the errors caught here (#699).
             $prevWidth = $null
-            try { $prevWidth = [Console]::BufferWidth } catch { $prevWidth = $null }
+            try { if (-not [Console]::IsOutputRedirected) { $prevWidth = [Console]::BufferWidth } } catch { $prevWidth = $null }
             try { if ($null -ne $prevWidth -and $prevWidth -lt 512) { [Console]::BufferWidth = 512 } } catch { }
             try {
                 $out = & winget list --accept-source-agreements 2>$null
@@ -244,7 +246,8 @@ function Get-PackageUpdateIndex {
 
     if ($want.Contains('choco') -and (Get-Command choco -ErrorAction SilentlyContinue)) {
         try {
-            $installedOut = & choco list --local-only --limit-output --no-progress 2>$null
+            $local = @(Get-ChocoLocalOnlyArgument)
+            $installedOut = & choco list @local --limit-output --no-progress 2>$null
             $cmap = @{}
             foreach ($line in @($installedOut | ForEach-Object { [string]$_ })) {
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }

@@ -344,6 +344,8 @@ Describe 'Invoke-PackageInstall pipeline' -Tag 'Light','Module' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Install-ChocoPackage      { return @{State='Installed'; Reason=$null} }
         Mock -ModuleName MarkMichaelis.ScoopBucket Install-NpmGlobalPackage  { return @{State='Installed'; Reason=$null} }
         Mock -ModuleName MarkMichaelis.ScoopBucket Install-DotnetToolPackage { return @{State='Installed'; Reason=$null} }
+        # These packages must not match what this PC really has (#699).
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-InstalledAppRow { }
     }
 
     It 'dispatches packages to the correct engine' {
