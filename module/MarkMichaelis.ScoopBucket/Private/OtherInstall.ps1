@@ -5,13 +5,15 @@
 # An engine sees only its own installs: Spotify from its own installer is not
 # in `scoop list`. Two signals fill the gap:
 #
-#   1. Its name. `winget list` lists every installed app, whoever installed it.
+#   1. Its name, in `winget list` and in Windows' own list of installed
+#      programs. Whoever installed an app, it is in one of them.
 #   2. Its commands. A copy outside winget's reach (a vendor's zip, Node.js from
 #      Chocolatey) still answers on PATH. ALL of a package's commands must
 #      resolve: one tool of the Sysinternals Suite is not the suite.
 #
 # A wrong match stops an install, so what is likely to be something else never
-# counts: website shortcuts a browser lists as apps, Store alias stubs,
+# counts: website shortcuts a browser lists as apps, launchers that come with
+# Windows under the name of the app they advertise, Store alias stubs,
 # Windows' own System32 tools, and the packages Test-OtherInstallCheckable
 # leaves out.
 
@@ -25,6 +27,7 @@ $script:OtherInstallNames = @{
     'Visual Studio Code'                = @('microsoft visual studio code')
     'TotalCommander'                    = @('total commander')
     'Zoom'                              = @('zoom workplace')
+    'Spotify'                           = @('spotify music', 'spotify . music and podcasts')
     'GeoSetter'                         = @('geosetter')
     'SmugMug'                           = @('smugmug')
     'Epubor'                            = @('epubor ultimate')
@@ -35,6 +38,14 @@ $script:OtherInstallNames = @{
         'microsoft office (ltsc )?(home|professional|standard|personal)\b.*'
     )
 }
+
+# Ids of rows that are not the app they are named after:
+#   - A website installed as an app. Chromium browsers name its uninstall entry
+#     after an id of 32 letters a-p (cut short in a narrow console); Edge
+#     packages it as an MSIX named after the site ('MSIX\www.notion.so-6F2A1B3C_...').
+#   - Launchers preinstalled with Windows: the Office hub, once named
+#     "Microsoft 365 (Office)", and the old consumer Teams.
+$script:NotTheAppId = '^ARP\\User\\.*\\(_crx_)?[a-p]{8,32}$|^MSIX\\[a-z0-9.-]+\.[a-z]{2,}-[0-9A-F]{8}_|^MSIX\\(Microsoft\.MicrosoftOfficeHub|MicrosoftTeams)_'
 
 function Get-ComparableAppName {
     # An installed app's display name without what varies between copies of the
@@ -80,7 +91,7 @@ function Get-OtherInstall {
         not have it (Find-OtherInstall does both).
 
     .PARAMETER App
-        The rows of `winget list` (ConvertFrom-WingetVersionTable values).
+        Every installed app (Get-InstalledAppRow).
 
     .PARAMETER EngineRoot
         Get-EngineRootMap output. $null leaves the PATH signal out: without it
@@ -116,10 +127,7 @@ function Get-OtherInstall {
     $pattern = '^(?:' + ($wanted -join '|') + ')$'
     foreach ($row in $App) {
         if (-not $row -or -not $row.Name) { continue }
-        # A website installed as an app: Chromium browsers name its uninstall
-        # entry after a 32-character id, and Edge packages it as an MSIX named
-        # after the site.
-        if ([string]$row.Id -match '^ARP\\User\\.*\\(_crx_)?[0-9a-p]{32}$|^MSIX\\[^\\]*\.(com|net|org|io|app|ai)-[0-9A-F]{8}_') { continue }
+        if ([string]$row.Id -match $script:NotTheAppId) { continue }
         if ((Get-ComparableAppName -Name $row.Name) -match $pattern) { return "'$($row.Name)' is already on this PC" }
     }
     if ($paths.Count) { return "$(@($Package.CliCommands)[0]) already runs from $($paths[0])" }
@@ -127,11 +135,38 @@ function Get-OtherInstall {
 }
 
 function Get-InstalledAppRow {
-    # Every installed app, as `winget list` rows.
+    <#
+    .SYNOPSIS
+        Every installed app, as rows with a Name and an Id.
+    .DESCRIPTION
+        `winget list` plus Windows' own list of installed programs. The second
+        keeps the check working where winget is missing or cuts long names to
+        the width of a console that is not there; the first adds Store apps.
+    .PARAMETER Index
+        A Get-PackageUpdateIndex result that covers winget, when the caller
+        has one already.
+    #>
+    [OutputType([object[]])]
+    param([AllowNull()][hashtable]$Index)
+    if (-not $Index -or -not $Index.ContainsKey('winget')) { $Index = Get-PackageUpdateIndex -Installers 'winget' }
+    if ($Index -and $Index['winget']) { $Index['winget'].Values }
+    Get-UninstallEntryRow
+}
+
+function Get-UninstallEntryRow {
+    # The programs Windows Settings lists, with ids in winget's form.
     [OutputType([object[]])]
     param()
-    $index = Get-PackageUpdateIndex -Installers 'winget'
-    @(if ($index -and $index['winget']) { $index['winget'].Values })
+    if (-not $IsWindows) { return }
+    foreach ($root in @(
+            @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Id = 'ARP\Machine\X64' }
+            @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'; Id = 'ARP\Machine\X86' }
+            @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Id = 'ARP\User\X64' })) {
+        foreach ($key in @(Get-ChildItem -LiteralPath $root.Path -ErrorAction Ignore)) {
+            $name = [string]$key.GetValue('DisplayName')
+            if ($name -and $key.GetValue('SystemComponent') -ne 1) { @{ Name = $name; Id = "$($root.Id)\$($key.PSChildName)" } }
+        }
+    }
 }
 
 function Find-OtherInstall {

@@ -28,6 +28,7 @@ Describe 'Get-OtherInstall (#699)' -Tag 'Light', 'Module' {
         @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'Spotify' }
         @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'SPOTIFY 1.2.50.335' }
         @{ Package = 'Zoom'; Installer = 'scoop'; Id = 'extras/zoom'; Listed = 'Zoom Workplace (64-bit)' }
+        @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'Spotify - Music and Podcasts' }
         @{ Package = '7-Zip'; Installer = 'winget'; Id = '7Zip.7Zip'; Listed = '7-Zip 24.08 (x64)' }
         @{ Package = 'Beyond Compare'; Installer = 'scoop'; Id = 'extras/beyondcompare'; Listed = 'Beyond Compare 5.1.2' }
         @{ Package = 'calibre'; Installer = 'winget'; Id = 'calibre.calibre'; Listed = 'calibre 64bit' }
@@ -47,7 +48,12 @@ Describe 'Get-OtherInstall (#699)' -Tag 'Light', 'Module' {
         @{ Package = 'Everything'; Installer = 'winget'; Id = 'voidtools.Everything'; Listed = 'Everything CLI'; ListedId = 'X' }
         @{ Package = 'Microsoft 365 Apps for Enterprise'; Installer = 'choco'; Id = 'Office365ProPlus'; Listed = 'Microsoft Visio Professional 2024 - en-us'; ListedId = 'X' }
         @{ Package = 'Microsoft 365 Apps for Enterprise'; Installer = 'choco'; Id = 'Office365ProPlus'; Listed = 'Microsoft 365 Copilot'; ListedId = 'X' }
-        # A website shortcut from a browser.
+        # Launchers that come with Windows.
+        @{ Package = 'Microsoft 365 Apps for Enterprise'; Installer = 'choco'; Id = 'Office365ProPlus'; Listed = 'Microsoft 365 (Office)'; ListedId = 'MSIX\Microsoft.MicrosoftOfficeHub_18.2.1_x64__8wekyb3d8bbwe' }
+        @{ Package = 'Microsoft Teams'; Installer = 'winget'; Id = 'Microsoft.Teams'; Listed = 'Microsoft Teams'; ListedId = 'MSIX\MicrosoftTeams_23.1_x64__8wekyb3d8bbwe' }
+        # Website shortcuts from a browser.
+        @{ Package = 'Notion'; Installer = 'winget'; Id = 'Notion.Notion'; Listed = 'Notion'; ListedId = 'MSIX\www.notion.so-6F2A1B3C_1.0.0.0_neutral__abc' }
+        @{ Package = 'Zoom'; Installer = 'scoop'; Id = 'extras/zoom'; Listed = 'Zoom'; ListedId = 'MSIX\app.zoom.us-6F2A1B3C_1.0.0.0_neutral__abc' }
         @{ Package = 'Spotify'; Installer = 'scoop'; Id = 'extras/spotify'; Listed = 'Spotify'; ListedId = 'ARP\User\X64\pjibgclleladliembfgfagdaldikeohf' }
         # Another version line is another app.
         @{ Package = 'Python'; Installer = 'winget'; Id = 'Python.Python.3.14'; Listed = 'Python 3.12.4 (64-bit)'; ListedId = 'X' }
@@ -88,6 +94,7 @@ Describe 'Get-OtherInstall (#699)' -Tag 'Light', 'Module' {
 
 Describe 'No route installs a second copy (#699)' -Tag 'Light', 'Module' {
     BeforeEach {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-UninstallEntryRow { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-EngineRootMap { $script:Roots }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { $null }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence { @{ Present = $false; Reason = '' } }
@@ -155,6 +162,29 @@ Describe 'No route installs a second copy (#699)' -Tag 'Light', 'Module' {
         $r.Reason | Should -Match '^Installed another way'
     }
 
+    It 'the update driver does not fail for a lone copy from another engine' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { 'C:\ProgramData\chocolatey\bin\gh.exe' }
+        (Invoke-PackageUpdate -Packages $script:gh -Bundle 'T' -SkipCompletion 6>$null).Status | Should -Be 'AlreadyInstalled'
+    }
+
+    It 'does not ask for admin to install nothing' {
+        $split = & $script:M { param($p, $r) Split-InstallPlanByElevation -EngineRoot $r -App @(@{ Name = 'Spotify'; Id = 'X' }) -Entry @(
+                [pscustomobject]@{ BundlePath = 'T.ps1'; Bundle = 'T'; Names = $p.Name; Skip = @(); Packages = $p }) } @(
+            $script:spotify, [Package]@{ Name = 'Notion'; Installer = 'winget'; Id = 'Notion.Notion' }) $script:Roots
+        $split.Admin.Labels | Should -Be 'Notion'
+        $split.User.Entries.Names | Should -Be 'Spotify'
+    }
+
+    It 'the list asks the declared engine before it locks a row' {
+        $catalog = @{ Roots = @([pscustomobject]@{ Kind = 'Package'; Name = 'Spotify'; Key = 'k'; Identity = 'scoop|extras/spotify'; Package = $script:spotify; Bundle = 'T' }); Bundles = @{}; Order = @() }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-PickerSubItems { @() }
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { '' }
+        $get = { & $script:M { param($c) Get-InstalledPackageMap -Catalog $c } $catalog }
+        (& $get)['scoop|extras/spotify'] | Should -BeExactly 'Elsewhere'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence { @{ Present = $true; Reason = '' } }
+        (& $get)['scoop|extras/spotify'] | Should -BeOfType [bool]
+    }
+
     It 'the summary names it, so a run that installs nothing says why' {
         $row = [PackageResult]@{ Status = 'AlreadyInstalled'; Name = 'Spotify'; Reason = 'Installed another way: evidence.' }
         $text = & $script:M { param($r) Select-PackageResultSummary -Result $r } @($row) 6>&1 | Out-String
@@ -169,6 +199,7 @@ Describe 'A bare manifest is not a way around it (#699)' -Tag 'Light', 'Module' 
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { $null }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence { @{ Present = $false; Reason = '' } }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackageUpdateIndex { @{ winget = @{ x = @{ Name = 'GeoSetter 3.5.3'; Id = 'X'; Installed = '3.5.3' } } } }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-UninstallEntryRow { }
         Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand { $global:LASTEXITCODE = 0 }
         $bucket = Join-Path $TestDrive 'bucket'
         $null = New-Item -ItemType Directory -Path $bucket

@@ -225,6 +225,23 @@ function Invoke-PackageUpdate {
                 Write-Warning "  $($pkg.Name): cross-engine install detection failed ($($_.Exception.Message)); proceeding with the declared engine."
             }
         }
+        # A copy from somewhere else that is the only one (#699): installed, and
+        # not this package's to upgrade. Its settings are still re-applied.
+        $findOther = {
+            try {
+                if ($null -eq $installedApps) { $installedApps = @(Get-InstalledAppRow -Index $updateIndex) }
+                Find-OtherInstall -Package $pkg -App $installedApps -EngineRoot $engineRoots
+            } catch {
+                Write-Warning "  $($pkg.Name): could not check whether it is already installed another way ($($_.Exception.Message))."
+            }
+        }
+        if ($engineConflict -and -not $engineConflict.Declared) {
+            $otherInstall = . $findOther
+            if ($otherInstall) {
+                if (& $runConfigScript $pkg) { & $addState $pkg 'AlreadyInstalled' $otherInstall $null }
+                continue
+            }
+        }
         if ($engineConflict) {
             $hint = if ($engineConflict.Declared) {
                 "Run Install-Package -Name '$($pkg.Name)' to migrate it (the declared predecessor is removed first), or remove it by hand: $($engineConflict.UninstallCommand)"
@@ -340,32 +357,27 @@ function Invoke-PackageUpdate {
             continue
         }
 
+        # Here, but not from the declared engine (#699): not missing, so
+        # Update-Package does not offer to install a second copy.
+        if ($state -eq 'NotInstalled') {
+            $otherInstall = . $findOther
+            if ($otherInstall) { $state = 'AlreadyInstalled'; $reason = $otherInstall }
+        }
+
         # NotInstalled / Skipped: the package is not present / not processed,
         # so there is nothing to configure -- no ConfigScript, no hooks.
         if ($state -in @('NotInstalled', 'Skipped')) {
-            # Here, but not from the declared engine (#699): not missing, so
-            # Update-Package does not offer to install a second copy.
-            if ($state -eq 'NotInstalled') {
-                try {
-                    if ($null -eq $installedApps) {
-                        $installedApps = @(if ($updateIndex['winget']) { $updateIndex['winget'].Values } else { Get-InstalledAppRow })
-                    }
-                    $otherInstall = Find-OtherInstall -Package $pkg -App $installedApps -EngineRoot $engineRoots
-                    if ($otherInstall) { $state = 'AlreadyInstalled'; $reason = $otherInstall }
-                } catch {
-                    Write-Warning "  $($pkg.Name): could not check whether it is already installed another way ($($_.Exception.Message))."
-                }
-            }
             & $addState $pkg $state $reason $null $from $to
             continue
         }
 
-        # AlreadyLatest / SelfManaged / NoAutoUpdateSupport / Held: the package
+        # AlreadyLatest / SelfManaged / NoAutoUpdateSupport / Held /
+        # AlreadyInstalled (#699): the package
         # IS installed but there was no version bump, so PATH refresh,
         # PostUpdateScript, and completion re-register are intentionally
         # skipped. ConfigScript STILL runs -- idempotent config is re-applied
         # on every update regardless of whether a new version was fetched.
-        if ($state -in @('AlreadyLatest', 'SelfManaged', 'NoAutoUpdateSupport', 'Held')) {
+        if ($state -in @('AlreadyLatest', 'SelfManaged', 'NoAutoUpdateSupport', 'Held', 'AlreadyInstalled')) {
             if (-not (& $runConfigScript $pkg)) { continue }
             & $addState $pkg $state $reason $null $from $to
             continue

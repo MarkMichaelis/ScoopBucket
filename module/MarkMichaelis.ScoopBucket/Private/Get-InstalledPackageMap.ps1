@@ -87,13 +87,15 @@ function Get-InstalledPackageMap {
     }
 
     # Installed another way (#625, #699).
-    $apps = @(if ($index.ContainsKey('winget')) { $index['winget'].Values })
+    $apps = @(Get-InstalledAppRow -Index $index)
     $engineRoots = $null
     try { $engineRoots = Get-EngineRootMap } catch { Write-Verbose "Get-InstalledPackageMap: $($_.Exception.Message)" }
     foreach ($id in @($map.Keys)) {
         $n = $nodes[$id]
         if ($map[$id] -eq $true -or $n.Kind -eq 'Manifest' -or -not $n.Name) { continue }
-        if (Get-OtherInstall -Package $n.Package -App $apps -EngineRoot $engineRoots) { $map[$id] = 'Elsewhere' }
+        if (-not (Get-OtherInstall -Package $n.Package -App $apps -EngineRoot $engineRoots)) { continue }
+        # The bulk list can miss a Store app that a query for its id finds.
+        $map[$id] = if ((Get-PackagePresence -Package $n.Package).Present -eq $true) { $true } else { 'Elsewhere' }
     }
     $map
 }

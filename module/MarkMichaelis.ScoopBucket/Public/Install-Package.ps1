@@ -366,7 +366,10 @@ function Install-Package {
                     $merged[$pe.BundlePath] = $pe
                 }
             }
-            $split = Split-InstallPlanByElevation -Entry @($merged.Values) -Manifest @($manifestNames) -First $firstManifests
+            $roots = $null
+            try { $roots = Get-EngineRootMap } catch { Write-Verbose "Install-Package: $($_.Exception.Message)" }
+            $split = Split-InstallPlanByElevation -Entry @($merged.Values) -Manifest @($manifestNames) -First $firstManifests `
+                -App $(if ($merged.Count) { @(Get-InstalledAppRow) }) -EngineRoot $roots
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {
@@ -492,6 +495,7 @@ function Install-Package {
         }
     }
 
+    $manifestApps = @(if (@($Names).Count -gt 0) { Get-InstalledAppRow })
     foreach ($n in @($Names)) {
         # --- Cross-engine gate for the manifest path (#464) ----------------
         # This path dispatches `scoop install <manifest>` directly and never
@@ -542,7 +546,7 @@ function Install-Package {
         if ($declaredBy) {
             $otherInstall = $null
             try {
-                $otherInstall = Find-OtherInstall -Package $declaredBy -App @(Get-InstalledAppRow) -EngineRoot $manifestEngineRoots
+                $otherInstall = Find-OtherInstall -Package $declaredBy -App $manifestApps -EngineRoot $manifestEngineRoots
             } catch {
                 Write-Warning "  ${n}: could not check whether it is already installed another way ($($_.Exception.Message))."
             }
