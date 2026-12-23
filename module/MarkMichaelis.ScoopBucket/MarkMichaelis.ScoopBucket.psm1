@@ -12,11 +12,6 @@
 
 $ErrorActionPreference = 'Stop'
 
-# Loading the module is never part of a preview: when `Install-Package -DryRun`
-# loaded it, scoop's setup was only previewed too, and no scoop app looked
-# installed. Removed again at the end, so a caller's own setting still counts.
-$WhatIfPreference = $false
-
 # Re-dot-source the class inside the module scope so internal functions
 # can also reference [Package] (ScriptsToProcess only loads it into the
 # caller scope).
@@ -66,5 +61,3 @@ try { Update-FormatData -PrependPath $formatFile } catch { Write-Warning "MarkMi
 # package spellings. The completer is regex-driven and cached, so it's
 # safe to register unconditionally at module load.
 try { Register-PackageNameCompleter } catch { Write-Verbose "Register-PackageNameCompleter: $($_.Exception.Message)" }
-
-Remove-Variable -Name WhatIfPreference -Scope Script

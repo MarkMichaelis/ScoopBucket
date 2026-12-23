@@ -32,6 +32,10 @@ function Get-PackagePresence {
         [Parameter(Mandatory)][object]$Package
     )
 
+    # Only reads, so a preview reads for real: `scoop list` registers its table
+    # layout as it runs, and with that step previewed it prints no table (#699).
+    $WhatIfPreference = $false
+
     $id = [string]$Package.Id
     $installer = [string]$Package.Installer
     # A CustomInstallScript makes the package custom whatever Installer says,
