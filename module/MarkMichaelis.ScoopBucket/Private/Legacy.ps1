@@ -280,7 +280,8 @@ function Get-Program {
         'HKLM:\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
         'Microsoft.PowerShell.Core\Registry::HKEY_USERS\.DEFAULT\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 
-    $ProgramRegistryKeys | Get-ChildItem | Get-ItemProperty |
+    # Not every PC has all of these keys, and a missing one is fatal here (#701).
+    $ProgramRegistryKeys | Where-Object { Test-Path $_ } | Get-ChildItem | Get-ItemProperty |
         Select-Object *, @{Name = 'Name'; Expression = {
                 if (($_ | Get-Member 'DisplayName') -and $_.DisplayName) {
                     $_.DisplayName

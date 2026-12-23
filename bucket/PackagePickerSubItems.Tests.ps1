@@ -189,7 +189,7 @@ Describe 'Picker sub-items in the tree (#559)' -Tag 'Light', 'Module' {
         $all | Should -Not -Contain 'app again'
     }
 
-    It 'does not offer Chocolatey again under "Also available"' {
+    It 'does not offer Chocolatey again as an item no bundle installs' {
         $script:catalog.Roots.Name | Should -Not -Contain 'Dev'
     }
 }

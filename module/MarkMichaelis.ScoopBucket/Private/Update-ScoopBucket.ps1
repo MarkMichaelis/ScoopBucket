@@ -12,6 +12,32 @@
 # subsequent per-app `scoop update <app>` calls always see the latest
 # manifests.
 
+function Set-ScoopQuietUpdate {
+    <#
+    .SYNOPSIS
+        Turn off the list of commits scoop prints for every bucket it updates
+        (#701), so an update shows only 'Updating Buckets...'.
+    .DESCRIPTION
+        `scoop install` updates the buckets too when they are a few hours old,
+        so filtering the output of `scoop update` alone would not be enough.
+        This is scoop's own setting, stored per user, so a `scoop update` typed
+        by hand is quiet too. A value the owner set is kept. Checked once
+        per session; a failed check is tried again at the next call, and never
+        stops the install or update that follows.
+    #>
+    [CmdletBinding()]
+    param()
+    if ($script:ScoopQuietUpdateChecked) { return }
+    try {
+        if ((& scoop config show_update_log *>&1 | Out-String) -match 'is not set') {
+            $null = & scoop config show_update_log false *>&1
+        }
+        $script:ScoopQuietUpdateChecked = $true
+    } catch {
+        Write-Verbose "Set-ScoopQuietUpdate: $($_.Exception.Message)"
+    }
+}
+
 function Update-ScoopBucket {
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -29,7 +55,8 @@ function Update-ScoopBucket {
         return @{ State = 'Refreshed'; Reason = '(WhatIf)' }
     }
 
-    Write-UpdateStatus 'Refreshing scoop bucket clones (scoop update)...'
+    Set-ScoopQuietUpdate
+    Write-UpdateStatus 'Updating Buckets...'
     Write-Verbose '  scoop update (refresh bucket clones)'
     # Capture all streams (scoop writes progress via Write-Host which
     # in PS7 lands on the Information stream, not stdout).

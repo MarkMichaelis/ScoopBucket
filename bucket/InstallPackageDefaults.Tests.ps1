@@ -102,6 +102,43 @@ Describe 'Get-Package reports each package''s default (#454)' -Tag 'Light', 'Mod
     }
 }
 
+Describe 'What ''*'' does with a package for a program that may be absent (#701)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        $script:toolBucket = Join-Path $TestDrive 'tool'
+        New-Item -ItemType Directory -Path $script:toolBucket | Out-Null
+        New-FixtureBundle -Bucket $script:toolBucket -Bundle 'Tool' -PackagesText @'
+    [Package]@{ Name = 'McAfeeUninstall'; Installer = 'winget'; Id = 'Test.McAfee' }
+    [Package]@{ Name = 'lima';            Installer = 'winget'; Id = 'Test.Lima' }
+'@
+        $script:planned = {
+            param([hashtable]$Requested = @{})
+            $path = Join-Path $script:toolBucket 'Tool.ps1'
+            $request = @{}
+            foreach ($k in $Requested.Keys) { $request[$path] = $Requested[$k] }
+            $plan = & (Get-Module MarkMichaelis.ScoopBucket) {
+                param($b, $r) Resolve-DefaultInstallSet -Bundle @($b) -Requested $r
+            } ([pscustomobject]@{ Bundle = 'Tool'; BundlePath = $path }) $request
+            $plan.Failed | Should -BeNullOrEmpty
+            @($plan.Names[$path])
+        }
+    }
+
+    It 'installs it where the program is there' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Program { [pscustomobject]@{ Name = 'WebAdvisor by McAfee' } }
+        & $script:planned | Should -Be @('McAfeeUninstall', 'lima')
+    }
+
+    It 'leaves it out where the program is not there' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Program { }
+        & $script:planned | Should -Be @('lima')
+    }
+
+    It 'can still plan the bundle when it is named and the program is not there' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Program { }
+        & $script:planned @{ Tool = @('McAfeeUninstall') } | Should -Be @('lima')
+    }
+}
+
 Describe 'Install-Package -Name ''*'' (#454)' -Tag 'Light', 'Module' {
     BeforeEach {
         # The in-place install path is what an elevated window takes (#630).

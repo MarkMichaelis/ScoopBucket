@@ -153,6 +153,9 @@ function Invoke-ScoopCommand {
         throw "Invoke-ScoopCommand: could not locate scoop's entry script (looked under `$env:SCOOP and for scoop.ps1 on PATH). Is scoop installed?"
     }
 
+    # Both can update the buckets first.
+    if ($ArgumentList[0] -in 'install', 'update') { Set-ScoopQuietUpdate }
+
     # The module runs with $ErrorActionPreference = 'Stop' (see the .psm1).
     # Relax it for the native call so scoop's stderr chatter and a non-zero
     # exit code come back as output + an exit code -- which is what every

@@ -154,9 +154,8 @@ Describe 'The picker''s tree is built from the bucket (#543)' -Tag 'Light', 'Mod
 
     It 'puts what no bundle installs under the top-level group its folder is named after' {
         $rootB = $script:catalog.Roots | Where-Object Name -eq 'Root B'
-        $extra = $rootB.Children | Where-Object Name -eq 'Also available'
-        $extra.Kind | Should -Be 'Group'
-        $extra.Children.Name | Should -Be @('l1')
+        $rootB.Children[-1].Name | Should -Be 'l1' -Because 'it follows the items the bundle installs'
+        Find-Node -Nodes $script:catalog.Roots -Name 'Also available' | Should -BeNullOrEmpty -Because 'the extra level is gone (#701)'
     }
 
     It 'gives a folder no top-level group matches a group of its own' {
@@ -317,7 +316,7 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
         & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $script:state $rootA | Should -Be '[~]'
     }
 
-    # #695: "Also available" said [ ] 0/9 over nine installed items.
+    # #695: "Also available" (removed in #701) said [ ] 0/9 over nine installed items.
     It 'shows a group whose items are all installed as complete, with nothing checked (#695)' {
         $child = Find-Node -Nodes $script:catalog.Roots -Name 'Child'
         foreach ($c2 in $true, 'Elsewhere') {
@@ -805,7 +804,7 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
 
     It 'wraps a long description onto the two bottom lines' {
         $state = & $script:newOwnerState 'D:\Data'
-        $mine = Find-Node -Nodes $script:ownerCatalog.Roots -Name 'mine'
+        $mine = Find-Node -Nodes $state.Catalog.Roots -Name 'mine'
         $mine.Description = ('word ' * 30).Trim()
         try {
             $rows = & $script:M { param($s) Get-PickerRows -State $s } $state

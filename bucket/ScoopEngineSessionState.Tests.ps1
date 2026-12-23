@@ -260,6 +260,22 @@ Describe 'Invoke-ScoopCommand plumbing' -Tag 'Light', 'Module' {
             Should -BeIn @('pwsh', 'powershell')
     }
 
+    It 'turns off scoop''s commit list before <Command>: <Quiet> (#701)' -ForEach @(
+        # These two update the buckets first, and their output reaches the user.
+        @{ Command = 'install';   Quiet = $true }
+        @{ Command = 'update';    Quiet = $true }
+        @{ Command = 'uninstall'; Quiet = $false }
+        @{ Command = 'list';      Quiet = $false }
+    ) {
+        $log = Join-Path $TestDrive "calls-$Command.txt"
+        $entry = Join-Path $TestDrive "scoop-$Command.ps1"
+        Set-Content -LiteralPath $entry -Value "Add-Content -LiteralPath '$log' -Value 'ran'"
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopEntryScript { $entry }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Set-ScoopQuietUpdate { Add-Content -LiteralPath $log -Value 'quiet' }
+        $null = & (Get-Module MarkMichaelis.ScoopBucket) { param($c) Invoke-ScoopCommand $c } $Command
+        Get-Content -LiteralPath $log | Should -Be @(if ($Quiet) { 'quiet' }; 'ran')
+    }
+
     It 'fails with an actionable message when scoop cannot be located' {
         $mod = Get-Module MarkMichaelis.ScoopBucket
         {

@@ -83,18 +83,21 @@ function Get-PickerShownLeaves {
     $shown.ToArray()
 }
 
-function Get-PickerCatalogWithoutPersonal {
-    # The catalog without the items set up for the bucket's owner (#649), for
-    # a PC without $env:Data: they read from that folder, so they cannot work
-    # there. An installed one stays, so nothing installed vanishes from the
-    # list, and a group left empty goes too. Returns a copy; the caller's
-    # catalog is not changed.
+function Get-PickerOfferedCatalog {
+    # The catalog without the items this PC cannot use. A group left empty goes
+    # too. Returns a copy; the caller's catalog is not changed.
+    #   - An item set up for the bucket's owner, on a PC without $env:Data
+    #     (#649): it reads from that folder, so it cannot work there. An
+    #     installed one stays, so nothing installed vanishes from the list.
+    #   - An item for a program that is not on this PC (#701), installed or
+    #     not: once McAfee is gone, its removal tool has nothing left to do.
     param([Parameter(Mandatory)][object]$Catalog, [hashtable]$Installed = @{})
     $copies = [System.Collections.Generic.Dictionary[object, object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
     $copy = {
         param($n)
         if ($copies.ContainsKey($n)) { return $copies[$n] }
-        if ($n.Kind -ne 'Group' -and $n.PSObject.Properties['Personal'] -and $n.Personal -and
+        if ($n.Kind -ne 'Group' -and -not (Test-PackageTargetPresent -Name $n.Name)) { return $null }
+        if (-not $env:Data -and $n.Kind -ne 'Group' -and $n.PSObject.Properties['Personal'] -and $n.Personal -and
             -not ($Installed.ContainsKey($n.Identity) -and $Installed[$n.Identity])) { return $null }
         $clone = $n.PSObject.Copy()
         $copies[$n] = $clone   # before the children, so a link cycle terminates
@@ -132,17 +135,15 @@ function New-PickerState {
         [bool]$Rerun = $false
     )
 
-    # Without the owner's Data folder, the owner's items are not offered (#649).
-    # A hidden item is never installed as a companion either: it counts as an
-    # unchecked companion, which installing its package leaves out (#559).
+    # What this PC cannot use is not offered (#649, #701). A hidden item is
+    # never installed as a companion either: it counts as an unchecked
+    # companion, which installing its package leaves out (#559).
     $hidden = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    if (-not $env:Data) {
-        $whole = $Catalog
-        $Catalog = Get-PickerCatalogWithoutPersonal -Catalog $Catalog -Installed $Installed
-        $kept = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($root in $Catalog.Roots) { foreach ($leaf in (Get-PickerLeaves -Node $root)) { [void]$kept.Add($leaf.Identity) } }
-        foreach ($root in $whole.Roots) { foreach ($leaf in (Get-PickerLeaves -Node $root)) { if (-not $kept.Contains($leaf.Identity)) { [void]$hidden.Add($leaf.Identity) } } }
-    }
+    $whole = $Catalog
+    $Catalog = Get-PickerOfferedCatalog -Catalog $Catalog -Installed $Installed
+    $kept = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($root in $Catalog.Roots) { foreach ($leaf in (Get-PickerLeaves -Node $root)) { [void]$kept.Add($leaf.Identity) } }
+    foreach ($root in $whole.Roots) { foreach ($leaf in (Get-PickerLeaves -Node $root)) { if (-not $kept.Contains($leaf.Identity)) { [void]$hidden.Add($leaf.Identity) } } }
 
     # One leaf per identity. A package's own node wins over a manifest node for
     # the same thing, so labels and details describe the package.
