@@ -432,7 +432,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
   installed, so `d` (defaults) selects what `Install-Package -Name '*'` installs.
 - The legend under the keys explains every box. A `✓` before the box marks an
   installed item: `[*]` is checked and will be upgraded, `[=]` is unchecked and
-  is left exactly as it is.
+  is left exactly as it is, and `[R]` will be uninstalled.
 - A group counts an item as done when it is installed or checked (`9/9`). A `✓`
   before a group means that everything in it is installed; its box is `[=]`
   when none of it is checked. `[~]` means that some of it is still missing.
@@ -462,7 +462,18 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
   nothing.
 - Enter shows what will happen -- new installs, upgrades, what your choices
   need, and what stays as it is -- and `y` installs it. Esc cancels.
-- It never uninstalls: unchecking an installed item only skips its upgrade.
+- **R** marks an installed app for removal, shown as a red `[R]`; R again keeps
+  it. Unchecking an app never removes it: that only skips its upgrade.
+  - R works on one app at a time, not on a group. An app's companions stay
+    installed unless you mark them too.
+  - Enter lists the removals first, in red and by name. Nothing is uninstalled
+    before you confirm there. It also warns about apps that stay but still need
+    a removed one.
+  - R says why when it cannot remove an item: a checked item needs it, it is
+    `Required`, it was installed another way, or it has no uninstaller (most
+    settings-only manifests).
+  - Removals run before installs. Those that need admin share the installs' one
+    Windows prompt.
 
 It needs an interactive console and never waits for one: anywhere else it
 refuses at once, so name what to install or use `Install-Package -Name '*'`.

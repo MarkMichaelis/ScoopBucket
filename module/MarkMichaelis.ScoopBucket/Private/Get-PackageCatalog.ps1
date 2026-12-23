@@ -107,6 +107,10 @@ function Get-PackageCatalog {
             Description = if ($json -and $json.description -is [string]) { $json.description } else { '' }
             Personal    = $markers -contains 'personal'
             Hidden      = $markers -contains 'hidden'
+            # Whether `scoop uninstall` undoes the install (#697): a manifest
+            # with an installer or install script and no uninstaller would only
+            # be forgotten, leaving the app or its settings behind.
+            Removable   = [bool]($json -and ($json.uninstaller -or -not ($json.installer -or $json.pre_install -or $json.post_install)))
         }
     }
 
@@ -256,6 +260,7 @@ function Get-PackageCatalog {
             # own table comes first, then the manifest's description (#645).
             Description = Get-PackageDescription -Name $Package.Name -Fallback $(if ($own) { $own.Description } else { '' })
             Personal = [bool]($own -and $own.Personal)
+            Removable = if ($own) { $own.Removable } elseif ($Package.Installer -eq 'custom') { [bool]$Package.CustomUninstallScript } else { $true }
             Kind = 'Package'; Name = $Package.Name; Key = "pkg:$Bundle/$($Package.Name)"
             Bundle = $Bundle; BundlePath = $info.BundlePath
             Identity = Get-PickerIdentity -Package $Package -Bundle $Bundle
@@ -299,6 +304,7 @@ function Get-PackageCatalog {
             Kind = 'Manifest'; Name = $Manifest.Name; Key = "manifest:$($Manifest.Name)"
             Identity = $identity; Default = $false; Folder = $Manifest.Folder
             Description = Get-PackageDescription -Name $Manifest.Name -Fallback $Manifest.Description; Personal = $Manifest.Personal
+            Removable = $Manifest.Removable
         }
     }
     function Get-BundleNode([string]$Name) {
