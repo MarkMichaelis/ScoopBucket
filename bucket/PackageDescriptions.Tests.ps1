@@ -49,6 +49,15 @@ Describe 'Picker descriptions (#645)' -Tag 'Light', 'Module' {
         $node.Description | Should -Be $script:table['PowerShellCore']
     }
 
+    It 'names only packages with companions in the companion group table (#695)' {
+        $groups = & $script:M { $script:PickerCompanionGroups }
+        $groups.Count | Should -BeGreaterThan 0
+        foreach ($name in $groups.Keys) {
+            @($script:items | Where-Object { $_.Name -eq $name -and @($_.Package.Companions).Count -gt 0 }) |
+                Should -Not -BeNullOrEmpty -Because "'$name' is in the table, so it is a package with companions"
+        }
+    }
+
     It 'keeps each description to one short line' {
         $long = @($script:table.GetEnumerator() | Where-Object { $_.Value.Length -gt 120 -or $_.Value -match '\n' } | ForEach-Object Key)
         $long | Should -BeNullOrEmpty

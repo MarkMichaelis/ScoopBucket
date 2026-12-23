@@ -295,6 +295,44 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
         & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $script:state $rootA | Should -Be '[~]'
     }
 
+    # #695: "Also available" said [ ] 0/9 over nine installed items.
+    It 'shows a group whose items are all installed as complete, with nothing checked (#695)' {
+        $child = Find-Node -Nodes $script:catalog.Roots -Name 'Child'
+        foreach ($c2 in $true, 'Elsewhere') {
+            $state = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog @{ 'winget|Test.C1' = $true; 'winget|Test.C2' = $c2 }
+            & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $state
+            & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state $child | Should -Be '[=]'
+            $line = @((& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 40 } $state).Text | Where-Object { $_ -match '\] Child\b' })[0]
+            $line | Should -Match "$([char]0x2713) \+\[=\] Child  2/2"
+        }
+    }
+
+    It 'shows a group as complete when each item is installed or checked (#695)' {
+        $child = Find-Node -Nodes $script:catalog.Roots -Name 'Child'
+        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.C1' = $true } } $script:catalog
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $state
+        & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state (Find-Node -Nodes $script:catalog.Roots -Name 'c2')
+        & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state $child | Should -Be '[x]'
+        $line = @((& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 40 } $state).Text | Where-Object { $_ -match '\] Child\b' })[0]
+        $line | Should -Match '\[x\] Child  2/2'
+        $line | Should -Not -Match "$([char]0x2713)" -Because 'c2 is not installed yet'
+    }
+
+    It 'shows a group with some items installed and the rest missing as partial (#695)' {
+        $child = Find-Node -Nodes $script:catalog.Roots -Name 'Child'
+        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.C1' = $true } } $script:catalog
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $state
+        & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state $child | Should -Be '[~]'
+        $line = @((& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 40 } $state).Text | Where-Object { $_ -match '\] Child\b' })[0]
+        $line | Should -Match '\[~\] Child  1/2'
+    }
+
+    It 'shows a group with nothing installed and nothing checked as empty' {
+        $child = Find-Node -Nodes $script:catalog.Roots -Name 'Child'
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $script:state
+        & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $script:state $child | Should -Be '[ ]'
+    }
+
     It 'keeps one package declared by two bundles in step' {
         & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $script:state (Find-Node -Nodes $script:catalog.Roots -Name 'shared twin')
         & $script:box 'shared' | Should -Be '[ ]'

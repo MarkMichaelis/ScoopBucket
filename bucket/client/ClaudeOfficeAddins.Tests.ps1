@@ -317,6 +317,8 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         }
         $script:office  = @(Find-Node 'Microsoft 365 Apps for Enterprise') | Select-Object -First 1
         $script:claude  = @(Find-Node 'Claude Desktop') | Select-Object -First 1
+        $script:addins  = @(Find-Node 'Microsoft 365 Add-in Apps') | Select-Object -First 1
+        $script:toggle  = { param($state, $node) & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $node }
     }
 
     It 'finds Office and Claude Desktop in the list' {
@@ -324,11 +326,34 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         $script:claude | Should -Not -BeNullOrEmpty
     }
 
-    It '<Name> is a sub-item of Office, on by default' -ForEach @(
+    It 'shows the add-ins in one group of the Office 365 group, not under Office or the CLI shims (#695)' {
+        @(Find-Node 'Microsoft 365 Add-in Apps').Count | Should -Be 1
+        $script:addins.Kind | Should -Be 'Group'
+        $script:addins.Children.Name | Should -Be @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook')
+        $group = @(Find-Node 'Microsoft Office 365') | Select-Object -First 1
+        $group.Children.Name | Should -Contain 'Microsoft 365 Add-in Apps'
+        $all = @(Find-Node 'Microsoft 365 Apps for Enterprise')
+        $all.Count | Should -BeGreaterThan 1 -Because 'the CLI shims show Office as what they need'
+        foreach ($office in $all) { @(Get-SubNodes $office).Name | Should -Be @('Chocolatey') }
+    }
+
+    It 'checks and unchecks the add-ins with Office, and lets one be turned off alone (#695)' {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
+        $ids = @($script:addins.Children.Identity)
+        & $script:toggle $state $script:office
+        foreach ($id in $ids) { $state.Selected.Contains($id) | Should -BeFalse }
+        & $script:toggle $state $script:office
+        foreach ($id in $ids) { $state.Selected.Contains($id) | Should -BeTrue }
+        & $script:toggle $state $script:addins.Children[1]
+        $state.Selected.Contains($script:office.Identity) | Should -BeTrue
+        @(& $script:M { param($s) Get-PickerSkippedCompanions -State $s -Bundle 'MicrosoftOffice365' } $state) | Should -Be @('Claude for Outlook')
+    }
+
+    It '<Name> is a companion of Office, on by default' -ForEach @(
         @{ Name = 'Claude for Excel, PowerPoint and Word' }
         @{ Name = 'Claude for Outlook' }
     ) {
-        $sub = @(Get-SubNodes $script:office) | Where-Object Name -EQ $Name
+        $sub = @(Get-SubNodes $script:addins) | Where-Object Name -EQ $Name
         $sub | Should -Not -BeNullOrEmpty
         $sub.Role | Should -Be 'Companion'
         $script:State.Selected.Contains($sub.Identity) | Should -BeTrue
@@ -339,7 +364,7 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         @{ Name = 'Claude for Outlook' }
     ) {
         $underClaude = @(Get-SubNodes $script:claude) | Where-Object Name -EQ $Name
-        $underOffice = @(Get-SubNodes $script:office) | Where-Object Name -EQ $Name
+        $underOffice = @(Get-SubNodes $script:addins) | Where-Object Name -EQ $Name
         $underClaude | Should -Not -BeNullOrEmpty
         $underClaude.Role | Should -Be 'Companion'
         $underClaude.Identity | Should -Be $underOffice.Identity
@@ -364,7 +389,7 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         $state = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
         $names = 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook'
         foreach ($name in $names) {
-            $node = @(Get-SubNodes $script:office) | Where-Object Name -EQ $name
+            $node = @(Get-SubNodes $script:addins) | Where-Object Name -EQ $name
             [void]$state.Selected.Remove($node.Identity)
         }
         $skip = @(& $script:M { param($s) Get-PickerSkippedCompanions -State $s -Bundle 'MicrosoftOffice365' } $state)
@@ -375,7 +400,7 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         $state = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
         $officeId = $script:office.Identity
         $shims = @(Find-Node 'Microsoft Office CLI shims') | Select-Object -First 1
-        foreach ($id in @($officeId, $shims.Identity) + @(Get-SubNodes $script:office | ForEach-Object Identity)) { [void]$state.Selected.Remove($id) }
+        foreach ($id in @($officeId, $shims.Identity) + @(Get-SubNodes $script:addins | ForEach-Object Identity)) { [void]$state.Selected.Remove($id) }
         $state.Selected.Contains($script:claude.Identity) | Should -BeTrue
         & $script:M { param($s) Update-PickerRequired -State $s } $state
         $state.Required.Contains($officeId) | Should -BeFalse
