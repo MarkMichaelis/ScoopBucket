@@ -100,11 +100,83 @@ Invoke-PackageInstall -Packages `$Packages -Bundle '$Bundle'
     $script:catalog = & $script:M { param($b) Get-PackageCatalog -BucketPath $b } $script:bucket
     $script:rootC = $script:catalog.Roots | Where-Object Name -eq 'Root C'
     $script:rootD = $script:catalog.Roots | Where-Object Name -eq 'Root D'
+    function script:Get-RowsOf {
+        # Every row of one app, with the whole tree open.
+        param([object]$State, [string]$Id)
+        do {
+            $before = $State.Expanded.Count
+            $rows = & $script:M { param($s) Get-PickerRows -State $s } $State
+            foreach ($r in $rows) { if (& $script:M { param($n) Test-PickerOpenable -Node $n } $r.Node) { [void]$State.Expanded.Add($r.Path) } }
+        } while ($State.Expanded.Count -gt $before)
+        foreach ($r in $rows) { if ($r.Node.Kind -ne 'Group' -and $r.Node.Identity -like "*|$Id") { $r } }
+    }
+
     $script:child = { param($parent, $name) $parent.Children | Where-Object Name -eq $name }
 }
 
 AfterAll {
     if ($script:bucket -and (Test-Path $script:bucket)) { Remove-Item -LiteralPath $script:bucket -Recurse -Force -ErrorAction Ignore }
+}
+
+Describe 'An app listed in several places (#705)' -Tag 'Light', 'Module' {
+    BeforeEach {
+        # 'app cli' sits under app and under needer, both in Root C.
+        $script:state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.AppCli' = $true } } $script:catalog
+        & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $script:state
+        $script:twins = @(Get-RowsOf $script:state 'Test.AppCli')
+        $script:boxes = { foreach ($t in $script:twins) { & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $script:state $t.Node } }
+        $script:line = {
+            param([int]$Width)
+            @((& $script:M { param($s, $w) Format-PickerScreen -State $s -Width $w -Height 80 } $script:state $Width).Text | Where-Object { $_ -match '\] app cli' } | ForEach-Object TrimEnd)
+        }
+    }
+
+    It 'changes on every row, whichever row gets Space or R' {
+        $script:twins.Count | Should -Be 2
+        foreach ($row in $script:twins) {
+            foreach ($step in @(@('Switch-PickerNode', '[*]'), @('Switch-PickerNode', '[=]'), @('Switch-PickerRemoval', '[R]'), @('Switch-PickerRemoval', '[=]'))) {
+                & $script:M { param($s, $n, $f) & $f -State $s -Node $n } $script:state $row.Node $step[0]
+                & $script:boxes | Should -Be @($step[1], $step[1]) -Because "$($step[0]) on $($row.Path)"
+            }
+        }
+    }
+
+    It 'says on each row where the other one is, inside one top-level group too' {
+        $lines = & $script:line 100
+        $lines[0] | Should -Match '\(also in needer\)$'
+        $lines[1] | Should -Match '\(also in app\)$'
+    }
+
+    It 'shortens the note in a narrow window, and keeps it whole at the bottom' {
+        $rows = & $script:M { param($s) Get-PickerRows -State $s } $script:state
+        $script:state.Cursor = [array]::IndexOf(@($rows.Path), $script:twins[0].Path)
+        $bottom = { param([int]$Width) ((& $script:M { param($s, $w) Format-PickerScreen -State $s -Width $w -Height 80 } $script:state $Width).Text | Select-Object -Last 2) -join ' ' }
+        & $bottom 100 | Should -Not -Match 'Also in' -Because 'the row has it'
+        $width = (& $script:line 100)[0].Length - 1
+        (& $script:line $width)[0] | Should -Match '\(duplicate\)$'
+        & $bottom $width | Should -Match 'Also in needer\.'
+    }
+
+    It 'names the first place and counts the rest when they do not all fit' {
+        $script:state.AlsoIn[$script:twins[0].Path] = @('First', 'Second', 'Third')
+        $width = (& $script:line 100)[0].Length - 1
+        (& $script:line $width)[0] | Should -Match '\(also in First and 2 more\)$'
+    }
+
+    It 'has no note on an app listed once' {
+        $script:state.AlsoIn.ContainsKey((Get-RowsOf $script:state 'Test.Agent')[0].Path) | Should -BeFalse
+    }
+
+    It 'has one checkbox per app in the real bucket' {
+        # Two declarations of an app with different engines or ids would be two
+        # checkboxes, which change apart from each other.
+        $catalog = & $script:M { param($b) Get-PackageCatalog -BucketPath $b } $PSScriptRoot
+        $state = & $script:M { param($c) New-PickerState -Catalog $c } $catalog
+        $rows = @(Get-RowsOf $state '*')
+        $rows.Count | Should -BeGreaterThan 100
+        $split = @($rows.Node | Group-Object Name | Where-Object { @($_.Group.Identity | Sort-Object -Unique).Count -gt 1 })
+        $split.Name | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'A top-level bundle another one installs (#559)' -Tag 'Light', 'Module' {
@@ -131,7 +203,10 @@ Describe 'A top-level bundle another one installs (#559)' -Tag 'Light', 'Module'
             (($script:catalog.Roots | Where-Object Name -eq $parent).Children | Where-Object Name -eq 'Shared').Children.Name | Should -Be @('s1', 's2')
         }
         $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{} } $script:catalog
-        @($state.TopGroups['winget|Test.S1']) | Should -Be @('Left', 'Right')
+        $rows = @(Get-RowsOf $state 'Test.S1')
+        $rows.Count | Should -Be 2
+        $state.AlsoIn[$rows[0].Path] | Should -Be 'Right'
+        $state.AlsoIn[$rows[1].Path] | Should -Be 'Left'
     }
 
     It 'stays on top when two bundles install each other, so neither disappears' {

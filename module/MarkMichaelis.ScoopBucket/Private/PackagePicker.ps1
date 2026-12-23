@@ -133,6 +133,50 @@ function Get-PickerOfferedCatalog {
     $result
 }
 
+function Get-PickerAlsoIn {
+    <#
+    .SYNOPSIS
+        For each row of an app that is listed in several places (#705): the
+        names of the other places. Row path -> names, the least nested first.
+    .DESCRIPTION
+        All rows of an app are one checkbox, whichever row is changed. A place
+        is named by the first group or package at which its path leaves this
+        row's: 'Developer Base Packages' from another top-level group, 'Codex
+        CLI' from a neighbour in the same one.
+    #>
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][object]$Catalog)
+    $places = @{}   # identity -> its rows; a hashtable ignores case, as identities do
+    $walk = {
+        # The paths Get-PickerRows builds, with everything open.
+        param($nodes, [string]$parent, [object[]]$above)
+        foreach ($n in $nodes) {
+            $path = "$parent/$($n.Key)"
+            if ($n.Kind -ne 'Group') {
+                if (-not $places.ContainsKey($n.Identity)) { $places[$n.Identity] = [System.Collections.Generic.List[object]]::new() }
+                $places[$n.Identity].Add([pscustomobject]@{ Path = $path; Above = $above })
+            }
+            if ($above.Key -notcontains $n.Key) { & $walk @(Get-PickerRowChildren -Node $n) $path (@($above) + $n) }
+        }
+    }
+    & $walk $Catalog.Roots '' @()
+    $alsoIn = @{}
+    foreach ($rows in $places.Values) {
+        if ($rows.Count -lt 2) { continue }
+        foreach ($row in $rows) {
+            $names = @(foreach ($other in ($rows | Sort-Object { $_.Above.Count } -Stable)) {
+                    $i = 0
+                    while ($i -lt $other.Above.Count -and $i -lt $row.Above.Count -and $other.Above[$i].Key -eq $row.Above[$i].Key) { $i++ }
+                    if ($i -lt $other.Above.Count) { $other.Above[$i].Name }
+                    # Listed beside a package this row is somewhere under.
+                    elseif ($i -lt $row.Above.Count) { $other.Above[-1].Name }
+                }) | Select-Object -Unique
+            if ($names) { $alsoIn[$row.Path] = @($names) }
+        }
+    }
+    $alsoIn
+}
+
 function New-PickerState {
     <#
     .SYNOPSIS
@@ -190,17 +234,8 @@ function New-PickerState {
         }
     }
 
-    # Which top-level groups each item appears under, so a row can say where
-    # else toggling it shows up (one package, one checkbox).
-    $topGroups = @{}
-    $rootNames = @{}
-    foreach ($root in $Catalog.Roots) {
-        $rootNames[$root.Key] = $root.Name
-        foreach ($leaf in (Get-PickerLeaves -Node $root)) {
-            if (-not $topGroups.ContainsKey($leaf.Identity)) { $topGroups[$leaf.Identity] = [System.Collections.Generic.List[string]]::new() }
-            if (-not $topGroups[$leaf.Identity].Contains($root.Name)) { $topGroups[$leaf.Identity].Add($root.Name) }
-        }
-    }
+    # Where else each row's app is listed (one app, one checkbox).
+    $alsoIn = Get-PickerAlsoIn -Catalog $Catalog
 
     # Each package's companions (#559), and the Chocolatey item every choco
     # package needs.
@@ -272,8 +307,7 @@ function New-PickerState {
         ReviewTop   = 0
         ReviewOpened = [DateTime]::MinValue
         Cycle       = $null
-        TopGroups   = $topGroups
-        RootNames   = $rootNames
+        AlsoIn      = $alsoIn
         Filter      = ''
         Mode        = 'Tree'
         ShowDetails = $true
@@ -310,6 +344,18 @@ function Test-PickerInstalledElsewhere {
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
     # -is [string] first: $true -eq 'Elsewhere' is true in PowerShell.
     $State.Installed.ContainsKey($Identity) -and $State.Installed[$Identity] -is [string] -and $State.Installed[$Identity] -eq 'Elsewhere'
+}
+
+function Get-PickerElsewhereReason {
+    # Why the list cannot update or remove an app that is on this PC, but that
+    # the engine the bucket declares did not install (#705). For the lines at the
+    # bottom: the messages for Space and R have one line, so they leave it out.
+    [OutputType([string])]
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    $leaf = $State.Leaves[$Identity]
+    $engine = if ($leaf.Kind -eq 'Manifest') { 'scoop' } else { [string]$leaf.Package.Installer }
+    $by = switch ($engine) { 'scoop' { 'Scoop' } 'choco' { 'Chocolatey' } 'winget' { 'winget' } 'npm' { 'npm' } default { 'this list' } }
+    "Already on this PC, but $by did not install it, so this list cannot update or remove it."
 }
 
 function Test-PickerLocked {
@@ -434,7 +480,7 @@ function Get-PickerRemovalBlock {
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][object]$Node)
     if ($Node.Kind -eq 'Group') { return 'R removes one app at a time, not a group.' }
     $name = $Node.Name
-    if (Test-PickerInstalledElsewhere -State $State -Identity $Node.Identity) { return "$name was installed another way: remove it in Windows Settings." }
+    if (Test-PickerInstalledElsewhere -State $State -Identity $Node.Identity) { return "${name}: remove it in Windows Settings, not here." }
     if (-not (Test-PickerInstalled -State $State -Identity $Node.Identity)) { return "$name is not installed." }
     if ($State.Always.Contains($Node.Identity)) { return "$name is required, so it cannot be removed here." }
     if (-not $State.Leaves[$Node.Identity].Removable) { return "$name has no uninstaller, so it cannot be removed here." }
@@ -697,7 +743,7 @@ function Switch-PickerNode {
         # A locked item (#649) cannot be checked, so Space on it does nothing.
         if (Test-PickerLocked -State $State -Identity $Node.Identity) { return }
         if (Test-PickerInstalledElsewhere -State $State -Identity $Node.Identity) {
-            $State.Message = "$($Node.Name) is already installed another way. To switch, uninstall it in Windows Settings first."
+            $State.Message = "$($Node.Name) is already here, so it stays as it is."
             return
         }
         $on = -not $State.Selected.Contains($Node.Identity)
@@ -1050,6 +1096,7 @@ function Format-PickerScreen {
         $State.Top = [Math]::Min($State.Top, [Math]::Max(0, $rows.Count - $treeHeight))
         if ($State.Cursor -lt $State.Top) { $State.Top = $State.Cursor }
         if ($State.Cursor -ge $State.Top + $treeHeight) { $State.Top = $State.Cursor - $treeHeight + 1 }
+        $cutNote = ''   # the cursor row's whole note, when the row has a short one
         for ($i = $State.Top; $i -lt [Math]::Min($rows.Count, $State.Top + $treeHeight); $i++) {
             $row = $rows[$i]
             $box = Get-PickerBox -State $State -Node $row.Node
@@ -1071,12 +1118,11 @@ function Format-PickerScreen {
                 if ($State.Always.Contains($row.Node.Identity)) { $suffix += '  (required)' }
                 if ($row.Node.Kind -eq 'Manifest') { $suffix += '  (manifest)' }
                 $another = Test-PickerInstalledElsewhere -State $State -Identity $row.Node.Identity
-                if ($another) { $suffix += '  (installed another way)' }
                 $isInstalled = $another -or (Test-PickerInstalled -State $State -Identity $row.Node.Identity)
-                # The same package under another top-level group shares this checkbox.
-                $homeGroup = $State.RootNames[($row.Path -split '/')[1]]
-                $elsewhere = @($State.TopGroups[$row.Node.Identity] | Where-Object { $_ -ne $homeGroup })
-                if ($elsewhere.Count -gt 0) { $note = "  (also in $($elsewhere -join ', '))" }
+                # Every row of an app shares one checkbox, so each says where
+                # the others are (#705).
+                $alsoIn = @($State.AlsoIn[$row.Path])
+                if ($alsoIn) { $note = "  (also in $($alsoIn -join ', '))" }
             }
             $color = Get-PickerBoxColor -Box $box
             $marker = if ($i -eq $State.Cursor) { '>' } else { ' ' }
@@ -1084,6 +1130,12 @@ function Format-PickerScreen {
             # The installed checkmark, then the fold marker against the box:
             # "✓ +[*] name" (#563).
             $text = "{0} {1}{2} {3}{4} {5}{6}" -f $marker, ('  ' * $row.Depth), $mark, $fold, $box, $row.Node.Name, $suffix
+            # Too long for the row: a short note, and the bottom line has it all.
+            if ($note -and ($text + $note).Length -gt $Width) {
+                if ($i -eq $State.Cursor) { $cutNote = "Also in $($alsoIn -join ', ')." }
+                $note = "  (also in $($alsoIn[0]) and $($alsoIn.Count - 1) more)"
+                if ($alsoIn.Count -eq 1 -or ($text + $note).Length -gt $Width) { $note = '  (duplicate)' }
+            }
             # The "also in" note is a side remark: dimmed, unless the cursor
             # row's highlight already draws the whole line in one color.
             $segments = $null
@@ -1131,6 +1183,13 @@ function Format-PickerScreen {
                 'Package'  { if ($n.PSObject.Properties['Description'] -and $n.Description) { "$($n.Description)  [$($n.Package.Installer) $($n.Package.Id)]" } else { "$($n.Package.Installer) $($n.Package.Id)" } }
                 'Manifest' { if ($n.PSObject.Properties['Description'] -and $n.Description) { "$($n.Description)  [scoop install $($n.Name)]" } else { "Bare manifest '$($n.Name)' in $($n.Folder); installs with scoop install $($n.Name)." } }
                 default    { "$($n.Name): $(@(Get-PickerLeaves -Node $n).Count) items." }
+            }
+            if ($n.Kind -ne 'Group') {
+                # First, so that a long description is what gets cut (#705).
+                $about = @(
+                    if (Test-PickerInstalledElsewhere -State $State -Identity $n.Identity) { Get-PickerElsewhereReason -State $State -Identity $n.Identity }
+                    if ($cutNote) { $cutNote })
+                $detail = (@($about) + $detail) -join ' '
             }
         }
         # Wrapped at word breaks onto two lines; a longer one ends in '~'.

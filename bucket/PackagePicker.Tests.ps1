@@ -216,7 +216,17 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
         $plan.Kept | Should -Contain 'a1'
         $line = @((& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $state).Text | Where-Object { $_ -match '\] a1\b' })[0]
         $line | Should -Match "$([char]0x2713)"
-        $line | Should -Match 'installed another way'
+        $line.TrimEnd() | Should -Match '\] a1$' -Because 'the row says no more than any installed row (#705)'
+    }
+
+    It 'says at the bottom why an app installed another way cannot be changed (#705)' {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.A1' = 'Elsewhere' } } $script:catalog
+        $rows = & $script:M { param($s) Get-PickerRows -State $s } $state
+        $bottom = { ((& $script:M { param($s) Format-PickerScreen -State $s -Width 79 -Height 30 } $state).Text | Select-Object -Last 2 | ForEach-Object TrimEnd) -join ' ' }
+        $state.Cursor = [array]::IndexOf(@($rows.Node.Name), 'a1')
+        & $bottom | Should -Match 'winget did not install it, so this list cannot update or remove it\.'
+        $state.Cursor = [array]::IndexOf(@($rows.Node.Name), 'a3')
+        & $bottom | Should -Not -Match 'did not install it'
     }
 
     It 'leaves an app installed another way alone when Space adds everything not installed in its group (#625)' {
@@ -235,7 +245,7 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
         $box = { & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state $args[0] }
         & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $a1
         & $box $a1 | Should -Be '[=]' -Because 'Space does not check it'
-        $state.Message | Should -Match '^a1 is already installed another way'
+        $state.Message | Should -Match '^a1 is already here, so it stays as it is'
         & $script:M { param($s) Set-PickerSelection -State $s -Mode All } $state
         & $box $a1 | Should -Be '[=]' -Because 'neither does "a"'
         $rootA = $script:catalog.Roots | Where-Object Name -eq 'Root A'

@@ -31,7 +31,7 @@ Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' -Ski
                 # The cursor on a later row: a list row now stands above it.
                 @{ WaitFor = '(?m)^  .*\[.\] .*\n> .*\[.\] '; TimeoutSeconds = 30; Key = 'R' }
                 # R marked the row, or said why it cannot (#697).
-                @{ WaitFor = '\[R\] (?!remove)|one app at a time|is not installed|cannot be removed|another way|first: it needs'; TimeoutSeconds = 30; Key = 'Escape' }
+                @{ WaitFor = '\[R\] (?!remove)|one app at a time|is not installed|cannot be removed|Windows Settings|first: it needs'; TimeoutSeconds = 30; Key = 'Escape' }
                 @{ WaitFor = 'cancelled; nothing was installed'; TimeoutSeconds = 30 }
             )
         }
