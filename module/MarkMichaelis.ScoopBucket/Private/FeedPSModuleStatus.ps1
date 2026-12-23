@@ -40,8 +40,8 @@ function Write-FeedPSModuleStatus {
                 if ($previous -is [datetime]) { $lastSuccess = & $format $previous }
             } catch { Write-Verbose "No earlier status to read: $($_.Exception.Message)" }
         }
-        # One line, and no URL query: a download link can carry a signature there.
-        $text = ($Message -replace '(https?://[^\s?''"]+)\?[^\s''"]*', '$1' -replace '\s+', ' ').Trim()
+        # One line, and no URL query or user name: either can carry a secret.
+        $text = ($Message -replace '(https?://)[^/\s@]+@', '$1' -replace '(https?://[^\s?''"]+)\?[^\s''"]*', '$1' -replace '\s+', ' ').Trim()
         if ($text.Length -gt 300) { $text = $text.Substring(0, 297) + '...' }
 
         $status = [ordered]@{
@@ -104,7 +104,7 @@ function Invoke-FeedPSModuleRun {
     $statusPath = if ($ModulesRoot -eq (Get-FeedPSModuleDefaultRoot)) { Get-FeedPSModuleStatusPath }
     $result = 'failed'; $message = ''
     try {
-        $outcome = Invoke-FeedPSModuleInstall -ModulesRoot $ModulesRoot -ListPath $ListPath | Select-Object -Last 1
+        $outcome = @(Invoke-FeedPSModuleInstall -ModulesRoot $ModulesRoot -ListPath $ListPath)[-1]
         $result = $outcome.Result
         $message = $outcome.Message
         if ($KeptMessage -and $result -in 'ok', 'kept') {

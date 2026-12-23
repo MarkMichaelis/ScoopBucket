@@ -88,7 +88,7 @@ Describe 'The PSModules status file' -Tag 'Light' {
         New-Version $script:modules 'Alpha' '1.0.0'
         Set-OldStatus
         Set-Unreachable 'Alpha'
-        Mock -ModuleName MarkMichaelis.ScoopBucket Save-PSResource { throw "Bad download`nfrom https://blob.example.invalid/beta?sig=secret now" }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Save-PSResource { throw "Bad download`nfrom https://me:secret@blob.example.invalid/beta?sig=secret now" }
         { Install } | Should -Throw '*Beta*'
         $status = Get-Status
         $status.result | Should -BeExactly 'failed'
