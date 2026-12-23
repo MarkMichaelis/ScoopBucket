@@ -9,8 +9,8 @@
 #
 # Invoke-PackageUpdate / Invoke-PackageInstall then look up each package by
 # Id (case-insensitively) to decide Updated vs AlreadyLatest under -WhatIf and
-# to fill VersionFrom / VersionTo. Every parser is pure (text/JSON -> hashtable)
-# so it can be unit-tested against canned CLI fixtures; the orchestrator only
+# to fill VersionFrom / VersionTo. Every parser is pure (text/JSON/objects ->
+# hashtable) so it can be unit-tested against canned CLI fixtures; the orchestrator only
 # adds the CLI invocation and is defensive (any failure yields an empty/Unknown
 # map rather than throwing, so a flaky probe never aborts a sweep).
 

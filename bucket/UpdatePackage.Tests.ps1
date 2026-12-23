@@ -215,6 +215,36 @@ Describe 'Update engine dispatchers' -Tag 'Light','Module' {
             $r = & $script:Engine -Package $pkg
             $r.State | Should -Be 'AlreadyLatest'
         }
+
+        It 'does not report Updated when scoop skips an app that is running (#711)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop { [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
+                $global:LASTEXITCODE = 0
+                'ripgrep: 13.0.0 -> 14.0.0', 'Updating one outdated app:', 'Running process detected, skip updating.'
+            }
+            $r = & $script:Engine -Package ([Package]@{ Name='ripgrep'; Installer='scoop'; Id='main/ripgrep' })
+            $r.State  | Should -Be 'Failed'
+            $r.Reason | Should -Match 'running'
+        }
+
+        It 'updates an app installed for all users with --global when scoop asks for it (#711): <Expected>' -ForEach @(
+            @{ Exit = 0; Answer = "Updating 'ripgrep' (13.0.0 -> 14.0.0) [64bit]"; Expected = 'Updated' }
+            @{ Exit = 1; Answer = 'ERROR You need admin rights to update global apps.'; Expected = 'Failed' }
+        ) {
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop { [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
+            $script:calls = [System.Collections.Generic.List[string]]::new()
+            $script:answer = $Answer
+            $script:exitCode = $Exit
+            Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
+                $script:calls.Add($ArgumentList -join ' ')
+                if ($ArgumentList -contains '--global') { $global:LASTEXITCODE = $script:exitCode; return $script:answer }
+                $global:LASTEXITCODE = 0
+                "ERROR 'ripgrep' isn't installed locally, but it may be installed globally.", 'WARN  Try again with the --global (or -g) flag instead.'
+            }
+            $r = & $script:Engine -Package ([Package]@{ Name='ripgrep'; Installer='scoop'; Id='main/ripgrep' })
+            $r.State | Should -Be $Expected
+            $script:calls | Should -Be @('update ripgrep', 'update --global ripgrep')
+        }
     }
 
     Context 'Update-ScoopBucket' {
