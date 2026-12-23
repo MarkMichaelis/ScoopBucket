@@ -208,6 +208,65 @@ Describe 'The picker shows the owner''s outline (#563)' -Tag 'Light', 'Picker' {
         }
     }
 
+    Context 'Prerequisites (#709)' {
+        BeforeAll {
+            $script:PlaywrightId = 'custom|playwright'
+            $script:NodeId = 'winget|OpenJS.NodeJS.LTS'
+            # The whole catalog: a state's own is already without the hidden items.
+            $script:Whole = & $script:M { param($bucket) Get-PackageCatalog -BucketPath $bucket } $PSScriptRoot
+            $script:NewState = {
+                param([hashtable]$Installed = @{})
+                $s = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:Whole $Installed
+                & $script:M { param($s) Set-PickerSelection -State $s -Mode None } $s
+                $s
+            }
+            $script:GetPlan = { param($s) & $script:M { param($s) Get-PickerPlan -State $s } $s }
+            $script:Check = { param($s, $n) & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $s $n }
+            $script:Mcp = Get-Child (Get-Child (Get-Root 'Client Base Packages') 'AI Agents') 'MCP Server Configuration'
+        }
+
+        It 'does not list Playwright anywhere, even when it is installed' {
+            Get-AllNames | Should -Not -Contain 'Playwright'
+            $s = & $script:NewState @{ $script:PlaywrightId = $true }
+            $s.Leaves.Keys | Should -Not -Contain $script:PlaywrightId
+        }
+
+        It 'lists Node.js once, in Developer Base Packages' {
+            @(Get-AllNames | Where-Object { $_ -eq 'Node.js' }).Count | Should -Be 1
+            $s = & $script:NewState
+            $s.TopGroups[$script:NodeId] | Should -Be @('Developer Base Packages')
+            $s.Filter = 'Node.js'
+            $rows = & $script:M { param($s) Get-PickerRows -State $s } $s
+            @($rows | Where-Object { $_.Node.Name -eq 'Node.js' }).Count | Should -Be 1
+        }
+
+        It 'still installs both with MCP Server Configuration, and names them in the review' {
+            $s = & $script:NewState
+            & $script:Check $s $script:Mcp
+            $plan = & $script:GetPlan $s
+            $plan.Required | Should -Contain 'Node.js'
+            $plan.Required | Should -Contain 'Playwright'
+            $entry = @($plan.ByBundle.Values | Where-Object { $_.Names -contains 'MCP Server Configuration' })[0]
+            $entry.Skip | Should -Not -Contain 'Playwright'
+            $entry.Skip | Should -Not -Contain 'Node.js'
+            $tree = & $script:M { param($s, $i) Get-PickerReviewTree -State $s -Identity $i } $s $plan.RequiredIds
+            $tree.Text | Should -Contain 'Playwright'
+        }
+
+        It 'marks the one Node.js row as needed when an agent is checked' {
+            $s = & $script:NewState
+            & $script:Check $s (Get-Child (Get-Child (Get-Root 'Client Base Packages') 'AI Agents') 'Codex CLI')
+            $node = Get-Child (Get-Root 'Developer Base Packages') 'Node.js'
+            & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $s $node | Should -Be '[!]'
+        }
+
+        It 'warns that an installed Playwright still needs Node.js when Node.js is marked for removal' {
+            $s = & $script:NewState @{ $script:NodeId = $true; $script:PlaywrightId = $true }
+            $notes = & $script:M { param($s, $i) Get-PickerRemovalNotes -State $s -Identity $i } $s $script:NodeId
+            $notes | Should -Contain 'Still needed by Playwright, which stays installed.'
+        }
+    }
+
     It 'no longer offers <_>' -ForEach @('Overdrive', 'WindowsPowerShell', 'WSL-Ubuntu-1804', 'WSL-Ubuntu-2004', 'GitConfigure') {
         Get-AllNames | Should -Not -Contain $_
     }
