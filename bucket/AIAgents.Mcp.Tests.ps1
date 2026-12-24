@@ -829,7 +829,7 @@ args = ["-y", "@upstash/context7-mcp"]
         }
 
         It 'writes to and removes from such a file, and keeps everything else in it' {
-            '{ "projects": { "C:/Git": { "a": 1 }, "c:/git": { "b": 2 } }, "mcpServers": { "mine": { "command": "x" }, "context7": { "command": "old", "disabled": true, "env": { "K": "v" } } } }' |
+            '{ "when": "2026-01-02T03:04:05+02:00", "projects": { "C:/Git": { "a": 1 }, "c:/git": { "b": 2 } }, "mcpServers": { "mine": { "command": "x" }, "context7": { "command": "old", "disabled": true, "env": { "K": "v" } } } }' |
                 Set-Content $script:JsonPath
             Add-McpServerToJsonConfig -Path $script:JsonPath -AgentLabel 'A' -Server @{ Name = 'context7'; Command = 'new'; Arguments = @('-y') } 6>$null
             $c = Get-Content $script:JsonPath -Raw | ConvertFrom-Json -AsHashtable
@@ -841,6 +841,7 @@ args = ["-y", "@upstash/context7-mcp"]
             $c = Get-Content $script:JsonPath -Raw | ConvertFrom-Json -AsHashtable
             $c['mcpServers']['mine']['command'] | Should -Be 'x'
             $c['projects']['C:/Git']['a'] | Should -Be 1
+            Get-Content $script:JsonPath -Raw | Should -Match '2026-01-02T03:04:05\+02:00'
             $c['projects']['c:/git']['b'] | Should -Be 2
         }
 
