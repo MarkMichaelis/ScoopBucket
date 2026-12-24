@@ -16,6 +16,17 @@ on:
 permissions:
   contents: read
 
+# There is one runner, so a new push replaces the run it made out of date.
+concurrency:
+  group: fallback-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The versions on GitHub's windows-latest image, which the Light suite is
+  # known to pass on. The container image has newer ones.
+  PWSH_VERSION: 7.6.11
+  PESTER_VERSION: 5.9.0
+
 jobs:
   checks:
     name: Version bumps and Light suite (own container)
@@ -26,6 +37,23 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Use the PowerShell and Pester versions of the hosted image
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:RUNNER_TEMP\pwsh.zip"
+          $dir = "$env:RUNNER_TEMP\pwsh"
+          Invoke-WebRequest "https://github.com/PowerShell/PowerShell/releases/download/v$env:PWSH_VERSION/PowerShell-$env:PWSH_VERSION-win-x64.zip" -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Append
+          & "$dir\pwsh.exe" -NoProfile -Command {
+            $ErrorActionPreference = 'Stop'
+            Install-Module Pester -RequiredVersion $env:PESTER_VERSION -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Pester $env:PESTER_VERSION did not install" }
 
       - name: Verify manifest version bumps (check only)
         shell: pwsh
@@ -50,9 +78,36 @@ jobs:
           scoop bucket add MarkMichaelis https://github.com/MarkMichaelis/ScoopBucket
           scoop bucket add extras
 
+      - name: Add what else the hosted image has
+        shell: pwsh
+        run: |
+          # The Light suite mocks these commands, and Pester can only mock a
+          # command that exists. Server Core cannot run winget, so a stand-in
+          # that always fails takes its place: a test that calls it for real
+          # must not pass.
+          $ErrorActionPreference = 'Stop'
+          scoop install gh nodejs-lts dotnet-sdk
+          $standIn = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\stand-in"
+          Set-Content -LiteralPath "$standIn\winget.cmd" -Value '@echo winget is not available in this container 1>&2', '@exit /b 1'
+          "$standIn" | Out-File -FilePath $env:GITHUB_PATH -Append
+          # A hosted machine has a D: drive, and some tests use its paths.
+          if (-not (Test-Path D:\)) {
+            $drive = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\d"
+            subst D: "$drive"
+            if ($LASTEXITCODE -ne 0) { throw 'subst D: failed' }
+          }
+
+      - name: Show the tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "PowerShell $($PSVersionTable.PSVersion)"
+          "Pester $((Get-Module -ListAvailable Pester).Version -join ', ')"
+          (Get-Command gh, npm.cmd, dotnet, winget).Source
+          Test-Path D:\
+
       - name: Run Pester Light tests
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $PSVersionTable | Format-Table -AutoSize
           ./bucket/Invoke-Tests.ps1 -Tag Light

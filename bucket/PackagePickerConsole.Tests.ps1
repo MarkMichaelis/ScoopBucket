@@ -10,9 +10,10 @@
 # are Down, R and Esc.
 
 BeforeDiscovery {
-    # The list refuses to open in a session with no desktop, such as SSH. On
-    # GitHub that would be a failure, never a skip.
-    $script:noDesktop = -not [Environment]::UserInteractive -and -not $env:GITHUB_ACTIONS
+    # The list refuses to open in a session with no desktop, such as SSH or the
+    # DAKAR container (#719). On a machine GitHub hosts that would be a failure,
+    # never a skip.
+    $script:noDesktop = -not [Environment]::UserInteractive -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted'
 }
 
 Describe 'The package list in a real console (#693)' -Tag 'Light', 'Module' -Skip:$script:noDesktop {
