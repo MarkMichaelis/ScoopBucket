@@ -180,6 +180,9 @@ Describe 'Setting in-use files aside (#547)' -Tag 'Light', 'Module' {
         # writes grok-<new>.exe and no longer has grok-<old>.exe.
         $p = Start-RunningCopy $script:exe
         $moved = @(& $script:module { param($d) Move-InUseFileAside -Directory $d } $script:dir)
+        # A real upgrade takes seconds. Windows stamps files from a clock that can
+        # trail Get-Date by a few milliseconds, so wait until it has moved on.
+        Start-Sleep -Milliseconds 100
         Set-Content -LiteralPath (Join-Path $script:dir 'tool-2.0.exe') -Value 'new version'
 
         $null = & $script:module { param($m) Complete-InUseFileAside -Moved $m -Upgraded } $moved
@@ -295,6 +298,9 @@ Describe 'Update-WingetPackage upgrades a portable package while it runs (#547)'
         $null = Start-RunningCopy $script:exe
         Mock -ModuleName MarkMichaelis.ScoopBucket winget {
             if ($args[0] -eq 'list') { $global:LASTEXITCODE = 0; return 'row' }
+            # A real upgrade takes seconds. Windows stamps files from a clock that can
+            # trail Get-Date by a few milliseconds, so wait until it has moved on.
+            Start-Sleep -Milliseconds 100
             Set-Content -LiteralPath (Join-Path $script:dir 'tool-2.0.exe') -Value 'new version'
             $global:LASTEXITCODE = 0
         }
