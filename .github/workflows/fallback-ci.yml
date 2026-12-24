@@ -4,6 +4,9 @@ name: Fallback CI (own Windows container)
 # when GitHub-hosted runners cannot run. When and how to use it: "Local CI
 # Fallback" in .github/instructions/project.instructions.md.
 #
+# It does not cover the tests that need a desktop or winget; the same section
+# lists them.
+#
 # There is no pull_request trigger, on purpose: this repository is public, and
 # such a trigger would run a stranger's fork code on the owner's computer.
 # Start it with `gh workflow run fallback-ci.yml --ref <branch>`.
