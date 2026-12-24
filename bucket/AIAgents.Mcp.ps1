@@ -371,7 +371,8 @@ function Add-McpServerToJsonConfig {
 
 function Add-McpServerToTomlConfig {
     # Codex CLI (~/.codex/config.toml) and Grok CLI (~/.grok/config.toml)
-    # share the same [mcp_servers.<name>] command / args / env layout.
+    # share the same [mcp_servers.<name>] layout: command / args / env, or
+    # url / bearer_token_env_var for a remote server.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -468,15 +469,19 @@ function Remove-McpLocalCopyFromJsonConfig {
     <#
     .SYNOPSIS
         Remove a server from an agent that has it another way, but only when
-        the entry runs the npm package this bucket used to put there (#723).
+        the entry is exactly what this bucket used to write there (#723).
+    .DESCRIPTION
+        That is the package's command without arguments, or `npx -y <package>`,
+        with no environment but the token of a very old version. Anything else,
+        such as an entry with an API key, is the user's own and stays.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$AgentLabel,
         [Parameter(Mandatory)][string]$ServerName,
-        # Part of the package's command and of its npm name, e.g. 'server-github'.
-        [Parameter(Mandatory)][string]$LocalCopy
+        [Parameter(Mandatory)][string]$Package,
+        [Parameter(Mandatory)][string]$Shim
     )
 
     if (-not (Test-Path -LiteralPath $Path)) { return }
@@ -484,7 +489,11 @@ function Remove-McpLocalCopyFromJsonConfig {
     if ($config['mcpServers'] -isnot [System.Collections.IDictionary]) { return }
     $entry = $config['mcpServers'][$ServerName]
     if ($entry -isnot [System.Collections.IDictionary]) { return }
-    if ("$($entry['command']) $($entry['args'])" -notmatch "$([regex]::Escape($LocalCopy))(\.cmd|@\S+)?(\s|$)") { return }
+    $argumentText = @($entry['args']) -join ' '
+    $isOurs = if ($argumentText) { $entry['command'] -eq 'npx' -and $argumentText -eq "-y $Package" }
+        else { ("$($entry['command'])" -split '[\\/]')[-1] -eq $Shim }
+    if (-not $isOurs) { return }
+    if ($entry['env'] -and @($entry['env'].Keys | Where-Object { $_ -ne 'GITHUB_PERSONAL_ACCESS_TOKEN' })) { return }
     Remove-McpServerFromJsonConfig -Path $Path -AgentLabel $AgentLabel -ServerName $ServerName
 }
 
@@ -598,6 +607,46 @@ function Get-AIAgentsMcpServerName {
     [OutputType([string[]])]
     param()
     @('context7', 'playwright', 'filesystem', 'github', 'posh', 'godaddy')
+}
+
+function Get-AIAgentsRemoteMcpServer {
+    <#
+    .SYNOPSIS
+        The MCP servers whose vendor hosts a remote one that does the same job
+        (#723), by name. Package and Shim identify the local copy this bucket
+        used to write.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+    @{
+        context7 = @{
+            Url     = 'https://mcp.context7.com/mcp'
+            Package = '@upstash/context7-mcp'
+            Shim    = 'context7-mcp.cmd'
+        }
+        github   = @{
+            Url           = 'https://api.githubcopilot.com/mcp/'
+            TokenVariable = 'GITHUB_PERSONAL_ACCESS_TOKEN'
+            Package       = '@modelcontextprotocol/server-github'
+            Shim          = 'mcp-server-github.cmd'
+        }
+    }
+}
+
+function Test-McpFromClaudeConnector {
+    <#
+    .SYNOPSIS
+        Does this agent get this server from the Claude account's connector?
+        Then an entry in its config file is the user's own, or an old copy.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$AgentLabel,
+        [Parameter(Mandatory)][string]$ServerName
+    )
+    $AgentLabel -in 'Claude Desktop', 'Claude Code CLI' -and (Get-AIAgentsRemoteMcpServer).ContainsKey($ServerName)
 }
 
 function Get-AIAgentsMcpNpmPackage {
@@ -1171,21 +1220,16 @@ function Install-AIAgentsMcpConfiguration {
     # A vendor's remote server is used where one does the same job (#723).
     # Claude gets it from the account's connector, so it is not written there:
     # an entry would be a second copy.
+    $remote = Get-AIAgentsRemoteMcpServer
     $claude = @('Claude Desktop', 'Claude Code CLI')
     $mcpServers = @(
-        @{
-            Name       = 'context7'
-            Url        = 'https://mcp.context7.com/mcp'
-            LocalCopy  = 'context7-mcp'
-            SkipAgents = $claude
-        }
+        @{ Name = 'context7'; Url = $remote.context7.Url; SkipAgents = $claude }
         @{ Name = 'playwright'; Command = $playwrightCmd.Command; Arguments = $playwrightCmd.Arguments }
         @{ Name = 'filesystem'; Command = $filesystemCmd.Command; Arguments = $filesystemCmd.Arguments }
         @{
             Name          = 'github'
-            Url           = 'https://api.githubcopilot.com/mcp/'
-            TokenVariable = 'GITHUB_PERSONAL_ACCESS_TOKEN'
-            LocalCopy     = 'server-github'
+            Url           = $remote.github.Url
+            TokenVariable = $remote.github.TokenVariable
             # Antigravity documents no way to take a header from an environment
             # variable, and the token must not be in its file, so it runs the
             # server locally.
@@ -1228,12 +1272,12 @@ function Install-AIAgentsMcpConfiguration {
 
         foreach ($agent in $jsonAgents) {
             if ($skip -contains $agent.Label) {
-                if ($server['LocalCopy']) {
-                    Remove-McpLocalCopyFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $server.Name -LocalCopy $server.LocalCopy
-                    if ($claude -contains $agent.Label) {
-                        Write-Host "$($agent.Label): $($server.Name) MCP comes from the connector in your Claude account (https://claude.ai/customize/connectors)."
-                        continue
-                    }
+                if ($remote.ContainsKey($server.Name)) {
+                    Remove-McpLocalCopyFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $server.Name -Package $remote[$server.Name].Package -Shim $remote[$server.Name].Shim
+                }
+                if (Test-McpFromClaudeConnector -AgentLabel $agent.Label -ServerName $server.Name) {
+                    Write-Host "$($agent.Label): $($server.Name) MCP comes from the connector in your Claude account (https://claude.ai/customize/connectors)."
+                    continue
                 }
                 Write-Host "$($agent.Label): skipping $($server.Name) MCP ($(if ($server.ContainsKey('SkipReason')) { $server.SkipReason } else { 'built-in equivalent' }))."
                 continue
@@ -1285,6 +1329,7 @@ function Test-AIAgentsMcpServer {
     param([Parameter(Mandatory)][string]$Name)
 
     foreach ($agent in Get-AIAgentsMcpJsonAgent) {
+        if (Test-McpFromClaudeConnector -AgentLabel $agent.Label -ServerName $Name) { continue }
         if (-not (Test-Path -LiteralPath $agent.Path)) { continue }
         try { $config = Read-McpJsonConfig -Path $agent.Path } catch { continue }
         if ($config['mcpServers'] -is [System.Collections.IDictionary] -and
@@ -1336,6 +1381,11 @@ function Uninstall-AIAgentsMcpServer {
     param([Parameter(Mandatory)][string]$Name)
 
     foreach ($agent in Get-AIAgentsMcpJsonAgent) {
+        if (Test-McpFromClaudeConnector -AgentLabel $agent.Label -ServerName $Name) {
+            $copy = (Get-AIAgentsRemoteMcpServer)[$Name]
+            Remove-McpLocalCopyFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $Name -Package $copy.Package -Shim $copy.Shim
+            continue
+        }
         Remove-McpServerFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $Name
     }
     foreach ($agent in Get-AIAgentsMcpTomlAgent) {

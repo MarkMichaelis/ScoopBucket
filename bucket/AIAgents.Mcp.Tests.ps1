@@ -940,11 +940,28 @@ args = ["-y", "@upstash/context7-mcp"]
 
         It 'keeps an entry in Claude that someone else wrote: <Entry>' -ForEach @(
             @{ Entry = '{ "type": "http", "url": "https://api.githubcopilot.com/mcp/" }' }
-            @{ Entry = '{ "command": "docker", "args": ["run", "ghcr.io/github/github-mcp-server"] }' }
+            @{ Entry = '{ "command": "docker", "args": ["run", "-i", "mcp/server-github"] }' }
+            @{ Entry = '{ "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github", "--extra"] }' }
+            @{ Entry = '{ "command": "C:\\npm\\mcp-server-github.cmd", "args": [], "env": { "GITHUB_HOST": "https://ghe.example" } }' }
         ) {
             "{ `"mcpServers`": { `"github`": $Entry } }" | Set-Content $script:Paths['Claude Code CLI']
+            Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse -Because 'the bucket did not set it up'
             & $script:Apply
             (& $script:Servers 'Claude Code CLI').Keys | Should -Be 'github'
+            Mock Clear-PersistedGitHubToken { }
+            Mock Test-MachineGitHubTokenPresent { $false }
+            Uninstall-AIAgentsMcpServer -Name 'github' 6>$null
+            (& $script:Servers 'Claude Code CLI').Keys | Should -Be 'github'
+            Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse
+        }
+
+        It 'removes a very old copy that holds the token, from Claude and from Copilot CLI' {
+            foreach ($agent in 'Claude Code CLI', 'GitHub Copilot CLI') {
+                '{ "mcpServers": { "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "old" } } } }' |
+                    Set-Content $script:Paths[$agent]
+            }
+            & $script:Apply
+            foreach ($agent in 'Claude Code CLI', 'GitHub Copilot CLI') { (& $script:Servers $agent).Keys | Should -Not -Contain 'github' }
         }
 
         It 'does not create a Claude config file for these two' {
@@ -985,6 +1002,14 @@ args = ["-y", "@upstash/context7-mcp"]
             Mock Test-IsElevated { $false }
             Mock Get-McpProfileTargets { @() }
             Mock Clear-PersistedGitHubToken { }
+        }
+
+        It 'uninstalls the Context7 package of an older version (#723)' {
+            Mock Get-Command -ParameterFilter { $Name -eq 'npm' } { 'npm' }
+            $script:removed = @()
+            function npm.cmd { $script:removed += $args[-1] }
+            Reset-AIAgentsMcpConfiguration 6>$null
+            $script:removed | Should -Contain '@upstash/context7-mcp'
         }
 
         It 'prunes every deprecated server from both TOML agents, Codex CLI and Grok CLI' {

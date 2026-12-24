@@ -462,7 +462,7 @@ Register-ArgumentCompleter -Native -CommandName agy -ScriptBlock {
             # Per user: it writes the agents' config files in the user's profile.
             Scope                 = 'user'
             DependsOn             = $mcp.Needs
-            Notes                 = "Wires the '$($mcp.Server)' MCP server into every MCP-capable agent. Re-applied on every install, and on every update while an agent has it."
+            Notes                 = "Wires the '$($mcp.Server)' MCP server into the MCP-capable agents that do not have it another way. Re-applied on every install, and on every update while an agent has it."
             # Engine no-op: the configuration IS the work, performed in ConfigScript.
             CustomInstallScript   = { }
             ConfigScript          = [scriptblock]::Create($helper + "Install-AIAgentsMcpConfiguration -Name '$($mcp.Server)'")
