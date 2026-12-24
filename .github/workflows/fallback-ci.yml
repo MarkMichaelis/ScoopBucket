@@ -1,0 +1,58 @@
+name: Fallback CI (own Windows container)
+
+# Runs the PR checks in the self-hosted Windows container (scripts/runner/)
+# when GitHub-hosted runners cannot run. When and how to use it: "Local CI
+# Fallback" in .github/instructions/project.instructions.md.
+#
+# There is no pull_request trigger, on purpose: this repository is public, and
+# such a trigger would run a stranger's fork code on the owner's computer.
+# Start it with `gh workflow run fallback-ci.yml --ref <branch>`.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/fallback-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Version bumps and Light suite (own container)
+    runs-on: [self-hosted, servercore-ltsc2025]
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify manifest version bumps (check only)
+        shell: pwsh
+        run: |
+          & pwsh -NoProfile -File ./Test-ManifestVersionBumps.ps1
+          exit $LASTEXITCODE
+
+      - name: Bootstrap Scoop and its buckets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-ExecutionPolicy Bypass -Scope Process -Force
+          $env:SCOOP = "$env:ProgramData\scoop"
+          [Environment]::SetEnvironmentVariable('SCOOP', $env:SCOOP, 'Machine')
+          "SCOOP=$env:SCOOP" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Invoke-Expression "& {$(Invoke-RestMethod get.scoop.sh)} -RunAsAdmin"
+          $scoopShims = Join-Path $env:SCOOP 'shims'
+          $env:Path = "$scoopShims;$env:Path"
+          $scoopShims | Out-File -FilePath $env:GITHUB_PATH -Append
+          scoop --version
+          # The same buckets as the Light suite in test.yml, which explains why.
+          scoop bucket add MarkMichaelis https://github.com/MarkMichaelis/ScoopBucket
+          scoop bucket add extras
+
+      - name: Run Pester Light tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSVersionTable | Format-Table -AutoSize
+          ./bucket/Invoke-Tests.ps1 -Tag Light
