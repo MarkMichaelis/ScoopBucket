@@ -104,23 +104,41 @@ model is available, stop and say so rather than self-reviewing.
 
 ## Merging a Finished PR Is Pre-Authorized
 
-When the gates hold -- independent review done and recorded, tests green, CI green
--- in a repository the user owns or maintains, **merge the PR with the
-repository's allowed merge method, close its issue, and clean up the worktree and
-branch without asking**, then report. Stop and ask only when the PR or issue is labelled `hold`, the review evidence is missing, the
-PR belongs to someone else, or the change is outside the agreed design. That list
+When the gates hold -- independent review done and recorded, tests green, CI
+green, and CI runs the unit tests -- in a repository the user owns or maintains,
+**merge the PR with the repository's allowed merge method, close its issue, and
+clean up the worktree and branch without asking**, then report. Stop and ask only
+when the PR or issue is labelled `hold`, the review evidence is missing, the PR
+belongs to someone else, or the change is outside the agreed design. That list
 governs merging; it does not stop a rebase of your own or another session's PR.
+When the merge would deploy a project whose deployment is timed, hold it as
+**Deployment Is Continuous** below says.
 
-**When hosted CI cannot run at all** (billing block, quota, outage), run the
-same checks on the fallback machines that the repository's committed
-instructions list. Try them in the listed order, and merge on a passing run.
-Try the next machine only when one is blocked: a run that finishes with
-failures is a failed check. Name the machine and paste its output, with real
-counts, in the PR. Cite the error GitHub showed for this PR. Report each use of
-a machine the list marks as report-on-use. If no machine is listed, or all are
-blocked: do not merge, and list the PR under **Needs you**. A hosted run that
-ran and failed is still a stop. A repository that has pulled IntelliSDLC.ai
-states the full rule in its `CLAUDE.md`.
+**When CI runs no unit tests**, or the repository has no CI, green checks prove
+too little to merge on. If the repository has unit tests: add them to CI first,
+in this PR or in one before it. If it has no unit tests yet: add tests for the
+behavior the PR changes, and run them in CI. If it holds no code to test, such as
+a documentation repository: the checks it has are enough. If you cannot add them:
+do not merge, and list the PR under **Needs you**. In the report, name the CI job
+that ran the unit tests, or say which of these cases applied, so that the user
+can see the condition was checked.
+
+**When hosted CI cannot run at all** (used-up build minutes, billing block,
+outage), run the same checks on the fallback machines that the repository's
+committed instructions list. If they list none: use the **CI Fallback** list in
+the user's personal rules (`agents/INSTRUCTIONS.md` in
+`<login>/personal-config`; read it there if it is not loaded). Do not run a PR
+from a fork on a machine from either list: anyone can open one, and the run
+executes its code on the user's computer. A fork PR waits for hosted CI. Try the
+machines in the listed order, and merge on a passing run. Try the next machine
+only when one is blocked: a run that finishes with failures is a failed check.
+Name the machine and paste its output, with real counts, in the PR. Cite the
+error GitHub showed for this PR. Report each use of a machine the list marks as
+report-on-use. If neither list names a machine, or the repository lists none and
+you cannot read the personal list, or all are blocked: do not merge, and list
+the PR under **Needs you**. A hosted run that ran and failed is still a stop. A
+repository that has pulled IntelliSDLC.ai states the full rule in its
+`CLAUDE.md`.
 
 **Rebasing needs no approval either** for your own PR or another of the user's
 sessions' PRs; never rebase or push to another author's PR without asking. When
@@ -132,6 +150,41 @@ worktrees share remote-tracking refs. Hand another session's rebase to that
 session; if it cannot be resumed, do it in your own worktree. Never ask the user
 about a rebase. Hand-resolved conflicts need a fresh independent review; a clean
 rebase does not.
+
+## Deployment Is Continuous
+
+The pre-authorization to merge also covers the deployment that follows, in a
+repository the user owns or maintains. Deploy without asking: a live service, a
+restart or a brief interruption is not a reason to ask, because small, frequent
+deployments are easier to check and to undo.
+
+- **Look for the project's statement first.** Read the `## Deployment` section
+  of the project's own instruction file, and the workflows that run after a
+  merge, to learn how it deploys. Deployment is timed only when the repository's
+  committed instructions, or the user, say that it waits for a time, an event or
+  a person. Example: "Deployment is timed: deploy only after the owner approves
+  the release." Without such a statement, deployment is continuous. If the user
+  asks for timed deployment in one project: add that section there, so that
+  later sessions follow it.
+- **Continuous: deploy after each merge.** If the merge deploys by itself:
+  merge, and follow the deployment to its end. If the repository documents a
+  separate deployment step: run it after the merge. If it documents no
+  deployment: stop after the merge, and do not invent a step.
+- **Timed: wait for the time, event or person it names.** If the merge itself
+  deploys: hold the merge until then. Otherwise: merge, and hold only the
+  deployment. If it waits for a person: list it under **Needs you**. Otherwise:
+  say in the report what it waits for, and do not ask.
+- **Check the result**, because a finished deployment can still leave a broken
+  service. Use the repository's health check, or a short run of what changed. If
+  it failed: restore the earlier version, with the repository's rollback or a PR
+  that reverts the change. Then find the cause, and report the failure, what you
+  restored and the cause. If you cannot restore it: make no further change to the
+  service, and list it first under **Needs you**, with what is down and what you
+  tried.
+- **Respect a block.** If the agent platform or the code host blocks the merge
+  or the deployment: do not work around it, because its checks guard more than
+  these rules can see. Use its approval prompt, or list the step under **Needs
+  you** with what blocked it.
 
 ## Adding Command-Line Options -- Prompt First
 
@@ -338,6 +391,16 @@ overwritten.
   error. This stops a command sent to the wrong window or session from running
   there. Leave the check out of a command you run that is right on any computer,
   such as a build or `git status`, because there it adds only noise.
+- **Name the computer before you suggest or request work on one.** This covers
+  a suggestion to work on one of the user's computers, and a request to connect
+  to a computer or folder. In a suggestion, name the computer in the suggestion
+  itself. The app writes the access prompt, and it can leave out the computer,
+  so the user cannot tell which one they approve. Send a message just before the
+  request. Name the computer, and the folder when there is one, and say what you
+  will do there and why. If the request can name a computer, set it there too. If you do not know which computer it will reach: look it up first.
+  If you cannot: say so, and ask the user which computer to use.
+  Example: "I'd like to work in `C:\Repos\app` on PC1, to run the Windows tests
+  that this change needs. The access prompt comes next."
 - **A block elevates only its admin steps.** The user runs every block in a
   normal (non-elevated) PowerShell window. A block with admin steps handles
   elevation itself:
