@@ -377,13 +377,6 @@ function Invoke-PackageInstall {
             }
         }
 
-        if (-not $isWhatIf) {
-            $verified = Test-PackageInstalled -Package $pkg
-            if (-not $verified -and ($pkg.CliCommands.Count -gt 0 -or $pkg.VerifyScript)) {
-                Write-Warning "  $($pkg.Name): verification failed (CliCommands not on PATH and/or VerifyScript=false)."
-            }
-        }
-
         # ConfigScript: idempotent machine configuration re-applied on every
         # install (Installed OR AlreadyInstalled), mirroring the always-run
         # nature of completion registration. A throw fails the package, like
@@ -408,6 +401,14 @@ function Invoke-PackageInstall {
                         })
                     continue
                 }
+            }
+        }
+
+        # After ConfigScript, which for some packages is the whole install (#721).
+        if (-not $isWhatIf) {
+            $verified = Test-PackageInstalled -Package $pkg
+            if (-not $verified -and ($pkg.CliCommands.Count -gt 0 -or $pkg.VerifyScript)) {
+                Write-Warning "  $($pkg.Name): verification failed (CliCommands not on PATH and/or VerifyScript=false)."
             }
         }
 

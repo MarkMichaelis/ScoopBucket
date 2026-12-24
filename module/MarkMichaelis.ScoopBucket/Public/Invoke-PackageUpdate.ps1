@@ -258,6 +258,12 @@ function Invoke-PackageUpdate {
                 # product (#401). Never drive the engine for these; the reason
                 # rides along so the summary explains itself.
                 $result = @{ State = 'Held'; Reason = $pkg.HoldUpgrade }
+            } elseif (($pkg.Installer -eq 'custom' -or $pkg.CustomInstallScript) -and
+                (Get-PackagePresence -Package $pkg).Present -eq $false) {
+                # An update never installs a package that is known to be absent
+                # (#581), or it would put back an MCP server the owner turned
+                # off (#721). One that has nothing to check goes on as before.
+                $result = @{ State = 'NotInstalled'; Reason = $null }
             } elseif ($pkg.Installer -eq 'custom' -or $pkg.CustomInstallScript) {
                 # Custom installs have no generic engine upgrade path.
                 # UpdateMode declares how (or whether) to update them. Each

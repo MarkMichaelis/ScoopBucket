@@ -15,7 +15,7 @@
         member manifest.
       * AIAgents -- installs it because the `playwright` MCP server drives a
         real Chromium instance, and declares it as a DependsOn of
-        'MCP Server Configuration' so the browser exists before the server is
+        'Playwright MCP server' so the browser exists before the server is
         wired up.
 
     All three declarations (both aggregators plus the member manifest) must
@@ -37,7 +37,7 @@ BeforeAll {
     $script:pkgs = @(Get-Package -BucketPath $PSScriptRoot)
     $script:dev  = @($script:pkgs | Where-Object { $_.Bundle -eq 'DeveloperBasePackages' -and $_.Name -eq 'Playwright' })
     $script:ai   = @($script:pkgs | Where-Object { $_.Bundle -eq 'AIAgents' -and $_.Name -eq 'Playwright' })
-    $script:mcp  = @($script:pkgs | Where-Object { $_.Bundle -eq 'AIAgents' -and $_.Name -eq 'MCP Server Configuration' })
+    $script:mcp  = @($script:pkgs | Where-Object { $_.Bundle -eq 'AIAgents' -and $_.Name -eq 'Playwright MCP server' })
     $script:McpHelper = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'AIAgents.Mcp.ps1')
 }
 
@@ -99,7 +99,7 @@ Describe 'AIAgents: Playwright entry (issue #417)' -Tag 'Light','Bundle' {
         @($script:ai[0].DependsOn) | Should -Contain 'Node.js'
     }
 
-    It 'gates MCP server configuration on Playwright being installed' {
+    It 'gates the Playwright MCP server on Playwright being installed' {
         $script:mcp.Count | Should -Be 1
         @($script:mcp[0].DependsOn) | Should -Contain 'Playwright'
     }

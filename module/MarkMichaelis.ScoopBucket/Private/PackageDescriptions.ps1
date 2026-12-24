@@ -74,7 +74,13 @@ $script:PackageDescriptions = @{
     'Gemini'                           = 'Google''s Gemini desktop app.'
     'Grok Bot'                         = 'xAI''s Grok desktop agent app (needs a paid Grok plan).'
     'Grok CLI'                         = 'xAI''s Grok coding agent for the terminal.'
-    'MCP Server Configuration'         = 'Connects the installed AI agents to shared MCP servers (browser, files, GitHub, PowerShell and more).'
+    'MCP Server Configuration'         = 'Connects the AI agents on this PC to local MCP servers, listed below it. Each one can be turned off.'
+    'Context7 MCP server'              = 'Lets AI agents look up current documentation for programming libraries.'
+    'Playwright MCP server'            = 'Lets AI agents drive a web browser (Chromium).'
+    'File system MCP server'           = 'Lets AI agents read and change files in your user folder.'
+    'GitHub MCP server'                = 'Lets AI agents work with GitHub, signed in with your GitHub CLI account.'
+    'PowerShell MCP server'            = 'Lets AI agents run any PowerShell command on this PC. Needs the .NET SDK.'
+    'GoDaddy DNS MCP server'           = 'Lets AI agents read and change GoDaddy DNS records. Needs the GoDaddy CLI.'
     'Microsoft Copilot'                = 'Microsoft Copilot, the consumer AI assistant. Built into Windows 11, so nothing is installed.'
     'Warp'                             = 'An AI-enabled terminal with command search and an agent mode.'
 
@@ -156,10 +162,19 @@ $script:PackageTargetPrograms = @{
     'McAfeeUninstall' = '*McAfee*'   # also 'WebAdvisor by McAfee'
 }
 
+# The same for a package that needs a command-line tool: the package's name,
+# then the command.
+$script:PackageTargetCommands = @{
+    'GoDaddy DNS MCP server' = 'gddy'
+}
+
 function Test-PackageTargetPresent {
-    # $false only for a package above whose program is not on this PC.
+    # $false only for a package above whose program or command is not on this PC.
     [OutputType([bool])]
     param([Parameter(Mandatory)][string]$Name)
+    if ($script:PackageTargetCommands.ContainsKey($Name)) {
+        return [bool](Get-Command $script:PackageTargetCommands[$Name] -CommandType Application -ErrorAction SilentlyContinue)
+    }
     if (-not $script:PackageTargetPrograms.ContainsKey($Name)) { return $true }
     # An uninstall entry that cannot be read must not stop the list.
     [bool](Get-Program $script:PackageTargetPrograms[$Name] -ErrorAction SilentlyContinue)

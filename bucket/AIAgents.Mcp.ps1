@@ -522,22 +522,39 @@ function Get-AIAgentsMcpTomlAgent {
     )
 }
 
-function Get-AIAgentsMcpNpmPackage {
+function Get-AIAgentsMcpServerName {
     <#
     .SYNOPSIS
-        npm package names AIAgents pre-installs globally for its MCP servers.
+        Every MCP server this bucket can wire, by its name in the agents'
+        config files. Each is a package of its own in AIAgents.ps1 (#721).
     .OUTPUTS
         String[].
     #>
     [CmdletBinding()]
     [OutputType([string[]])]
     param()
-    @(
-        '@upstash/context7-mcp',
-        '@playwright/mcp',
-        '@modelcontextprotocol/server-github',
-        '@modelcontextprotocol/server-filesystem'
-    )
+    @('context7', 'playwright', 'filesystem', 'github', 'posh', 'godaddy')
+}
+
+function Get-AIAgentsMcpNpmPackage {
+    <#
+    .SYNOPSIS
+        npm package names AIAgents pre-installs globally for its MCP servers.
+    .PARAMETER Name
+        Only the packages these servers need; all of them by default.
+    .OUTPUTS
+        String[].
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([string[]]$Name = (Get-AIAgentsMcpServerName))
+    $packages = [ordered]@{
+        context7   = '@upstash/context7-mcp'
+        playwright = '@playwright/mcp'
+        github     = '@modelcontextprotocol/server-github'
+        filesystem = '@modelcontextprotocol/server-filesystem'
+    }
+    foreach ($server in $packages.Keys) { if ($Name -contains $server) { $packages[$server] } }
 }
 
 function Get-AIAgentsNpmInstallArgument {
@@ -951,7 +968,7 @@ function Install-GoDaddyMcpServer {
         [string]$DestinationDirectory = (Get-GoDaddyMcpInstallPath)
     )
     if (-not (Test-GoDaddyCliPresent)) {
-        Write-Host "GoDaddy MCP: gddy is not installed; skipping. Install the 'GoDaddy CLI' package (DeveloperBasePackages), then run Update-Package 'MCP Server Configuration'."
+        Write-Host "GoDaddy MCP: gddy is not installed; skipping. Install the 'GoDaddy CLI' package (DeveloperBasePackages), then run Install-Package 'GoDaddy DNS MCP server'."
         return $null
     }
     $source = Find-GoDaddyMcpSource -BaseDirectory $BaseDirectory
@@ -977,21 +994,26 @@ function Install-AIAgentsMcpConfiguration {
         install the profile self-heal block. Re-running overwrites only the
         named entries -- other MCP servers in the same config are preserved.
 
-        This is invoked by the bundle's ConfigScript so it runs on every
-        install and every update, and on demand via
+        Each server's package in AIAgents.ps1 (#721) invokes this from its
+        ConfigScript, with its own name, so it runs on every install and every
+        update, and for all the installed servers on demand via
         Update-Package 'MCP Server Configuration'.
+    .PARAMETER Name
+        The servers to apply; all of them by default. The others are not
+        touched.
     #>
     [CmdletBinding()]
-    param()
+    param([string[]]$Name = (Get-AIAgentsMcpServerName))
 
     # Playwright (the `playwright` CLI plus its Chromium binaries) is owned by
     # the Playwright package, which this bundle declares as a DependsOn of
-    # 'MCP Server Configuration' -- so by the time this runs, the package pass
+    # 'Playwright MCP server' -- so by the time this runs, the package pass
     # has already installed it. Only warn here; re-installing it would
     # duplicate the package's own idempotent install.
-    if (-not (Get-Command playwright -ErrorAction SilentlyContinue) -and
+    if ($Name -contains 'playwright' -and
+        -not (Get-Command playwright -ErrorAction SilentlyContinue) -and
         -not (Get-Command npx -ErrorAction SilentlyContinue)) {
-        Write-Warning 'Neither playwright nor npx is on PATH; the playwright MCP server will fail at runtime. Install the Playwright package (scoop install Playwright) and re-run Update-Package "MCP Server Configuration".'
+        Write-Warning 'Neither playwright nor npx is on PATH; the playwright MCP server will fail at runtime. Install the Playwright package (scoop install Playwright) and re-run Install-Package "Playwright MCP server".'
     }
 
     # PoshMcp ships as a .NET global tool. Skip silently if dotnet isn't present.
@@ -999,7 +1021,10 @@ function Install-AIAgentsMcpConfiguration {
     # because a running MCP client locks the tool store -- the existing version
     # is still usable, so we configure the server regardless of that exit code.
     $poshMcpAvailable = $false
-    if (Get-Command dotnet -ErrorAction SilentlyContinue) {
+    if ($Name -notcontains 'posh') {
+        # Not asked for.
+    }
+    elseif (Get-Command dotnet -ErrorAction SilentlyContinue) {
         $toolPresent = Test-PoshMcpToolPresent
         if ($toolPresent) {
             Write-Host 'PoshMcp already installed; attempting best-effort update...'
@@ -1032,12 +1057,13 @@ function Install-AIAgentsMcpConfiguration {
         }
     }
     else {
-        Write-Warning 'dotnet not found; skipping PoshMcp install. Install the .NET 10+ SDK (e.g., DeveloperBasePackages) and re-run AIAgents to enable PoshMcp.'
+        Write-Warning 'dotnet not found; skipping PoshMcp install. Install the .NET 10+ SDK (e.g., DeveloperBasePackages) and run Install-Package "PowerShell MCP server" to enable PoshMcp.'
     }
 
     # Auto-detect a GitHub PAT for the GitHub MCP server.
+    $wantsGitHub = $Name -contains 'github'
     $githubToken = $env:GITHUB_PERSONAL_ACCESS_TOKEN
-    if ([string]::IsNullOrWhiteSpace($githubToken) -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+    if ($wantsGitHub -and [string]::IsNullOrWhiteSpace($githubToken) -and (Get-Command gh -ErrorAction SilentlyContinue)) {
         try {
             $ghToken = & gh auth token 2>$null
             if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($ghToken)) {
@@ -1047,14 +1073,17 @@ function Install-AIAgentsMcpConfiguration {
         }
         catch { Write-Verbose "GitHub MCP: gh auth token lookup failed: $($_.Exception.Message)" }
     }
-    if ([string]::IsNullOrWhiteSpace($githubToken)) {
+    if ($wantsGitHub -and [string]::IsNullOrWhiteSpace($githubToken)) {
         Write-Warning 'GitHub MCP: no token found (set $env:GITHUB_PERSONAL_ACCESS_TOKEN or run `gh auth login`). The MCP entry will be written but will fail at runtime until a token is provided.'
     }
 
     # Pre-install MCP server npm packages globally so each agent spawn invokes
     # the resolved .cmd shim directly instead of paying a fresh npx round-trip.
-    $mcpNpmPackages = Get-AIAgentsMcpNpmPackage
-    if (Get-Command npm -ErrorAction SilentlyContinue) {
+    $mcpNpmPackages = @(Get-AIAgentsMcpNpmPackage -Name $Name)
+    if ($mcpNpmPackages.Count -eq 0) {
+        # None of the servers asked for comes from npm.
+    }
+    elseif (Get-Command npm -ErrorAction SilentlyContinue) {
         foreach ($pkg in $mcpNpmPackages) {
             Write-Host "Installing $pkg globally (latest)..."
             $npmArgs = Get-AIAgentsNpmInstallArgument -Package "$pkg@latest"
@@ -1068,7 +1097,7 @@ function Install-AIAgentsMcpConfiguration {
         Write-Warning 'npm not found; all MCP npm entries will fall back to npx (slow first-spawn).'
     }
 
-    $npmGlobalRoot = Get-NpmGlobalRoot
+    $npmGlobalRoot = if ($mcpNpmPackages.Count -gt 0) { Get-NpmGlobalRoot }
 
     $context7Cmd   = Resolve-McpServerCommand -PackageName '@upstash/context7-mcp'                    -NpmGlobalRoot $npmGlobalRoot
     $playwrightCmd = Resolve-McpServerCommand -PackageName '@playwright/mcp'                          -NpmGlobalRoot $npmGlobalRoot
@@ -1088,6 +1117,7 @@ function Install-AIAgentsMcpConfiguration {
             SkipAgents = @('GitHub Copilot CLI')
         }
     )
+    $mcpServers = @($mcpServers | Where-Object { $Name -contains $_.Name })
 
     if ($poshMcpAvailable) {
         $poshConfigPath = Write-PoshMcpFullAccessConfig -Path (Get-PoshMcpConfigPath)
@@ -1096,7 +1126,7 @@ function Install-AIAgentsMcpConfiguration {
     }
 
     # GoDaddy DNS through the local gddy CLI (#527); skipped without gddy.
-    $goDaddyServer = Install-GoDaddyMcpServer
+    $goDaddyServer = if ($Name -contains 'godaddy') { Install-GoDaddyMcpServer }
     if ($goDaddyServer) {
         $mcpServers += $goDaddyServer
         if (Set-GoDaddyMcpClaudePermission) {
@@ -1127,6 +1157,8 @@ function Install-AIAgentsMcpConfiguration {
         }
     }
 
+    if (-not $wantsGitHub) { return }
+
     # Provision the GitHub PAT out-of-band so it does NOT live in any agent
     # config file. Profile sentinel acts as a self-heal fallback if HKCU is
     # ever cleared.
@@ -1143,6 +1175,74 @@ function Install-AIAgentsMcpConfiguration {
             Write-Host "GitHub MCP: installed self-heal block in $profilePath"
         }
     }
+}
+
+function Test-AIAgentsMcpServer {
+    <#
+    .SYNOPSIS
+        Is this MCP server set up on this PC? True when the config file of any
+        agent names it (#721).
+    .DESCRIPTION
+        One agent is enough: the next update writes the server into the
+        others. Only reads; a config file that cannot be parsed counts as not
+        naming the server.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Name)
+
+    foreach ($agent in Get-AIAgentsMcpJsonAgent) {
+        if (-not (Test-Path -LiteralPath $agent.Path)) { continue }
+        # -AsHashtable: ~/.claude.json can hold project paths that differ only
+        # by case, which an object cannot.
+        try { $config = Get-Content -LiteralPath $agent.Path -Raw | ConvertFrom-Json -AsHashtable } catch { continue }
+        if ($config -is [System.Collections.IDictionary] -and
+            $config['mcpServers'] -is [System.Collections.IDictionary] -and
+            $config['mcpServers'].Contains($Name)) { return $true }
+    }
+    foreach ($agent in Get-AIAgentsMcpTomlAgent) {
+        if (-not (Test-Path -LiteralPath $agent.Path)) { continue }
+        if ((Get-Content -LiteralPath $agent.Path -Raw) -match "(?m)^\[mcp_servers\.$([regex]::Escape($Name))\]") { return $true }
+    }
+    return $false
+}
+
+function Remove-McpGitHubToken {
+    <#
+    .SYNOPSIS
+        Remove the GitHub PAT self-heal block from the PowerShell profile(s)
+        and clear the persisted PAT.
+    #>
+    [CmdletBinding()]
+    param()
+    $isElevated = Test-IsElevated
+    foreach ($profilePath in (Get-McpProfileTargets -IsElevated:$isElevated)) {
+        if (Remove-McpProfileSentinel -Path $profilePath) {
+            Write-Host "  pruned $profilePath"
+        }
+    }
+    Clear-PersistedGitHubToken -IsElevated:$isElevated
+}
+
+function Uninstall-AIAgentsMcpServer {
+    <#
+    .SYNOPSIS
+        Take one MCP server out of every agent's config file (#721). The
+        GitHub server's saved token goes with it.
+    .DESCRIPTION
+        The server's program (an npm package or a .NET tool) stays: a running
+        agent can hold it open, and it does nothing unless an agent starts it.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name)
+
+    foreach ($agent in Get-AIAgentsMcpJsonAgent) {
+        Remove-McpServerFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $Name
+    }
+    foreach ($agent in Get-AIAgentsMcpTomlAgent) {
+        Remove-McpServerFromTomlConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $Name
+    }
+    if ($Name -eq 'github') { Remove-McpGitHubToken }
 }
 
 function Reset-AIAgentsMcpConfiguration {
@@ -1164,7 +1264,6 @@ function Reset-AIAgentsMcpConfiguration {
     $jsonAgents     = Get-AIAgentsMcpJsonAgent
     $tomlAgents     = Get-AIAgentsMcpTomlAgent
     $mcpNpmPackages = Get-AIAgentsMcpNpmPackage
-    $isElevated     = Test-IsElevated
 
     Write-Host "-Reset: pruning deprecated MCP server names ($($deprecated -join ', '))..."
     foreach ($name in $deprecated) {
@@ -1188,15 +1287,8 @@ function Reset-AIAgentsMcpConfiguration {
         }
     }
 
-    Write-Host '-Reset: removing GitHub PAT self-heal block from PowerShell profile(s)...'
-    foreach ($profilePath in (Get-McpProfileTargets -IsElevated:$isElevated)) {
-        if (Remove-McpProfileSentinel -Path $profilePath) {
-            Write-Host "  pruned $profilePath"
-        }
-    }
-
-    Write-Host '-Reset: clearing persisted GITHUB_PERSONAL_ACCESS_TOKEN env var...'
-    Clear-PersistedGitHubToken -IsElevated:$isElevated
+    Write-Host '-Reset: removing the GitHub PAT self-heal block and the persisted GITHUB_PERSONAL_ACCESS_TOKEN...'
+    Remove-McpGitHubToken
 
     if (Get-Command npm -ErrorAction SilentlyContinue) {
         Write-Host '-Reset: uninstalling MCP npm packages globally...'

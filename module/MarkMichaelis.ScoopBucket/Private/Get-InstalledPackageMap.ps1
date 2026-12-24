@@ -98,5 +98,16 @@ function Get-InstalledPackageMap {
         # The bulk list can miss a Store app that a query for its id finds.
         $map[$id] = if ((Get-PackagePresence -Package $n.Package).Present -eq $true) { $true } else { 'Elsewhere' }
     }
+
+    # A custom package with nothing of its own to check that only holds its
+    # companions together (MCP Server Configuration, #721) is installed when
+    # one of them is. Without this it looked new on every run.
+    foreach ($id in @($map.Keys)) {
+        $n = $nodes[$id]
+        if ($null -ne $map[$id] -or (& $installerOf $n) -in 'winget', 'scoop', 'choco', 'npmGlobal', 'dotnetTool') { continue }
+        foreach ($c in (Get-PickerSubItems -Node $n)) {
+            if ($c.Role -eq 'Companion' -and $c.PSObject.Properties['Identity'] -and $map[$c.Identity] -eq $true) { $map[$id] = $true; break }
+        }
+    }
     $map
 }

@@ -468,6 +468,24 @@ Describe 'Invoke-PackageUpdate pipeline' -Tag 'Light','Module' {
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Update-WingetPackage -Times 0 -Exactly
     }
 
+    It 'runs nothing for a custom package that is not installed (#581, #721): <Mode>' -ForEach @(
+        @{ Mode = 'Auto' }, @{ Mode = 'Reinstall' }
+    ) {
+        $script:ran = $false
+        $pkgs = [Package[]]@(
+            [Package]@{
+                Name='Absent'; Installer='custom'; UpdateMode=$Mode
+                CustomInstallScript = { $script:ran = $true }
+                PostUpdateScript    = { $script:ran = $true }
+                ConfigScript        = { $script:ran = $true }
+                VerifyScript        = { $false }
+            }
+        )
+        $r = @(Invoke-PackageUpdate -Packages $pkgs -Bundle 'Test' -SkipCompletion)
+        $r[0].Status | Should -Be 'NotInstalled'
+        $script:ran | Should -BeFalse
+    }
+
     It 'runs PostUpdateScript for custom installs that set it' {
         $script:hookRan = $false
         $pkgs = [Package[]]@(

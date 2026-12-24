@@ -492,7 +492,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
   - **Chocolatey**, under every package installed with choco.
 - Two prerequisites are kept out of the way. Node.js has one row, in Developer
   Base Packages, and none under the packages that need it. Playwright has no
-  row: it installs with MCP Server Configuration, or by name with
+  row: it installs with the Playwright MCP server, or by name with
   `Install-Package -Name Playwright`, and is removed with
   `Uninstall-Package -Name Playwright`. The review names both when something
   you checked needs them.
@@ -1133,7 +1133,7 @@ is needed:
 
 ```powershell
 Import-Module MarkMichaelis.ScoopBucket -Force
-Update-Package 'MCP Server Configuration'   # refresh just the MCP wiring
+Update-Package 'MCP Server Configuration'   # refresh the MCP servers that are installed
 Update-Package AIAgents                      # refresh the whole bundle
 Update-Package 'MCP Server Configuration' -WhatIf   # preview only
 ```
@@ -1144,6 +1144,14 @@ whole bundle (case b), reconstructs the real `[Package]` objects so
 `MCP Server Configuration` package keeps the refresh focused -- it has no
 engine upgrade path, so the run skips version probing and just re-applies
 the config.
+
+Each MCP server is a companion package of `MCP Server Configuration`, so the
+package list shows it as a sub-item: Context7, Playwright, file system, GitHub,
+PowerShell, and GoDaddy DNS (only where `gddy` is installed). A server counts
+as installed when any agent's config file names it. An update refreshes only
+those, so a server you turned off or removed stays off. Add one with
+`Install-Package 'GitHub MCP server'`, remove it with
+`Uninstall-Package 'GitHub MCP server'` or R in the list.
 
 ## Testing
 
