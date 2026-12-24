@@ -292,7 +292,10 @@ function Read-McpJsonConfig {
     [OutputType([System.Collections.IDictionary])]
     param([Parameter(Mandatory)][string]$Path)
 
-    $config = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
+    # -DateKind String (pwsh 7.5+) keeps date-like strings verbatim.
+    $parse = @{ AsHashtable = $true; Depth = 100 }
+    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $parse.DateKind = 'String' }
+    $config = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json @parse
     if ($null -eq $config) { return [ordered]@{} }
     if ($config -isnot [System.Collections.IDictionary]) { throw "$Path does not hold a JSON object." }
     $config
@@ -358,7 +361,7 @@ function Add-McpServerToJsonConfig {
         $servers[$Server.Name] = $entry
     }
 
-    $config | ConvertTo-Json -Depth 20 | Set-Content -Path $Path -Encoding UTF8
+    $config | ConvertTo-Json -Depth 100 | Set-Content -Path $Path -Encoding UTF8
     Write-Host "$AgentLabel`: configured $($Server.Name) MCP in $Path"
 }
 
@@ -446,7 +449,7 @@ function Remove-McpServerFromJsonConfig {
     if (-not $config['mcpServers'].Contains($ServerName)) { return }
 
     $config['mcpServers'].Remove($ServerName)
-    $config | ConvertTo-Json -Depth 20 | Set-Content -Path $Path -Encoding UTF8
+    $config | ConvertTo-Json -Depth 100 | Set-Content -Path $Path -Encoding UTF8
     Write-Host "$AgentLabel`: pruned $ServerName MCP from $Path"
 }
 

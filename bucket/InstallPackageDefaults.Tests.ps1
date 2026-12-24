@@ -138,6 +138,20 @@ Describe 'What ''*'' does with a package for a program that may be absent (#701)
         & $script:planned @{ Tool = @('McAfeeUninstall') } | Should -Be @('lima')
     }
 
+    It 'finds gddy on PATH, or in the folder its installer uses (#721)' {
+        $before = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = Join-Path $TestDrive 'local'
+            $present = { & (Get-Module MarkMichaelis.ScoopBucket) { Test-PackageTargetPresent -Name 'GoDaddy DNS MCP server' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { 'gddy' } -ParameterFilter { $Name -eq 'gddy' }
+            & $present | Should -BeTrue
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { } -ParameterFilter { $Name -eq 'gddy' }
+            & $present | Should -BeFalse
+            New-Item -ItemType File -Force -Path (Join-Path $env:LOCALAPPDATA 'Programs/gddy/gddy.exe') | Out-Null
+            & $present | Should -BeTrue
+        } finally { $env:LOCALAPPDATA = $before }
+    }
+
     It 'still plans a package whose companion needs a command that is not there (#721)' {
         New-FixtureBundle -Bucket $script:toolBucket -Bundle 'Holder' -PackagesText @'
     [Package]@{ Name = 'holder'; Installer = 'custom'; CustomInstallScript = { }; Companions = @('mike', 'GoDaddy DNS MCP server') }
@@ -150,13 +164,13 @@ Describe 'What ''*'' does with a package for a program that may be absent (#701)
                 param($b) Resolve-DefaultInstallSet -Bundle @($b)
             } ([pscustomobject]@{ Bundle = 'Holder'; BundlePath = $path })
         }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { } -ParameterFilter { $Name -eq 'gddy' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $false } -ParameterFilter { $Name -eq 'GoDaddy DNS MCP server' }
         $without = & $plan
         $without.Failed | Should -BeNullOrEmpty
         @($without.Names[$path]) | Should -Not -Contain 'GoDaddy DNS MCP server'
         @($without.Names[$path]) | Should -Contain 'mike'
 
-        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { 'gddy' } -ParameterFilter { $Name -eq 'gddy' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $true } -ParameterFilter { $Name -eq 'GoDaddy DNS MCP server' }
         @((& $plan).Names[$path]) | Should -Contain 'GoDaddy DNS MCP server'
     }
 }
