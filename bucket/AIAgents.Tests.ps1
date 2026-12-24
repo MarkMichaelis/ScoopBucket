@@ -43,25 +43,36 @@ Describe 'AIAgents bundle: Warp winget invocation' -Tag 'Light','Bundle' {
 Describe 'AIAgents bundle: MCP configuration is declarative' -Tag 'Light','Bundle' {
     BeforeAll {
         $bundlePath = Join-Path $PSScriptRoot 'AIAgents.ps1'
-        $script:mcpCfgPkg = & (Get-Module MarkMichaelis.ScoopBucket) {
+        $all = & (Get-Module MarkMichaelis.ScoopBucket) {
             param($p) Get-BundlePackageObjects -BundlePath $p
-        } $bundlePath | Where-Object { $_.Name -eq 'MCP Server Configuration' }
+        } $bundlePath
+        $script:mcpCfgPkg = $all | Where-Object { $_.Name -eq 'MCP Server Configuration' }
+        $script:servers = @($all | Where-Object { @($script:mcpCfgPkg.Companions) -contains $_.Name })
     }
 
     It 'declares an MCP Server Configuration package exactly once' {
         @($script:mcpCfgPkg).Count | Should -Be 1
     }
 
-    It 'wires the MCP servers through a declarative ConfigScript (not imperative tail code)' {
-        $script:mcpCfgPkg.ConfigScript | Should -Not -BeNullOrEmpty
-        $script:mcpCfgPkg.ConfigScript.GetType().Name | Should -Be 'ScriptBlock'
-        # The script delegates to the self-contained apply function so the
-        # framework re-applies the config on every install and every update.
-        "$($script:mcpCfgPkg.ConfigScript)" | Should -Match 'Install-AIAgentsMcpConfiguration'
+    It 'has one companion package for every MCP server it can wire (#721)' {
+        . (Join-Path $PSScriptRoot 'AIAgents.Mcp.ps1')
+        $wired = @($script:servers | ForEach-Object { if ("$($_.ConfigScript)" -match "Install-AIAgentsMcpConfiguration -Name '(\w+)'") { $Matches[1] } })
+        $wired | Should -Be @(Get-AIAgentsMcpServerName)
+        @($script:mcpCfgPkg.Companions).Count | Should -Be $wired.Count
+    }
+
+    It 'can tell that each server is installed, and can remove it (#721)' {
+        foreach ($p in $script:servers) {
+            $server = [regex]::Match("$($p.ConfigScript)", "-Name '(\w+)'").Groups[1].Value
+            "$($p.VerifyScript)" | Should -Match "Test-AIAgentsMcpServer -Name '$server'"
+            "$($p.CustomUninstallScript)" | Should -Match "Uninstall-AIAgentsMcpServer -Name '$server'"
+        }
     }
 
     It 'depends on Node.js so npx-based MCP servers resolve at agent start-up' {
-        $script:mcpCfgPkg.DependsOn | Should -Contain 'Node.js'
+        foreach ($name in 'Context7 MCP server', 'Playwright MCP server', 'File system MCP server', 'GitHub MCP server') {
+            ($script:servers | Where-Object Name -EQ $name).DependsOn | Should -Contain 'Node.js' -Because $name
+        }
     }
 
     It 'resolves the helper dot-source under harvest with an empty $PSScriptRoot (#341)' {
@@ -74,7 +85,7 @@ Describe 'AIAgents bundle: MCP configuration is declarative' -Tag 'Light','Bundl
         # dot-source) by dropping the Install call; the rebuilt probe is itself a
         # ::Create scriptblock, so its $PSScriptRoot is empty -- faithfully
         # reproducing the harvested run-time scope.
-        $dotSourceOnly = ($script:mcpCfgPkg.ConfigScript.ToString() -split "`r?`n" |
+        $dotSourceOnly = ($script:servers[0].ConfigScript.ToString() -split "`r?`n" |
                 Where-Object { $_ -notmatch 'Install-AIAgentsMcpConfiguration' }) -join "`n"
         $probe = [scriptblock]::Create($dotSourceOnly)
 

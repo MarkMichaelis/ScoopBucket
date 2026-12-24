@@ -15,7 +15,7 @@ CLI, `gddy`, signed in as you on this machine. Issue: #527.
 
 ```powershell
 Install-Package -Name 'GoDaddy CLI'                # or: scoop install MarkMichaelis/DeveloperBasePackages
-Update-Package 'MCP Server Configuration'          # registers the MCP server once gddy exists
+Install-Package 'GoDaddy DNS MCP server'           # registers the MCP server once gddy exists
 gddy auth login                                    # one time; opens your browser
 gddy domain list                                   # proves the sign-in works
 ```
@@ -220,8 +220,8 @@ approval flow.
 
 ## 4. Agent configuration
 
-`Update-Package 'MCP Server Configuration'` (part of AIAgents) does all of
-this whenever `gddy` is installed, and re-running changes nothing. It copies
+`Install-Package 'GoDaddy DNS MCP server'` (part of AIAgents) does all of
+this when `gddy` is installed, and re-running changes nothing. It copies
 the server to `%LOCALAPPDATA%\ScoopBucket\GoDaddyDnsMcp\`, so agent configs
 never point into a bucket checkout or a git worktree.
 
@@ -315,4 +315,4 @@ so automated tests never create, change, or delete live DNS.
 | `EXTERNAL_DNS`, or `external_nameservers` from verify | The domain's DNS is hosted elsewhere (e.g. Cloudflare). Edit records there; `godaddy_verify_dns` still shows what is live |
 | `STATE_CHANGED` | Records changed after the plan was approved, or the arguments differ. Re-plan and re-approve |
 | `PROVIDER_LIMITATION` | A TTL/priority-only change to one record of a multi-record set, or GoDaddy returned no `recordId`. Use the GoDaddy DNS page, or a separately approved delete then create |
-| Server missing from an agent | `Update-Package 'MCP Server Configuration'` (needs `gddy` installed first) |
+| Server missing from an agent | `Install-Package 'GoDaddy DNS MCP server'` (needs `gddy` installed first) |

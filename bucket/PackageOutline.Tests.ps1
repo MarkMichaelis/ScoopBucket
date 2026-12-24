@@ -254,6 +254,48 @@ Describe 'The picker shows the owner''s outline (#563)' -Tag 'Light', 'Picker' {
             $tree.Text | Should -Contain 'Playwright'
         }
 
+        It 'lists the MCP servers under MCP Server Configuration; GoDaddy only with gddy (#721)' {
+            $names = { param($node) @(& $script:M { param($n) Get-PickerSubItems -Node $n } $node).Name }
+            $always = 'Context7 MCP server', 'Playwright MCP server', 'File system MCP server', 'GitHub MCP server', 'PowerShell MCP server'
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { } -ParameterFilter { $Name -eq 'gddy' }
+            $s = & $script:NewState
+            & $names $s.Leaves['AIAgents|MCP Server Configuration'] | Should -Be $always
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { 'gddy' } -ParameterFilter { $Name -eq 'gddy' }
+            $s = & $script:NewState
+            & $names $s.Leaves['AIAgents|MCP Server Configuration'] | Should -Be ($always + 'GoDaddy DNS MCP server')
+        }
+
+        It 'leaves out a server that is turned off, and then Playwright too (#721)' {
+            $s = & $script:NewState
+            & $script:Check $s $script:Mcp
+            & $script:Check $s $s.Leaves['AIAgents|Playwright MCP server']
+            $plan = & $script:GetPlan $s
+            $plan.New | Should -Contain 'GitHub MCP server'
+            $plan.New | Should -Not -Contain 'Playwright MCP server'
+            $plan.Required | Should -Not -Contain 'Playwright'
+            @($plan.ByBundle.Values | Where-Object Bundle -EQ 'AIAgents')[0].Skip | Should -Contain 'Playwright MCP server'
+        }
+
+        It 'starts a second run with the row and its installed servers checked (#721)' {
+            $installed = & $script:M {
+                param($c)
+                Mock Get-PackageUpdateIndex { @{} }
+                Mock Get-ScoopInstalledAppName { }
+                Mock Get-InstalledAppRow { }
+                Mock Get-OtherInstall { }
+                # Only the GitHub server is in an agent's config file.
+                Mock Get-PackagePresence {
+                    if (-not $Package.VerifyScript -and -not @($Package.CliCommands).Count) { return @{ Present = $null } }
+                    @{ Present = $Package.Name -eq 'GitHub MCP server' }
+                }
+                Get-InstalledPackageMap -Catalog $c
+            } $script:Whole
+            $s = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i -Rerun $true } $script:Whole $installed
+            $s.Selected | Should -Contain 'AIAgents|MCP Server Configuration'
+            $s.Selected | Should -Contain 'AIAgents|GitHub MCP server'
+            $s.Selected | Should -Not -Contain 'AIAgents|PowerShell MCP server'
+        }
+
         It 'marks the one Node.js row as needed when an agent is checked' {
             $s = & $script:NewState
             & $script:Check $s (Get-Child (Get-Child (Get-Root 'Client Base Packages') 'AI Agents') 'Codex CLI')

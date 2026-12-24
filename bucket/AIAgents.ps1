@@ -424,28 +424,51 @@ Register-ArgumentCompleter -Native -CommandName agy -ScriptBlock {
     # MCP-server wiring as declarative config. Unlike imperative tail code,
     # a ConfigScript is re-applied by the framework on every install and
     # every update (including no-op updates where no newer version exists)
-    # -- the same always-run guarantee completions get. Refresh on demand
-    # with `Update-Package 'MCP Server Configuration'`. The script is
-    # self-contained: it dot-sources the helper module and resolves its own
-    # token / runtime availability, so it works identically whether invoked
-    # by the install driver or the update driver.
+    # -- the same always-run guarantee completions get. Refresh every installed
+    # server on demand with `Update-Package 'MCP Server Configuration'`.
+    #
+    # Each server is a package (#721), shown under this one in the package
+    # list, so it can be turned off or removed on its own. This package only
+    # holds them together: it counts as installed when any of them is.
     [Package]@{
-        Name      = 'MCP Server Configuration'
-        Installer = 'custom'
-        DependsOn = @('Node.js','Playwright')
-        Notes     = 'Idempotent MCP-server wiring for every MCP-capable agent. Re-applied on every install/update; refresh on demand with Update-Package "MCP Server Configuration".'
-        # Engine no-op: the configuration IS the work, performed in ConfigScript.
+        Name       = 'MCP Server Configuration'
+        Installer  = 'custom'
+        Scope      = 'user'
+        Companions = @('Context7 MCP server', 'Playwright MCP server', 'File system MCP server',
+            'GitHub MCP server', 'PowerShell MCP server', 'GoDaddy DNS MCP server')
+        Notes      = 'Holds the MCP servers together: one package per server, its companions. Refresh the installed ones on demand with Update-Package "MCP Server Configuration".'
+        # No-op: the companions do the work.
         CustomInstallScript = { }
+    }
+    foreach ($mcp in @(
+            @{ Package = 'Context7 MCP server';    Server = 'context7';   Needs = @('Node.js') }
+            @{ Package = 'Playwright MCP server';  Server = 'playwright'; Needs = @('Node.js', 'Playwright') }
+            @{ Package = 'File system MCP server'; Server = 'filesystem'; Needs = @('Node.js') }
+            @{ Package = 'GitHub MCP server';      Server = 'github';     Needs = @('Node.js') }
+            @{ Package = 'PowerShell MCP server';  Server = 'posh';       Needs = @() }
+            # Listed only where gddy is installed ($script:PackageTargetCommands).
+            @{ Package = 'GoDaddy DNS MCP server'; Server = 'godaddy';    Needs = @() })) {
         # Resolve the helper path eagerly (at $Packages-assignment time) and bake
-        # it into the ConfigScript as a literal. $PSScriptRoot is correct here on
+        # it into the scripts as a literal. $PSScriptRoot is correct here on
         # a real bundle dot-source AND under the Get-BundlePackageObjects AST
         # harvest, which seeds $PSScriptRoot for the assignment scope. A deferred
         # `{ ... $PSScriptRoot ... }` body would instead see an EMPTY automatic
         # $PSScriptRoot when Update-Package runs the harvested scriptblock (the
         # ::Create scriptblock has no source file), breaking the dot-source.
-        ConfigScript = [scriptblock]::Create(
-            ". '" + ((Join-Path $PSScriptRoot 'AIAgents.Mcp.ps1') -replace "'", "''") + "'`n" +
-            'Install-AIAgentsMcpConfiguration')
+        $helper = ". '" + ((Join-Path $PSScriptRoot 'AIAgents.Mcp.ps1') -replace "'", "''") + "'`n"
+        [Package]@{
+            Name                  = $mcp.Package
+            Installer             = 'custom'
+            # Per user: it writes the agents' config files in the user's profile.
+            Scope                 = 'user'
+            DependsOn             = $mcp.Needs
+            Notes                 = "Wires the '$($mcp.Server)' MCP server into every MCP-capable agent. Re-applied on every install, and on every update while an agent has it."
+            # Engine no-op: the configuration IS the work, performed in ConfigScript.
+            CustomInstallScript   = { }
+            ConfigScript          = [scriptblock]::Create($helper + "Install-AIAgentsMcpConfiguration -Name '$($mcp.Server)'")
+            VerifyScript          = [scriptblock]::Create($helper + "Test-AIAgentsMcpServer -Name '$($mcp.Server)'")
+            CustomUninstallScript = [scriptblock]::Create($helper + "Uninstall-AIAgentsMcpServer -Name '$($mcp.Server)'")
+        }
     }
 )
 
@@ -458,8 +481,8 @@ try {
 finally {
     # Probe-mode short-circuit: when Get-BundlePackages enumerates the bundle
     # in a child runspace it shims Invoke-PackageInstall and sets this flag.
-    # The normal MCP wiring now runs as the 'MCP Server Configuration' package's
-    # ConfigScript (invoked by the install driver above), so only the opt-in
+    # The normal MCP wiring now runs as the MCP server packages'
+    # ConfigScripts (invoked by the install driver above), so only the opt-in
     # -Reset prune and the best-effort completion sweep remain as tail work.
     # (A condition, not `return`: control cannot leave a finally block.)
     if (-not $global:__SBPKG_IS_PROBE) {

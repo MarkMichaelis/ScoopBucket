@@ -137,6 +137,28 @@ Describe 'What ''*'' does with a package for a program that may be absent (#701)
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-Program { }
         & $script:planned @{ Tool = @('McAfeeUninstall') } | Should -Be @('lima')
     }
+
+    It 'still plans a package whose companion needs a command that is not there (#721)' {
+        New-FixtureBundle -Bucket $script:toolBucket -Bundle 'Holder' -PackagesText @'
+    [Package]@{ Name = 'holder'; Installer = 'custom'; CustomInstallScript = { }; Companions = @('mike', 'GoDaddy DNS MCP server') }
+    [Package]@{ Name = 'mike';   Installer = 'winget'; Id = 'Test.Mike' }
+    [Package]@{ Name = 'GoDaddy DNS MCP server'; Installer = 'custom'; CustomInstallScript = { } }
+'@
+        $path = Join-Path $script:toolBucket 'Holder.ps1'
+        $plan = {
+            & (Get-Module MarkMichaelis.ScoopBucket) {
+                param($b) Resolve-DefaultInstallSet -Bundle @($b)
+            } ([pscustomobject]@{ Bundle = 'Holder'; BundlePath = $path })
+        }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { } -ParameterFilter { $Name -eq 'gddy' }
+        $without = & $plan
+        $without.Failed | Should -BeNullOrEmpty
+        @($without.Names[$path]) | Should -Not -Contain 'GoDaddy DNS MCP server'
+        @($without.Names[$path]) | Should -Contain 'mike'
+
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { 'gddy' } -ParameterFilter { $Name -eq 'gddy' }
+        @((& $plan).Names[$path]) | Should -Contain 'GoDaddy DNS MCP server'
+    }
 }
 
 Describe 'Install-Package -Name ''*'' (#454)' -Tag 'Light', 'Module' {

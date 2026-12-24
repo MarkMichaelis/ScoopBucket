@@ -139,12 +139,17 @@ function Resolve-DefaultInstallSet {
         }
         $full = $b.BundlePath -in $FullBundlePath
         $explicit = @(if ($Requested.ContainsKey($b.BundlePath)) { $Requested[$b.BundlePath] })
-        $packages = @($packages | Where-Object { $explicit -contains $_.Name -or (Test-PackageTargetPresent -Name $_.Name) })
+        $all = $packages
+        $packages = @($all | Where-Object { $explicit -contains $_.Name -or (Test-PackageTargetPresent -Name $_.Name) })
+        # A companion for a program that is not here (#721) is left out when
+        # its package is installed.
+        $companions = @($packages | ForEach-Object { $_.Companions })
+        $absent = @($all | Where-Object { $packages -notcontains $_ -and $companions -contains $_.Name } | ForEach-Object { $_.Name })
         foreach ($p in $packages) {
             if ($full -or $explicit -contains $p.Name) { [void]$claimed.Add((& $identityOf $p $b.Bundle)) }
         }
         if (-not $full) {
-            $loaded.Add([pscustomobject]@{ Info = $b; Packages = $packages; Explicit = $explicit })
+            $loaded.Add([pscustomobject]@{ Info = $b; Packages = $packages; Explicit = $explicit; All = $all; Absent = $absent })
         }
     }
 
@@ -195,12 +200,13 @@ function Resolve-DefaultInstallSet {
     foreach ($entry in $loaded.ToArray()) {
         $seed = @($wanted[$entry.Info.BundlePath]) + @($entry.Explicit)
         if ($seed.Count -eq 0) { continue }
-        $skip = @(Get-OptionalCompanionSkip -Packages $entry.Packages -Name $seed)
+        $skip = @(Get-OptionalCompanionSkip -Packages $entry.Packages -Name $seed) + @($entry.Absent) | Select-Object -Unique
+        $skip = @($skip)
         $skipFor[$entry.Info.BundlePath] = $skip
         try {
             # Resolve-PackageOrder emits its list as ONE array object; assign it
             # before iterating, as Invoke-PackageInstall does.
-            $closure = Resolve-PackageOrder -Packages $entry.Packages -Name $seed -Skip $skip
+            $closure = Resolve-PackageOrder -Packages $entry.All -Name $seed -Skip $skip
         } catch {
             & $fail $entry.Info $_.Exception.Message
             [void]$loaded.Remove($entry)

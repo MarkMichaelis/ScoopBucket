@@ -784,6 +784,71 @@ args = ["-y", "@upstash/context7-mcp"]
         }
     }
 
+    Context 'One server at a time (#721)' {
+        BeforeEach {
+            $script:TmpDir = New-TempDir
+            $script:TempRoots.Add($script:TmpDir)
+            $script:JsonPath = Join-Path $script:TmpDir 'claude.json'
+            $script:TomlPath = Join-Path $script:TmpDir 'config.toml'
+            Mock Get-AIAgentsMcpJsonAgent { @{ Label = 'Claude Code CLI'; Path = $script:JsonPath } }
+            Mock Get-AIAgentsMcpTomlAgent { @{ Label = 'Codex CLI'; Path = $script:TomlPath } }
+            Mock Get-Command -ParameterFilter { $Name -in @('npm','npx','dotnet','gh','playwright') } { $null }
+            Mock Get-NpmGlobalRoot { $null }
+            Mock Test-IsElevated { $false }
+            Mock Set-PersistedGitHubToken { }
+            Mock Clear-PersistedGitHubToken { }
+            Mock Get-McpProfileTargets { @() }
+            Mock Install-GoDaddyMcpServer { throw 'not asked for' }
+        }
+
+        It 'installs only the server it is asked for, and then finds only that one' {
+            Install-AIAgentsMcpConfiguration -Name 'context7' 6>$null 3>$null
+            foreach ($server in Get-AIAgentsMcpServerName) {
+                Test-AIAgentsMcpServer -Name $server | Should -Be ($server -eq 'context7') -Because $server
+            }
+            Should -Invoke Set-PersistedGitHubToken -Times 0 -Exactly
+        }
+
+        It 'says nothing about what the other servers need' {
+            $env:GITHUB_PERSONAL_ACCESS_TOKEN = ''
+            $warnings = @(Install-AIAgentsMcpConfiguration -Name 'context7' 6>$null 3>&1)
+            "$warnings" | Should -Not -Match 'GitHub|PoshMcp|playwright'
+        }
+
+        It 'finds a server that only a TOML agent names, and not one with a longer name' {
+            "[mcp_servers.github-work]`ncommand = `"x`"" | Set-Content $script:TomlPath
+            Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse
+            "[mcp_servers.github]`ncommand = `"x`"" | Set-Content $script:TomlPath
+            Test-AIAgentsMcpServer -Name 'github' | Should -BeTrue
+        }
+
+        It 'reads a Claude Code file whose project paths differ only by case' {
+            '{ "projects": { "C:/Git": {}, "c:/git": {} }, "mcpServers": { "posh": {} } }' | Set-Content $script:JsonPath
+            Test-AIAgentsMcpServer -Name 'posh' | Should -BeTrue
+        }
+
+        It 'counts a missing or invalid config file as not installed' {
+            Test-AIAgentsMcpServer -Name 'posh' | Should -BeFalse
+            '{ not json' | Set-Content $script:JsonPath
+            Test-AIAgentsMcpServer -Name 'posh' | Should -BeFalse
+        }
+
+        It 'removes one server from every agent and keeps the others' {
+            Install-AIAgentsMcpConfiguration -Name 'context7', 'github' 6>$null 3>$null
+            Uninstall-AIAgentsMcpServer -Name 'context7' 6>$null
+            Test-AIAgentsMcpServer -Name 'context7' | Should -BeFalse
+            Test-AIAgentsMcpServer -Name 'github' | Should -BeTrue
+            Should -Invoke Clear-PersistedGitHubToken -Times 0 -Exactly
+        }
+
+        It 'clears the saved GitHub token with the GitHub server' {
+            Install-AIAgentsMcpConfiguration -Name 'github' 6>$null 3>$null
+            Uninstall-AIAgentsMcpServer -Name 'github' 6>$null
+            Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse
+            Should -Invoke Clear-PersistedGitHubToken -Times 1 -Exactly
+        }
+    }
+
     Context 'Reset-AIAgentsMcpConfiguration (prune)' {
         BeforeEach {
             Mock Get-Command -ParameterFilter { $Name -eq 'npm' } { $null }

@@ -455,6 +455,18 @@ Describe 'Invoke-PackageInstall pipeline' -Tag 'Light','Module' {
         $script:configRan | Should -BeTrue
     }
 
+    It 'checks the install after ConfigScript, which can be the whole install (#721)' {
+        $script:configRan = $false
+        $pkgs = [Package[]]@(
+            [Package]@{ Name='a'; Installer='custom'; CustomInstallScript = { }
+                        ConfigScript = { $script:configRan = $true }
+                        VerifyScript = { $script:configRan } }
+        )
+        $warnings = @(Invoke-PackageInstall -Packages $pkgs -Bundle 'Test' -SkipCompletion 3>&1 |
+            Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+        "$warnings" | Should -Not -Match 'verification failed'
+    }
+
     It 'passes the [Package] to ConfigScript as $args[0]' {
         $script:seenName = $null
         $pkgs = [Package[]]@(
