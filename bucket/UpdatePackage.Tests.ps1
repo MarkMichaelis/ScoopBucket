@@ -60,7 +60,8 @@ Describe 'Update engine dispatchers' -Tag 'Light','Module' {
                 return ''
             }
             $pkg = [Package]@{ Name='Test'; Installer='winget'; Id='Test.Id' }
-            $r = & $script:Engine -Package $pkg
+            # With a timeout, the engine starts the real winget, not this mock.
+            $r = & $script:Engine -Package $pkg -TimeoutMinutes 0
             $r.State | Should -Be 'AlreadyLatest'
         }
 
