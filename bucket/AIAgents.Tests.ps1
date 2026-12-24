@@ -72,7 +72,7 @@ Describe 'AIAgents bundle: MCP configuration is declarative' -Tag 'Light','Bundl
     }
 
     It 'depends on Node.js so npx-based MCP servers resolve at agent start-up' {
-        foreach ($name in 'Context7 MCP server', 'Playwright MCP server', 'File system MCP server', 'GitHub MCP server') {
+        foreach ($name in 'Playwright MCP server', 'File system MCP server', 'GitHub MCP server') {
             ($script:servers | Where-Object Name -EQ $name).DependsOn | Should -Contain 'Node.js' -Because $name
         }
     }

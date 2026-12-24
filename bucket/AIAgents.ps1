@@ -441,7 +441,7 @@ Register-ArgumentCompleter -Native -CommandName agy -ScriptBlock {
         CustomInstallScript = { }
     }
     foreach ($mcp in @(
-            @{ Package = 'Context7 MCP server';    Server = 'context7';   Needs = @('Node.js') }
+            @{ Package = 'Context7 MCP server';    Server = 'context7';   Needs = @() }
             @{ Package = 'Playwright MCP server';  Server = 'playwright'; Needs = @('Node.js', 'Playwright') }
             @{ Package = 'File system MCP server'; Server = 'filesystem'; Needs = @('Node.js') }
             @{ Package = 'GitHub MCP server';      Server = 'github';     Needs = @('Node.js') }

@@ -1155,6 +1155,21 @@ AIAgents bundle again, or `Install-Package '*'`, sets them all up.) Add one with
 `Install-Package 'GitHub MCP server'`, remove it with
 `Uninstall-Package 'GitHub MCP server'` or R in the list.
 
+Context7 and GitHub use the vendor's **remote** server, once per agent (#723):
+
+| Agent | Context7 | GitHub |
+|---|---|---|
+| Claude Desktop, Claude Code | your Claude account's connector | your Claude account's connector |
+| Codex, Grok | remote | remote, with the token from `GITHUB_PERSONAL_ACCESS_TOKEN` |
+| Antigravity | remote | local: it cannot read the token from a variable |
+| GitHub Copilot CLI | remote | built in |
+
+Nothing is written to Claude for these two, and an update removes the local
+copies that earlier versions put there. If a Claude account has no connector for
+one of them, add it at <https://claude.ai/customize/connectors>. The other
+servers stay local, because they work on the PC itself (Playwright, file system,
+PowerShell) or have no remote server that does the same job (GoDaddy DNS).
+
 ## Testing
 
 Package install tests use Pester. Most single-package manifests share the

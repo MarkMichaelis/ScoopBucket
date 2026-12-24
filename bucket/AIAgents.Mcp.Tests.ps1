@@ -746,9 +746,10 @@ args = ["-y", "@upstash/context7-mcp"]
         It 'writes every MCP server into every non-skipped JSON agent' {
             $env:GITHUB_PERSONAL_ACCESS_TOKEN = ''
             Install-AIAgentsMcpConfiguration 6>$null
-            # 4 servers (no posh -- dotnet absent) x 4 agents = 16, minus the
-            # single github/GitHub Copilot CLI skip = 15.
-            Should -Invoke Add-McpServerToJsonConfig -Times 15 -Exactly
+            # 4 servers (no posh -- dotnet absent) x 4 agents = 16, minus
+            # context7 and github in both Claude apps (account connectors) and
+            # github in GitHub Copilot CLI (built in) = 11.
+            Should -Invoke Add-McpServerToJsonConfig -Times 11 -Exactly
         }
 
         It 'writes every MCP server into both TOML agents, Codex CLI and Grok CLI' {
@@ -790,7 +791,7 @@ args = ["-y", "@upstash/context7-mcp"]
             $script:TempRoots.Add($script:TmpDir)
             $script:JsonPath = Join-Path $script:TmpDir 'claude.json'
             $script:TomlPath = Join-Path $script:TmpDir 'config.toml'
-            Mock Get-AIAgentsMcpJsonAgent { @{ Label = 'Claude Code CLI'; Path = $script:JsonPath } }
+            Mock Get-AIAgentsMcpJsonAgent { @{ Label = 'Antigravity'; Path = $script:JsonPath } }
             Mock Get-AIAgentsMcpTomlAgent { @{ Label = 'Codex CLI'; Path = $script:TomlPath } }
             Mock Get-Command -ParameterFilter { $Name -in @('npm','npx','dotnet','gh','playwright') } { $null }
             Mock Get-NpmGlobalRoot { $null }
@@ -876,6 +877,103 @@ args = ["-y", "@upstash/context7-mcp"]
         It 'fails when a token saved for all users stays behind' {
             Mock Test-MachineGitHubTokenPresent { $true }
             { Uninstall-AIAgentsMcpServer -Name 'github' 6>$null } | Should -Throw '*as administrator*'
+        }
+    }
+
+    Context 'Remote servers, once per agent (#723)' {
+        BeforeEach {
+            $script:TmpDir = New-TempDir
+            $script:TempRoots.Add($script:TmpDir)
+            $script:Paths = @{}
+            foreach ($a in 'Claude Desktop', 'Claude Code CLI', 'Antigravity', 'GitHub Copilot CLI', 'Codex CLI', 'Grok CLI') {
+                $script:Paths[$a] = Join-Path $script:TmpDir "$a.config"
+            }
+            Mock Get-AIAgentsMcpJsonAgent {
+                foreach ($a in 'Claude Desktop', 'Claude Code CLI', 'Antigravity', 'GitHub Copilot CLI') { @{ Label = $a; Path = $script:Paths[$a] } }
+            }
+            Mock Get-AIAgentsMcpTomlAgent { foreach ($a in 'Codex CLI', 'Grok CLI') { @{ Label = $a; Path = $script:Paths[$a] } } }
+            Mock Get-Command { $null } -ParameterFilter { $Name -in @('npm', 'npx', 'dotnet', 'gh', 'playwright') }
+            Mock Get-NpmGlobalRoot { $null }
+            Mock Test-IsElevated { $false }
+            Mock Set-PersistedGitHubToken { }
+            Mock Get-McpProfileTargets { @() }
+            $env:GITHUB_PERSONAL_ACCESS_TOKEN = 'tok_behaviortest'
+            $script:Servers = { param($agent) (Get-Content $script:Paths[$agent] -Raw | ConvertFrom-Json -AsHashtable)['mcpServers'] }
+            $script:Apply = { Install-AIAgentsMcpConfiguration -Name 'context7', 'github' 6>$null 3>$null }
+        }
+        AfterEach { $env:GITHUB_PERSONAL_ACCESS_TOKEN = '' }
+
+        It 'gives each agent the remote address in its own form' {
+            & $script:Apply
+            (& $script:Servers 'Antigravity')['context7'].Keys | Should -Be 'serverUrl'
+            (& $script:Servers 'Antigravity')['context7']['serverUrl'] | Should -Be 'https://mcp.context7.com/mcp'
+            $copilot = (& $script:Servers 'GitHub Copilot CLI')
+            $copilot.Keys | Should -Be 'context7'
+            $copilot['context7']['type'] | Should -Be 'http'
+            $copilot['context7']['url'] | Should -Be 'https://mcp.context7.com/mcp'
+            foreach ($agent in 'Codex CLI', 'Grok CLI') {
+                $toml = Get-Content $script:Paths[$agent] -Raw
+                $toml | Should -Match '(?s)\[mcp_servers\.context7\]\s+url = "https://mcp\.context7\.com/mcp"'
+                $toml | Should -Match '(?s)\[mcp_servers\.github\]\s+url = "https://api\.githubcopilot\.com/mcp/"\s+bearer_token_env_var = "GITHUB_PERSONAL_ACCESS_TOKEN"'
+                $toml | Should -Not -Match 'command ='
+            }
+        }
+
+        It 'runs GitHub locally in Antigravity, and writes the token to no file' {
+            & $script:Apply
+            (& $script:Servers 'Antigravity')['github']['command'] | Should -Be 'npx'
+            (& $script:Servers 'Antigravity')['github'].Contains('serverUrl') | Should -BeFalse
+            foreach ($file in Get-ChildItem $script:TmpDir -File) { Get-Content $file -Raw | Should -Not -Match 'tok_behaviortest' }
+        }
+
+        It 'removes the local copies this bucket wrote into Claude, and nothing else' {
+            '{ "keep": 1, "mcpServers": { "mine": { "command": "x" },
+               "context7": { "command": "C:\\npm\\context7-mcp.cmd", "args": [] },
+               "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] } } }' |
+                Set-Content $script:Paths['Claude Code CLI']
+            '{ "mcpServers": { "github": { "command": "C:\\npm\\mcp-server-github.cmd", "args": [] } } }' | Set-Content $script:Paths['Claude Desktop']
+            & $script:Apply
+            (& $script:Servers 'Claude Code CLI').Keys | Should -Be 'mine'
+            (Get-Content $script:Paths['Claude Code CLI'] -Raw | ConvertFrom-Json).keep | Should -Be 1
+            (& $script:Servers 'Claude Desktop').Count | Should -Be 0
+        }
+
+        It 'keeps an entry in Claude that someone else wrote: <Entry>' -ForEach @(
+            @{ Entry = '{ "type": "http", "url": "https://api.githubcopilot.com/mcp/" }' }
+            @{ Entry = '{ "command": "docker", "args": ["run", "ghcr.io/github/github-mcp-server"] }' }
+        ) {
+            "{ `"mcpServers`": { `"github`": $Entry } }" | Set-Content $script:Paths['Claude Code CLI']
+            & $script:Apply
+            (& $script:Servers 'Claude Code CLI').Keys | Should -Be 'github'
+        }
+
+        It 'does not create a Claude config file for these two' {
+            & $script:Apply
+            Test-Path $script:Paths['Claude Code CLI'] | Should -BeFalse
+            Test-Path $script:Paths['Claude Desktop'] | Should -BeFalse
+        }
+
+        It 'turns a local entry into a remote one, keeps the user''s settings, and changes nothing on a second run' {
+            '{ "mcpServers": { "context7": { "command": "context7-mcp.cmd", "args": [], "env": { "K": "v" }, "disabled": true, "headers": { "Authorization": "mine" } } } }' |
+                Set-Content $script:Paths['Antigravity']
+            "[mcp_servers.github]`r`ncommand = `"npx`"`r`nargs = [`"-y`"]`r`n[mcp_servers.github.env]`r`nX = `"1`"`r`n" | Set-Content $script:Paths['Codex CLI']
+            & $script:Apply
+            $c7 = (& $script:Servers 'Antigravity')['context7']
+            @($c7.Keys | Sort-Object) | Should -Be @('disabled', 'headers', 'serverUrl')
+            Get-Content $script:Paths['Codex CLI'] -Raw | Should -Not -Match 'command =|\.env\]'
+            $before = @(Get-ChildItem $script:TmpDir -File | Get-FileHash).Hash
+            & $script:Apply
+            @(Get-ChildItem $script:TmpDir -File | Get-FileHash).Hash | Should -Be $before
+        }
+
+        It 'turns a remote entry back into a local one without the address' {
+            '{ "mcpServers": { "s": { "type": "http", "url": "https://x", "tools": ["*"] } } }' | Set-Content $script:Paths['GitHub Copilot CLI']
+            Add-McpServerToJsonConfig -Path $script:Paths['GitHub Copilot CLI'] -AgentLabel 'GitHub Copilot CLI' -Server @{ Name = 's'; Command = 'c'; Arguments = @('a') } 6>$null
+            @((& $script:Servers 'GitHub Copilot CLI')['s'].Keys | Sort-Object) | Should -Be @('args', 'command', 'tools')
+        }
+
+        It 'installs no npm package for Context7' {
+            Get-AIAgentsMcpNpmPackage -Name 'context7' | Should -BeNullOrEmpty
         }
     }
 
