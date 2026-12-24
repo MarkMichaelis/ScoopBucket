@@ -450,6 +450,7 @@ Describe 'Set-FeedPSModuleProfile' -Tag 'Light' {
         $begin = '# ScoopBucket:FeedPSModules:BEGIN v1'
         $end = '# ScoopBucket:FeedPSModules:END'
         $original = (@($begin, $begin, '# user text', $end, $end) -join [Environment]::NewLine)
+        New-Item -ItemType Directory -Path (Split-Path -Parent $script:profilePath) -Force | Out-Null
         [IO.File]::WriteAllText($script:profilePath, $original)
 
         Set-FeedPSModuleProfile -ProfilePath $script:profilePath -WarningVariable warning -WarningAction SilentlyContinue
