@@ -112,6 +112,11 @@ function Invoke-PackageInstall {
 
     $sortArgs = @{ Packages = $Packages }
     if ($Name) { $sortArgs['Name'] = $Name }
+    # A companion for a program that is not on this PC is left out, unless it
+    # was asked for by name (#721).
+    $companions = @($Packages | ForEach-Object { $_.Companions })
+    $absent = @($companions | Where-Object { $_ -and $Name -notcontains $_ -and -not (Test-PackageTargetPresent -Name $_) })
+    $Skip = @(@($Skip) + $absent | Where-Object { $_ } | Select-Object -Unique)
     if ($Skip) { $sortArgs['Skip'] = $Skip }
     $ordered = Resolve-PackageOrder @sortArgs
 

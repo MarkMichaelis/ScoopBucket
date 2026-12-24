@@ -467,6 +467,17 @@ Describe 'Invoke-PackageInstall pipeline' -Tag 'Light','Module' {
         "$warnings" | Should -Not -Match 'verification failed'
     }
 
+    It 'leaves out a companion for a program that is not here, unless it is named (#721)' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $Name -ne 'b' }
+        $pkgs = [Package[]]@(
+            [Package]@{ Name='a'; Installer='custom'; CustomInstallScript = { }; Companions = @('b') }
+            [Package]@{ Name='b'; Installer='custom'; CustomInstallScript = { } }
+        )
+        @(Invoke-PackageInstall -Packages $pkgs -Bundle 'Test' -SkipCompletion 3>$null).Name | Should -Be 'a'
+        @(Invoke-PackageInstall -Packages $pkgs -Bundle 'Test' -Name 'a' -SkipCompletion 3>$null).Name | Should -Be 'a'
+        @(Invoke-PackageInstall -Packages $pkgs -Bundle 'Test' -Name 'b' -SkipCompletion 3>$null).Name | Should -Contain 'b'
+    }
+
     It 'passes the [Package] to ConfigScript as $args[0]' {
         $script:seenName = $null
         $pkgs = [Package[]]@(

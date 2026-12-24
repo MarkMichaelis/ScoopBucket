@@ -186,6 +186,23 @@ function Clear-PersistedGitHubToken {
 # package without hard-coding bin names that can change upstream.
 # ---------------------------------------------------------------------------
 
+function Test-MachineGitHubTokenPresent {
+    <#
+    .SYNOPSIS
+        Is the GitHub PAT, or the profile block that restores it, saved for all
+        users? Only an elevated window can write or clear those.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    if ([Environment]::GetEnvironmentVariable('GITHUB_PERSONAL_ACCESS_TOKEN', 'Machine')) { return $true }
+    foreach ($path in Get-McpProfileTargets -IsElevated) {
+        if ((Test-Path -LiteralPath $path) -and
+            "$(Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)".Contains($script:McpProfileSentinelStart)) { return $true }
+    }
+    return $false
+}
+
 function Get-NpmGlobalRoot {
     [CmdletBinding()]
     [OutputType([string])]
@@ -262,6 +279,25 @@ function Resolve-NpmBin {
 # on the next run).
 # ---------------------------------------------------------------------------
 
+function Read-McpJsonConfig {
+    <#
+    .SYNOPSIS
+        Read an agent's JSON config file. Throws when it is not a JSON object.
+    .DESCRIPTION
+        As a dictionary, because ~/.claude.json can hold project paths that
+        differ only by case, which ConvertFrom-Json refuses to put in an object
+        (#721).
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.IDictionary])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $config = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
+    if ($null -eq $config) { return [ordered]@{} }
+    if ($config -isnot [System.Collections.IDictionary]) { throw "$Path does not hold a JSON object." }
+    $config
+}
+
 function Add-McpServerToJsonConfig {
     [CmdletBinding()]
     param(
@@ -277,7 +313,7 @@ function Add-McpServerToJsonConfig {
 
     if (Test-Path $Path) {
         try {
-            $config = Get-Content -Path $Path -Raw | ConvertFrom-Json
+            $config = Read-McpJsonConfig -Path $Path
         }
         catch {
             Write-Warning "$AgentLabel`: existing config at $Path is not valid JSON; skipping $($Server.Name)."
@@ -285,51 +321,41 @@ function Add-McpServerToJsonConfig {
         }
     }
     else {
-        $config = [pscustomobject]@{}
+        $config = [ordered]@{}
     }
 
-    if (-not $config.PSObject.Properties['mcpServers']) {
-        $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+    if ($config['mcpServers'] -isnot [System.Collections.IDictionary]) {
+        $config['mcpServers'] = [ordered]@{}
     }
+    $servers = $config['mcpServers']
 
-    $entry = [pscustomobject]@{
+    $entry = [ordered]@{
         command = $Server.Command
         args    = $Server.Arguments
     }
     if ($Server.ContainsKey('Env') -and $Server.Env -and $Server.Env.Count -gt 0) {
-        $envObj = [pscustomobject]@{}
+        $envMap = [ordered]@{}
         foreach ($k in $Server.Env.Keys) {
             $val = $Server.Env[$k]
             if ($null -eq $val) { $val = '' }
-            $envObj | Add-Member -NotePropertyName $k -NotePropertyValue $val
+            $envMap[$k] = $val
         }
-        $entry | Add-Member -NotePropertyName env -NotePropertyValue $envObj
+        $entry['env'] = $envMap
     }
 
-    $existing = $config.mcpServers.PSObject.Properties[$Server.Name]
-    if ($existing -and $existing.Value -is [pscustomobject]) {
+    $current = $servers[$Server.Name]
+    if ($current -is [System.Collections.IDictionary]) {
         # Refresh only the keys this bucket owns (command, args, env) and keep
         # the rest. Agents keep user state on the entry -- Antigravity's app
         # toggles `disabled` and tool filters in its shared mcp_config.json --
         # and replacing the whole entry would silently undo it on every run
         # (#535). env stays owned: dropping it when Server has none is how a
         # previously written token is migrated out.
-        $current = $existing.Value
-        foreach ($key in 'command','args') {
-            $current | Add-Member -NotePropertyName $key -NotePropertyValue $entry.$key -Force
-        }
-        if ($entry.PSObject.Properties['env']) {
-            $current | Add-Member -NotePropertyName env -NotePropertyValue $entry.env -Force
-        }
-        elseif ($current.PSObject.Properties['env']) {
-            $current.PSObject.Properties.Remove('env')
-        }
-    }
-    elseif ($existing) {
-        $config.mcpServers.($Server.Name) = $entry
+        $current.Remove('env')
+        foreach ($key in $entry.Keys) { $current[$key] = $entry[$key] }
     }
     else {
-        $config.mcpServers | Add-Member -NotePropertyName $Server.Name -NotePropertyValue $entry
+        $servers[$Server.Name] = $entry
     }
 
     $config | ConvertTo-Json -Depth 20 | Set-Content -Path $Path -Encoding UTF8
@@ -410,16 +436,16 @@ function Remove-McpServerFromJsonConfig {
 
     if (-not (Test-Path $Path)) { return }
     try {
-        $config = Get-Content -Path $Path -Raw | ConvertFrom-Json
+        $config = Read-McpJsonConfig -Path $Path
     }
     catch {
         Write-Warning "$AgentLabel`: existing config at $Path is not valid JSON; skipping prune of $ServerName."
         return
     }
-    if (-not $config.PSObject.Properties['mcpServers']) { return }
-    if (-not $config.mcpServers.PSObject.Properties[$ServerName]) { return }
+    if ($config['mcpServers'] -isnot [System.Collections.IDictionary]) { return }
+    if (-not $config['mcpServers'].Contains($ServerName)) { return }
 
-    $config.mcpServers.PSObject.Properties.Remove($ServerName)
+    $config['mcpServers'].Remove($ServerName)
     $config | ConvertTo-Json -Depth 20 | Set-Content -Path $Path -Encoding UTF8
     Write-Host "$AgentLabel`: pruned $ServerName MCP from $Path"
 }
@@ -1193,11 +1219,8 @@ function Test-AIAgentsMcpServer {
 
     foreach ($agent in Get-AIAgentsMcpJsonAgent) {
         if (-not (Test-Path -LiteralPath $agent.Path)) { continue }
-        # -AsHashtable: ~/.claude.json can hold project paths that differ only
-        # by case, which an object cannot.
-        try { $config = Get-Content -LiteralPath $agent.Path -Raw | ConvertFrom-Json -AsHashtable } catch { continue }
-        if ($config -is [System.Collections.IDictionary] -and
-            $config['mcpServers'] -is [System.Collections.IDictionary] -and
+        try { $config = Read-McpJsonConfig -Path $agent.Path } catch { continue }
+        if ($config['mcpServers'] -is [System.Collections.IDictionary] -and
             $config['mcpServers'].Contains($Name)) { return $true }
     }
     foreach ($agent in Get-AIAgentsMcpTomlAgent) {
@@ -1211,17 +1234,26 @@ function Remove-McpGitHubToken {
     <#
     .SYNOPSIS
         Remove the GitHub PAT self-heal block from the PowerShell profile(s)
-        and clear the persisted PAT.
+        and clear the persisted PAT, wherever an install saved them.
+    .DESCRIPTION
+        An elevated install saves them for all users, any other one for this
+        user. A normal window cannot clear the first kind, so it says so.
+    .OUTPUTS
+        Boolean. $false when a token saved for all users is still there.
     #>
     [CmdletBinding()]
+    [OutputType([bool])]
     param()
     $isElevated = Test-IsElevated
-    foreach ($profilePath in (Get-McpProfileTargets -IsElevated:$isElevated)) {
-        if (Remove-McpProfileSentinel -Path $profilePath) {
-            Write-Host "  pruned $profilePath"
+    foreach ($allUsers in @($false; if ($isElevated) { $true })) {
+        foreach ($profilePath in (Get-McpProfileTargets -IsElevated:$allUsers)) {
+            if (Remove-McpProfileSentinel -Path $profilePath) {
+                Write-Host "  pruned $profilePath"
+            }
         }
+        Clear-PersistedGitHubToken -IsElevated:$allUsers
     }
-    Clear-PersistedGitHubToken -IsElevated:$isElevated
+    $isElevated -or -not (Test-MachineGitHubTokenPresent)
 }
 
 function Uninstall-AIAgentsMcpServer {
@@ -1242,7 +1274,9 @@ function Uninstall-AIAgentsMcpServer {
     foreach ($agent in Get-AIAgentsMcpTomlAgent) {
         Remove-McpServerFromTomlConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $Name
     }
-    if ($Name -eq 'github') { Remove-McpGitHubToken }
+    if ($Name -eq 'github' -and -not (Remove-McpGitHubToken)) {
+        throw "The GitHub token is still saved for all users of this PC. Run Uninstall-Package 'GitHub MCP server' as administrator to clear it."
+    }
 }
 
 function Reset-AIAgentsMcpConfiguration {
@@ -1288,7 +1322,9 @@ function Reset-AIAgentsMcpConfiguration {
     }
 
     Write-Host '-Reset: removing the GitHub PAT self-heal block and the persisted GITHUB_PERSONAL_ACCESS_TOKEN...'
-    Remove-McpGitHubToken
+    if (-not (Remove-McpGitHubToken)) {
+        Write-Warning 'The GitHub token is still saved for all users of this PC. Run the reset as administrator to clear it.'
+    }
 
     if (Get-Command npm -ErrorAction SilentlyContinue) {
         Write-Host '-Reset: uninstalling MCP npm packages globally...'
