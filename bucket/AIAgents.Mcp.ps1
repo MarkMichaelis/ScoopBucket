@@ -294,7 +294,7 @@ function Read-McpJsonConfig {
 
     # -DateKind String (pwsh 7.5+) keeps date-like strings verbatim.
     $parse = @{ AsHashtable = $true; Depth = 100 }
-    if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $parse.DateKind = 'String' }
+    if ($PSVersionTable.PSVersion -ge [version]'7.5') { $parse.DateKind = 'String' }
     $config = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json @parse
     if ($null -eq $config) { return [ordered]@{} }
     if ($config -isnot [System.Collections.IDictionary]) { throw "$Path does not hold a JSON object." }

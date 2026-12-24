@@ -257,10 +257,10 @@ Describe 'The picker shows the owner''s outline (#563)' -Tag 'Light', 'Picker' {
         It 'lists the MCP servers under MCP Server Configuration; GoDaddy only with gddy (#721)' {
             $names = { param($node) @(& $script:M { param($n) Get-PickerSubItems -Node $n } $node).Name }
             $always = 'Context7 MCP server', 'Playwright MCP server', 'File system MCP server', 'GitHub MCP server', 'PowerShell MCP server'
-            Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $false } -ParameterFilter { $Name -eq 'GoDaddy DNS MCP server' }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $Name -ne 'GoDaddy DNS MCP server' }
             $s = & $script:NewState
             & $names $s.Leaves['AIAgents|MCP Server Configuration'] | Should -Be $always
-            Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $true } -ParameterFilter { $Name -eq 'GoDaddy DNS MCP server' }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $true }
             $s = & $script:NewState
             & $names $s.Leaves['AIAgents|MCP Server Configuration'] | Should -Be ($always + 'GoDaddy DNS MCP server')
         }
