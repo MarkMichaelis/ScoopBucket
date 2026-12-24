@@ -116,5 +116,30 @@ jobs:
       - name: Run Pester Light tests
         shell: pwsh
         run: |
+          # One new process per file. In one shared process, each reload of the
+          # module defines the [Package] class again, and in this container later
+          # files then fail with 'Cannot convert ... "Package" to type "Package"'.
           $ErrorActionPreference = 'Stop'
-          ./bucket/Invoke-Tests.ps1 -Tag Light
+          $passed = 0; $skipped = 0; $bad = @()
+          foreach ($file in ./bucket/Invoke-Tests.ps1 -ListOnly) {
+            $env:TEST_FILE = $file.FullName
+            $env:RESULT_FILE = "$env:RUNNER_TEMP\result.json"
+            Remove-Item -LiteralPath $env:RESULT_FILE -ErrorAction Ignore
+            pwsh -NoProfile -Command {
+              $config = New-PesterConfiguration
+              $config.Run.Path = $env:TEST_FILE
+              $config.Run.PassThru = $true
+              $config.Filter.Tag = 'Light'
+              $config.Output.Verbosity = 'Normal'
+              $r = Invoke-Pester -Configuration $config
+              $r | Select-Object Result, PassedCount, FailedCount, SkippedCount |
+                ConvertTo-Json | Set-Content -LiteralPath $env:RESULT_FILE
+            }
+            # A file that crashed its process writes no result, and counts as failed.
+            $r = if (Test-Path -LiteralPath $env:RESULT_FILE) { Get-Content -LiteralPath $env:RESULT_FILE -Raw | ConvertFrom-Json }
+            if ($r) { $passed += $r.PassedCount; $skipped += $r.SkippedCount }
+            if (-not $r -or $r.Result -eq 'Failed') { $bad += "$($file.Name): $(if ($r) { "$($r.FailedCount) failed" } else { 'no result' })" }
+          }
+          "Light suite: $passed passed, $skipped skipped, $($bad.Count) file(s) failed"
+          $bad
+          if ($bad -or $passed -eq 0) { throw 'The Light suite did not pass.' }
