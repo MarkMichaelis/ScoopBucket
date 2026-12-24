@@ -163,9 +163,9 @@ $script:PackageTargetPrograms = @{
 }
 
 # The same for a package that needs a command-line tool: the package's name,
-# then the command.
+# then the command, and where its installer puts it under LOCALAPPDATA.
 $script:PackageTargetCommands = @{
-    'GoDaddy DNS MCP server' = 'gddy'
+    'GoDaddy DNS MCP server' = @{ Command = 'gddy'; LocalPath = 'Programs\gddy\gddy.exe' }
 }
 
 function Test-PackageTargetPresent {
@@ -173,7 +173,9 @@ function Test-PackageTargetPresent {
     [OutputType([bool])]
     param([Parameter(Mandatory)][string]$Name)
     if ($script:PackageTargetCommands.ContainsKey($Name)) {
-        return [bool](Get-Command $script:PackageTargetCommands[$Name] -CommandType Application -ErrorAction SilentlyContinue)
+        $target = $script:PackageTargetCommands[$Name]
+        return [bool](Get-Command $target.Command -CommandType Application -ErrorAction SilentlyContinue) -or
+            ($env:LOCALAPPDATA -and (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA $target.LocalPath)))
     }
     if (-not $script:PackageTargetPrograms.ContainsKey($Name)) { return $true }
     # An uninstall entry that cannot be read must not stop the list.

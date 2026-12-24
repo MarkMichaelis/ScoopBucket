@@ -64,6 +64,8 @@ Describe 'AIAgents bundle: MCP configuration is declarative' -Tag 'Light','Bundl
     It 'can tell that each server is installed, and can remove it (#721)' {
         foreach ($p in $script:servers) {
             $server = [regex]::Match("$($p.ConfigScript)", "-Name '(\w+)'").Groups[1].Value
+            # Its files are in the user's profile, so no admin prompt for it.
+            $p.Scope | Should -Be 'user'
             "$($p.VerifyScript)" | Should -Match "Test-AIAgentsMcpServer -Name '$server'"
             "$($p.CustomUninstallScript)" | Should -Match "Uninstall-AIAgentsMcpServer -Name '$server'"
         }

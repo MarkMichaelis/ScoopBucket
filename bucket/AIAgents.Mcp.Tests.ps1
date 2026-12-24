@@ -799,6 +799,7 @@ args = ["-y", "@upstash/context7-mcp"]
             Mock Clear-PersistedGitHubToken { }
             Mock Get-McpProfileTargets { @() }
             Mock Install-GoDaddyMcpServer { throw 'not asked for' }
+            Mock Test-MachineGitHubTokenPresent { $false }
         }
 
         It 'installs only the server it is asked for, and then finds only that one' {
@@ -827,6 +828,22 @@ args = ["-y", "@upstash/context7-mcp"]
             Test-AIAgentsMcpServer -Name 'posh' | Should -BeTrue
         }
 
+        It 'writes to and removes from such a file, and keeps everything else in it' {
+            '{ "projects": { "C:/Git": { "a": 1 }, "c:/git": { "b": 2 } }, "mcpServers": { "mine": { "command": "x" }, "context7": { "command": "old", "disabled": true, "env": { "K": "v" } } } }' |
+                Set-Content $script:JsonPath
+            Add-McpServerToJsonConfig -Path $script:JsonPath -AgentLabel 'A' -Server @{ Name = 'context7'; Command = 'new'; Arguments = @('-y') } 6>$null
+            $c = Get-Content $script:JsonPath -Raw | ConvertFrom-Json -AsHashtable
+            $c['mcpServers']['context7']['command'] | Should -Be 'new'
+            $c['mcpServers']['context7']['disabled'] | Should -BeTrue
+            $c['mcpServers']['context7'].Contains('env') | Should -BeFalse
+            Uninstall-AIAgentsMcpServer -Name 'context7' 6>$null
+            Test-AIAgentsMcpServer -Name 'context7' | Should -BeFalse
+            $c = Get-Content $script:JsonPath -Raw | ConvertFrom-Json -AsHashtable
+            $c['mcpServers']['mine']['command'] | Should -Be 'x'
+            $c['projects']['C:/Git']['a'] | Should -Be 1
+            $c['projects']['c:/git']['b'] | Should -Be 2
+        }
+
         It 'counts a missing or invalid config file as not installed' {
             Test-AIAgentsMcpServer -Name 'posh' | Should -BeFalse
             '{ not json' | Set-Content $script:JsonPath
@@ -846,6 +863,18 @@ args = ["-y", "@upstash/context7-mcp"]
             Uninstall-AIAgentsMcpServer -Name 'github' 6>$null
             Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse
             Should -Invoke Clear-PersistedGitHubToken -Times 1 -Exactly
+        }
+
+        It 'clears a token saved for this user and one saved for all users when elevated' {
+            Mock Test-IsElevated { $true }
+            Uninstall-AIAgentsMcpServer -Name 'github' 6>$null
+            Should -Invoke Clear-PersistedGitHubToken -Times 1 -Exactly -ParameterFilter { $IsElevated }
+            Should -Invoke Clear-PersistedGitHubToken -Times 1 -Exactly -ParameterFilter { -not $IsElevated }
+        }
+
+        It 'fails when a token saved for all users stays behind' {
+            Mock Test-MachineGitHubTokenPresent { $true }
+            { Uninstall-AIAgentsMcpServer -Name 'github' 6>$null } | Should -Throw '*as administrator*'
         }
     }
 

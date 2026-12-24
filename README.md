@@ -1100,8 +1100,9 @@ Refresh either with `Update-Package 'Windows Terminal'` or
 > want a more conservative surface.
 
 > **`godaddy` MCP server -- GoDaddy domains and DNS.** When the
-> `GoDaddy CLI` package (`gddy`, DeveloperBasePackages) is installed, the MCP
-> wiring also registers a local stdio server that wraps the signed-in `gddy`.
+> `GoDaddy CLI` package (`gddy`, DeveloperBasePackages) is installed,
+> `Install-Package 'GoDaddy DNS MCP server'` (also a row in the package list)
+> registers a local stdio server that wraps the signed-in `gddy`.
 > Reads (list domains, list/inspect records, verify live DNS) run freely.
 > Record changes are dry-run plans that need your approval, are bound to the
 > records they were planned against, and touch exactly one record. Claude
@@ -1149,7 +1150,8 @@ Each MCP server is a companion package of `MCP Server Configuration`, so the
 package list shows it as a sub-item: Context7, Playwright, file system, GitHub,
 PowerShell, and GoDaddy DNS (only where `gddy` is installed). A server counts
 as installed when any agent's config file names it. An update refreshes only
-those, so a server you turned off or removed stays off. Add one with
+those, so a server you turned off or removed stays off. (Installing the whole
+AIAgents bundle again, or `Install-Package '*'`, sets them all up.) Add one with
 `Install-Package 'GitHub MCP server'`, remove it with
 `Uninstall-Package 'GitHub MCP server'` or R in the list.
 
