@@ -164,13 +164,13 @@ Describe 'What ''*'' does with a package for a program that may be absent (#701)
                 param($b) Resolve-DefaultInstallSet -Bundle @($b)
             } ([pscustomobject]@{ Bundle = 'Holder'; BundlePath = $path })
         }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $false } -ParameterFilter { $Name -eq 'GoDaddy DNS MCP server' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $Name -ne 'GoDaddy DNS MCP server' }
         $without = & $plan
         $without.Failed | Should -BeNullOrEmpty
         @($without.Names[$path]) | Should -Not -Contain 'GoDaddy DNS MCP server'
         @($without.Names[$path]) | Should -Contain 'mike'
 
-        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $true } -ParameterFilter { $Name -eq 'GoDaddy DNS MCP server' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-PackageTargetPresent { $true }
         @((& $plan).Names[$path]) | Should -Contain 'GoDaddy DNS MCP server'
     }
 }
