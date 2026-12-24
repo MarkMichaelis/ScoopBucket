@@ -76,6 +76,46 @@ running every `Heavy` test, so a new manifest's `Heavy` / `Install` tests -- whe
 are added to it. Run them locally before merging any change to a manifest or its
 installer script.
 
+## Local CI Fallback
+
+When GitHub-hosted CI cannot run at all (used-up build minutes, billing block,
+outage), run the PR checks on DAKAR, in this order. The checks need Windows, so
+do not use a Linux computer. This list is the owner's standing confirmation
+(issue #719), so do not ask again each time.
+
+1. **The Windows container on DAKAR.** Start the `Fallback CI` workflow on the
+   PR's branch, from any computer:
+   `gh workflow run fallback-ci.yml --ref <branch>`. It runs the version-bump
+   check and the Light suite in a fresh container (`scripts/runner/`) and uses
+   no GitHub-hosted minutes. Check that the run's commit is the PR's head
+   commit.
+2. **DAKAR itself**, only when the container is blocked: the run stays queued
+   for 15 minutes, or GitHub refuses to start it. In a clean worktree at the
+   PR's head commit, run `.\Test-ManifestVersionBumps.ps1` and
+   `.\bucket\Invoke-Tests.ps1`. Run only the Light suite there. Tests tagged
+   `Heavy` or `Install` install and remove real apps, so they run only in a
+   throwaway container.
+
+Then:
+
+- Merge on a passing run, when the other gates hold. Put the run's link, or the
+  output with real counts, in the PR, and quote the error GitHub showed for the
+  hosted run.
+- A run that finishes with failures is a failed check: fix the failure, and do
+  not move to the next place.
+- The `removal` and `no-second-copy` jobs in `test.yml` run only on a
+  GitHub-hosted machine, because they need winget and skip themselves
+  elsewhere. Say in the PR that they did not run. If the PR changes `module/`,
+  `bucket/PackagePickerRemovalReal.Tests.ps1` or
+  `bucket/OtherInstallReal.Tests.ps1`: do not merge until hosted CI runs them,
+  because no other check covers a real uninstall or a double install.
+- Do not run a PR from a fork in either place: this repository is public, so
+  anyone can open one, and the run executes its code on DAKAR. A fork PR waits
+  for hosted CI. For the same reason, do not add a `pull_request` trigger to a
+  workflow that uses the container.
+- If both places are blocked: do not merge. List the PR under **Needs you**,
+  with what blocked each one.
+
 ## Run / Debug
 
 Register the bucket's module against the working tree, then invoke a configurator
