@@ -27,7 +27,7 @@ concurrency:
 
 env:
   # The versions on GitHub's windows-latest image, which the Light suite is
-  # known to pass on. The container image has newer ones.
+  # known to pass on. The container has a newer PowerShell, and no Pester 5.
   PWSH_VERSION: 7.6.11
   PESTER_VERSION: 5.9.0
 
@@ -129,6 +129,7 @@ jobs:
             $env:RESULT_FILE = "$env:RUNNER_TEMP\result.json"
             Remove-Item -LiteralPath $env:RESULT_FILE -ErrorAction Ignore
             pwsh -NoProfile -Command {
+              Import-Module Pester -RequiredVersion $env:PESTER_VERSION
               $config = New-PesterConfiguration
               $config.Run.Path = $env:TEST_FILE
               $config.Run.PassThru = $true
@@ -141,6 +142,7 @@ jobs:
             # A file that crashed its process writes no result, and counts as failed.
             $r = if (Test-Path -LiteralPath $env:RESULT_FILE) { Get-Content -LiteralPath $env:RESULT_FILE -Raw | ConvertFrom-Json }
             if ($r) { $passed += $r.PassedCount; $skipped += $r.SkippedCount }
+            if ($r.SkippedCount) { "$($file.Name): $($r.SkippedCount) skipped" }
             if (-not $r -or $r.Result -eq 'Failed') { $bad += "$($file.Name): $(if ($r) { "$($r.FailedCount) failed" } else { 'no result' })" }
           }
           "Light suite: $passed passed, $skipped skipped, $($bad.Count) file(s) failed"

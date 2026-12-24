@@ -91,7 +91,7 @@ do not use a Linux computer. This list is the owner's standing confirmation
    GitHub-hosted minutes. Check that the run's commit is the PR's head commit.
 2. **DAKAR itself**, only when the container is blocked: the run stays queued
    for 15 minutes, or GitHub refuses to start it. Use a clean worktree at the
-   PR's head commit, in an elevated or interactive session, because one Light
+   PR's head commit, in an elevated session, because one Light
    test installs through the picker with fake packages that need admin rights
    (#645). Run `.\Test-ManifestVersionBumps.ps1`, then
    `.\bucket\Invoke-Tests.ps1`. The first passes when `$LASTEXITCODE` is 0. The
@@ -103,11 +103,13 @@ do not use a Linux computer. This list is the owner's standing confirmation
 Then:
 
 - Merge on a passing run, when the other gates hold. Put the run's link, or the
-  output with real counts, in the PR, and quote the error GitHub showed for the
+  output with real counts, passed and skipped, in the PR, and quote the error GitHub showed for the
   hosted run.
 - If the version-bump check fails: run `.\Test-ManifestVersionBumps.ps1 -Fix` in
   the PR's worktree, commit, push, and start the workflow again. Hosted CI makes
   that fix itself; the fallback only checks, because its token cannot write.
+- If a setup step fails before the checks start, such as a download: start the
+  workflow again once. If it fails again: the container is blocked.
 - A run that finishes with failures is a failed check: fix the failure, and do
   not move to the next place.
 - The fallback does not cover the package list in a real console
@@ -121,7 +123,10 @@ Then:
   anyone can open one, and the run executes its code on DAKAR. A fork PR waits
   for hosted CI. For the same reason, do not add a `pull_request` trigger to a
   workflow that uses the container, and do not approve a fork PR's workflow run
-  when the PR changes a file in `.github/workflows/`.
+  when the PR changes a file in `.github/workflows/`. A fork PR can edit
+  `test.yml` to use the container, so keep **Require approval for all external
+  contributors** on in Settings, Actions, General. If it is off: list it under
+  **Needs you**.
 - If both places are blocked: do not merge. List the PR under **Needs you**,
   with what blocked each one.
 

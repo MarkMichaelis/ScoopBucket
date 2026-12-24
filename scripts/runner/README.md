@@ -52,6 +52,10 @@ servercore-ltsc2025`. Point a job at it with
 runners cannot run. See **Local CI Fallback** in
 `.github/instructions/project.instructions.md`.
 
+This repository is public, and a fork PR can edit a workflow to use these labels.
+Keep **Require approval for all external contributors** on in Settings, Actions,
+General, so that no such run starts without the owner.
+
 ## Tests
 
 ```powershell
