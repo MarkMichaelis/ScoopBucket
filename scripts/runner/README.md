@@ -48,6 +48,10 @@ The runner registers with labels `self-hosted, Windows, X64,
 servercore-ltsc2025`. Point a job at it with
 `runs-on: [self-hosted, servercore-ltsc2025]`.
 
+`.github/workflows/fallback-ci.yml` runs the PR checks here when GitHub-hosted
+runners cannot run. See **Local CI Fallback** in
+`.github/instructions/project.instructions.md`.
+
 ## Tests
 
 ```powershell
