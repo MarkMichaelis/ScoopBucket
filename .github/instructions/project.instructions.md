@@ -85,34 +85,43 @@ do not use a Linux computer. This list is the owner's standing confirmation
 
 1. **The Windows container on DAKAR.** Start the `Fallback CI` workflow on the
    PR's branch, from any computer:
-   `gh workflow run fallback-ci.yml --ref <branch>`. It runs the version-bump
-   check and the Light suite in a fresh container (`scripts/runner/`) and uses
-   no GitHub-hosted minutes. Check that the run's commit is the PR's head
-   commit.
+   `gh workflow run fallback-ci.yml --ref <branch>`. If the branch does not have
+   that workflow yet: rebase it first. The workflow runs the version-bump check
+   and the Light suite in a fresh container (`scripts/runner/`), and uses no
+   GitHub-hosted minutes. Check that the run's commit is the PR's head commit.
 2. **DAKAR itself**, only when the container is blocked: the run stays queued
-   for 15 minutes, or GitHub refuses to start it. In a clean worktree at the
-   PR's head commit, run `.\Test-ManifestVersionBumps.ps1` and
-   `.\bucket\Invoke-Tests.ps1`. Run only the Light suite there. Tests tagged
-   `Heavy` or `Install` install and remove real apps, so they run only in a
-   throwaway container.
+   for 15 minutes, or GitHub refuses to start it. Use a clean worktree at the
+   PR's head commit, in an elevated or interactive session, because one Light
+   test installs through the picker with fake packages that need admin rights
+   (#645). Run `.\Test-ManifestVersionBumps.ps1`, then
+   `.\bucket\Invoke-Tests.ps1`. The first passes when `$LASTEXITCODE` is 0. The
+   second passes when its last line says `Failed: 0`, because it does not throw
+   on a failure. Run only the Light suite there. Tests tagged `Heavy` or
+   `Install` install and remove real apps, so they run only in a throwaway
+   container.
 
 Then:
 
 - Merge on a passing run, when the other gates hold. Put the run's link, or the
   output with real counts, in the PR, and quote the error GitHub showed for the
   hosted run.
+- If the version-bump check fails: run `.\Test-ManifestVersionBumps.ps1 -Fix` in
+  the PR's worktree, commit, push, and start the workflow again. Hosted CI makes
+  that fix itself; the fallback only checks, because its token cannot write.
 - A run that finishes with failures is a failed check: fix the failure, and do
   not move to the next place.
-- The `removal` and `no-second-copy` jobs in `test.yml` run only on a
-  GitHub-hosted machine, because they need winget and skip themselves
-  elsewhere. Say in the PR that they did not run. If the PR changes `module/`,
-  `bucket/PackagePickerRemovalReal.Tests.ps1` or
-  `bucket/OtherInstallReal.Tests.ps1`: do not merge until hosted CI runs them,
-  because no other check covers a real uninstall or a double install.
+- The fallback does not cover the package list in a real console
+  (`PackagePickerConsole.Tests.ps1`), or the `removal` and `no-second-copy` jobs
+  in `test.yml`. They skip themselves off a GitHub-hosted machine, because they
+  need a desktop or winget. Say in the PR that they did not run. If the PR
+  changes the code that lists, installs or removes packages under `module/`, or
+  one of those tests: do not merge until hosted CI runs them, because no other
+  check covers it.
 - Do not run a PR from a fork in either place: this repository is public, so
   anyone can open one, and the run executes its code on DAKAR. A fork PR waits
   for hosted CI. For the same reason, do not add a `pull_request` trigger to a
-  workflow that uses the container.
+  workflow that uses the container, and do not approve a fork PR's workflow run
+  when the PR changes a file in `.github/workflows/`.
 - If both places are blocked: do not merge. List the PR under **Needs you**,
   with what blocked each one.
 
