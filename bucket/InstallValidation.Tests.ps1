@@ -138,6 +138,38 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         }
     }
 
+    Context 'What an installer waited for' {
+        BeforeAll {
+            $source = (Get-Content (Join-Path $scripts 'Test-Installs.ps1') -Raw) -replace "`r"
+            if ($source -notmatch '(?ms)(function Invoke-WithTimeout\s*\{.+?\n\})') { throw 'Invoke-WithTimeout not found' }
+            . ([scriptblock]::Create($Matches[1]))
+            function Get-OpenWindow { 'Set-up: Please sign in' }
+            $script:savedActions = $env:GITHUB_ACTIONS
+        }
+        AfterAll { $env:GITHUB_ACTIONS = $savedActions }
+
+        It 'names the open windows when a package runs out of time on a runner' {
+            $env:GITHUB_ACTIONS = 'true'
+            $result = Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 3
+            $result.TimedOut | Should -BeTrue
+            $result.Output   | Should -Match 'Open windows before the time-out: Set-up: Please sign in'
+        }
+
+        It 'says nothing about windows when the package finishes, and leaves no job behind' {
+            $env:GITHUB_ACTIONS = 'true'
+            $before = @(Get-Job).Count
+            $result = Invoke-WithTimeout -Command 'exit 3' -TimeoutSeconds 60
+            $result.ExitCode | Should -Be 3
+            $result.Output   | Should -Not -Match 'Open windows'
+            @(Get-Job).Count | Should -Be $before
+        }
+
+        It 'does not read window titles on a workstation' {
+            $env:GITHUB_ACTIONS = $null
+            (Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 2).Output | Should -Not -Match 'Open windows'
+        }
+    }
+
     Context 'A run of the install script, with the installers replaced' {
         BeforeAll {
             $source = (Get-Content (Join-Path $scripts 'Test-Installs.ps1') -Raw) -replace "`r"

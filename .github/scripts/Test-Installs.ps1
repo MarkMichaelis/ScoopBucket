@@ -312,11 +312,36 @@ function Invoke-WithTimeout {
         [string]$Command,
         [int]$TimeoutSeconds = $script:DefaultTimeoutSec
     )
-    & (Get-Module MarkMichaelis.ScoopBucket) {
-        param($Cmd, $Sec)
-        Invoke-WithTimeout -FilePath 'cmd' -Arguments @('/c', $Cmd) `
-            -TimeoutSeconds $Sec -CaptureOutput
-    } $Command $TimeoutSeconds
+    # A time-out alone does not say what the installer waited for. Look at the
+    # open windows just before the time is up, because the kill closes them. Only
+    # on a runner: on a workstation the titles are the user's own.
+    $watch = if ($env:GITHUB_ACTIONS -eq 'true') {
+        Start-ThreadJob -ArgumentList ([Math]::Max(1, $TimeoutSeconds - 10)), ${function:Get-OpenWindow}.ToString() -ScriptBlock {
+            param($Seconds, $GetOpenWindow)
+            Start-Sleep -Seconds $Seconds
+            & ([scriptblock]::Create($GetOpenWindow))
+        }
+    }
+    try {
+        $result = & (Get-Module MarkMichaelis.ScoopBucket) {
+            param($Cmd, $Sec)
+            Invoke-WithTimeout -FilePath 'cmd' -Arguments @('/c', $Cmd) `
+                -TimeoutSeconds $Sec -CaptureOutput
+        } $Command $TimeoutSeconds
+        if ($result.TimedOut -and $watch) {
+            $windows = @(Receive-Job $watch -ErrorAction SilentlyContinue)
+            $result.Output += "`nOpen windows before the time-out: $(if ($windows) { $windows -join '; ' } else { 'none' })"
+        }
+        $result
+    } finally {
+        if ($watch) { Remove-Job $watch -Force }
+    }
+}
+
+function Get-OpenWindow {
+    <# .SYNOPSIS Lists the open windows as "process: title". #>
+    Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } |
+        ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }
 }
 
 function Test-IsTransientWingetFailure {
