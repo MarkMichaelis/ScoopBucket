@@ -19,9 +19,11 @@ function Uninstall-ScoopPackage {
     $bucket, $appName = $id -split '/', 2
     if (-not $appName) { $appName = $bucket }
 
+    $copies = 0
     if (-not $WhatIf) {
         try {
-            if (-not (Get-ScoopInstalledAppName -AppName $appName)) {
+            $copies = @(Get-ScoopInstalledAppName -AppName $appName).Count
+            if (-not $copies) {
                 return @{ State = 'NotInstalled'; Reason = "scoop list $appName returned no row." }
             }
         } catch {
@@ -49,13 +51,21 @@ function Uninstall-ScoopPackage {
     $out = @(Invoke-ScoopCommand @uninstallArgs *>&1 | ForEach-Object { [string]$_ })
     $exit = $LASTEXITCODE
     $out | Out-Host
-    # scoop exits 0 when it refuses to remove a global app without admin
-    # rights, so the exit code alone would report a removal that did not
-    # happen (#520).
+    # scoop also exits 0 when it refuses, such as without admin rights or
+    # while the app runs. So look again: the exit code alone would report a
+    # removal that did not happen (#520). Compare the counts, because the
+    # other scope can hold a copy of its own.
     if ($out -match 'need admin rights') {
         return @{ State = 'Failed'; Reason = "scoop needs admin rights to uninstall $appName. Run this again from an elevated PowerShell." }
     }
     if ($exit -eq 0) {
+        try {
+            if ($copies -and @(Get-ScoopInstalledAppName -AppName $appName).Count -ge $copies) {
+                return @{ State = 'Failed'; Reason = "scoop reported no error, but $appName is still installed. See its message above." }
+            }
+        } catch {
+            Write-Verbose "Uninstall-ScoopPackage: presence check after the uninstall failed: $($_.Exception.Message)"
+        }
         return @{ State = 'Uninstalled'; Reason = $null }
     }
     return @{ State = 'Failed'; Reason = "scoop uninstall $appName exited with $exit." }

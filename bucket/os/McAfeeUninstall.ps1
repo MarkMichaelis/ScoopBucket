@@ -21,7 +21,7 @@ Function Uninstall-McAfeeApplications {
             Write-Host "Uninstalling $($program.Name)..."
             # The program, with or without quotes around it, then its arguments.
             if ($program.UninstallString -notmatch '^\s*(?:"(?<file>[^"]+)"|(?<file>.+?\.exe))\s*(?<arguments>.*)$') {
-                throw "it has no uninstall command"
+                throw "its uninstall command names no .exe file: '$($program.UninstallString)'"
             }
             $UninstallExecutible = $Matches.file
             $UninstallArguments = $Matches.arguments
