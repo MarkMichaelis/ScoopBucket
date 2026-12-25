@@ -1232,8 +1232,8 @@ if ($passedWinget.Count -gt 0) {
             -Description "Winget package '$($r.Name)' ($pkgId) should appear in 'winget list'" `
             -Test {
                 # Without a scope, winget leaves out an app package that Windows
-                # holds for all users, such as Windows Terminal. With one, it can
-                # leave out an ordinary program, such as 7-Zip. (#730)
+                # holds for all users, such as Windows Terminal. The second look
+                # needs the exact case of an id, and 7Zip.7Zip has another. (#730)
                 $output = cmd /c "winget list --id $pkgId --accept-source-agreements --disable-interactivity 2>&1"
                 ($output -match [regex]::Escape($pkgId)) -or (Test-WingetInstalled -PackageId $pkgId -Scope machine)
             }
