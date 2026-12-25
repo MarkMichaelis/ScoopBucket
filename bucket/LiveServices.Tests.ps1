@@ -19,7 +19,9 @@ BeforeDiscovery {
     # What the scripts download, clone and install, read from their code, so
     # that a new address is checked without a change here.
     $scripts = 'bucket', 'module' | ForEach-Object { Get-ChildItem (Join-Path $repoRoot $_) -Recurse -File -Filter *.ps1 } |
-        Where-Object Name -NotLike '*.Tests.ps1'
+        Where-Object Name -NotLike '*.Tests.ps1' |
+        # The Light suite discovers this file too, so parse only what can match.
+        Where-Object { [IO.File]::ReadAllText($_.FullName) -match "https://|Install-Module" }
     foreach ($script in $scripts) {
         $ast = [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$null)
         $file = & $relative $script.FullName
@@ -91,8 +93,9 @@ Describe 'Download addresses' -Tag 'Live' {
 
 Describe 'Git repositories' -Tag 'Live' {
     It '<Url> can be read without signing in (<File>)' -ForEach $clones {
+        $saved = $env:GIT_TERMINAL_PROMPT
         $env:GIT_TERMINAL_PROMPT = '0'
-        try { git ls-remote --heads $Url | Should -Not -BeNullOrEmpty } finally { $env:GIT_TERMINAL_PROMPT = $null }
+        try { git ls-remote --heads $Url | Should -Not -BeNullOrEmpty } finally { $env:GIT_TERMINAL_PROMPT = $saved }
     }
 }
 
