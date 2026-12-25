@@ -341,7 +341,7 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             $found = @{}
             function Test-Verification { param($Name, $Description, $Test) $found[$Name] = [bool](& $Test) }
             # winget shows an app package for all users only when asked for the
-            # machine, and some programs only when asked for no scope.
+            # machine. That look misses an id whose case differs from winget's.
             function cmd { if ("$args" -match 'Org\.Program') { 'Program Org.Program 1.0' } else { 'No installed package found matching input criteria.' } }
             function Test-WingetInstalled { param($PackageId, $Scope) "$PackageId $Scope" -eq 'Org.Msix machine' }
             $packages = foreach ($id in 'Msix', 'Program', 'Gone') { @{ Name = $id; InstallerType = 'winget'; PackageId = "Org.$id" } }
