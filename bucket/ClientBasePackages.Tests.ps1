@@ -43,6 +43,11 @@ Describe 'ClientBasePackages: Todoist desktop entry' -Tag 'Light','Bundle' {
         $desktop = @($script:pkgs | Where-Object Name -EQ 'Bitwarden')[0]
         @($desktop.Companions) | Should -Contain 'Bitwarden CLI'
     }
+
+    It 'Bitwarden desktop asks for the nullsoft installer, not the appx that winget prefers (#578)' {
+        $desktop = @($script:pkgs | Where-Object Name -EQ 'Bitwarden')[0]
+        $desktop.WingetExtraArgs -join ' ' | Should -Be '--installer-type nullsoft'
+    }
 }
 
 Describe 'ClientBasePackages: Amazon Kindle Store migration (#394)' -Tag 'Light','Bundle' {

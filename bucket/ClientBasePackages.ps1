@@ -113,7 +113,9 @@ Register-ArgumentCompleter -Native -CommandName espeak-ng -ScriptBlock {
                 Notes = 'Stays on scoop: winget Zoom.Zoom.EXE carries the same version (7.2.1 (48556)) but `winget show --id Zoom.Zoom.EXE --exact --scope machine` returns "No applicable installer found". (Zoom''s machine-wide MSI is a separate admin-only download, not this winget id.) README rule 2 applies. #12 still holds; re-confirmed in #465.' }
 
     [Package]@{ Name = 'Bitwarden';        Installer = 'winget'; Id = 'Bitwarden.Bitwarden'
-                Companions = @('Bitwarden CLI') }
+                Companions = @('Bitwarden CLI')
+                WingetExtraArgs = @('--installer-type', 'nullsoft')
+                Notes = 'Since 2026.11 the winget manifest also lists an appx, and winget prefers it. A machine-wide appx install fails on some systems (-1978334957, seen on a GitHub runner), and it would put a second copy beside the machine-wide nullsoft install that existing PCs have. So ask for the nullsoft installer, which every earlier version used (#578).' }
     [Package]@{
         Name        = 'Bitwarden CLI'
         Installer   = 'winget'
