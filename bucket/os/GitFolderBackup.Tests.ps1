@@ -144,14 +144,14 @@ Describe 'The copy' -Tag 'Light' -Skip:(-not $hasRclone) {
         $script:target = Join-Path $TestDrive 'Backup'
         $script:kept = @(
             'repo\.git\HEAD', 'repo\.git\refs\heads\bin\x', 'repo\.git\refs\heads\venv\x', 'repo\.git\worktrees\w\HEAD'
-            'repo\uncommitted.txt', 'repo\.env', 'repo\wwwroot\lib\jquery\dist\jquery.js', 'repo\build\build.ps1', 'repo\packages\my-app\index.ts', 'repo\.git\refs\heads\dist\x', 'repo\src\credentials.js', 'repo\TokenParser.cs', 'repo\tokenizer.json', 'repo\worktrees\notes.md', 'loose.txt'
+            'repo\uncommitted.txt', 'repo\.env', 'repo\wwwroot\lib\jquery\dist\jquery.js', 'repo\build\build.ps1', 'repo\packages\my-app\index.ts', 'repo\src\Publish\Publish.cs', 'repo\src\Coverage\Parser.cs', 'repo\.git\refs\heads\dist\x', 'repo\src\credentials.js', 'repo\TokenParser.cs', 'repo\tokenizer.json', 'repo\worktrees\notes.md', 'loose.txt'
         )
         $script:leftOut = @(
             'repo\node_modules\a\index.js', 'repo\src\Bin\Debug\a.dll', 'repo\obj\a.cache', 'repo\.vs\a.suo'
             'repo\.venv\a.py', 'repo\__pycache__\a.pyc', 'repo\TestResults\a.trx'
             'repo\.worktrees\w\a.txt', 'repo\.claude\worktrees\w\a.txt'
-            'repo\dist\app.js', 'repo\publish\app.dll', 'repo\packages\Moq.4.20.70\Moq.nuspec', 'repo\.local-chromium\chrome.exe'
-            'repo\coverage\index.html', 'repo\playwright-report\index.html', 'repo\test-results\a.png', 'repo\a.trx', 'repo\lib\a.pdb'
+            'repo\dist\app.js', 'repo\lib\x\dist\token.json', 'repo\packages\Moq.4.20.70\Moq.nuspec', 'repo\.local-chromium\chrome.exe'
+            'repo\coverage\lcov-report\index.html', 'repo\playwright-report\index.html', 'repo\test-results\a.png', 'repo\a.trx', 'repo\lib\a.pdb'
             'repo\desktop.ini', 'repo\.git\Thumbs.db', 'repo\.DS_Store'
             'repo\traffic.har', 'repo\.har-captures\raw.ndjson', 'repo\storageState.json', 'repo\my-cookies.json'
             'repo\.service\token.json', 'repo\tokens.json', 'repo\token.pickle', 'repo\secrets.json', 'repo\GmailCredentials.json', 'repo\client_secret_1.json', 'repo\my.password.txt'
