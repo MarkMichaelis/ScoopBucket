@@ -1,12 +1,12 @@
 # Ephemeral Windows runner
 
 A self-hosted GitHub Actions runner for this repository where **every job runs
-in a fresh Windows Server Core LTSC 2025 container** with Hyper-V isolation,
+in a fresh Windows Server LTSC 2025 container** with Hyper-V isolation,
 which is deleted when the job ends.
 
 | File | Role |
 |---|---|
-| `Dockerfile` | Server Core ltsc2025 + PowerShell 7 + MinGit + the Actions runner (no bash: `shell: bash` steps will not work) |
+| `Dockerfile` | Windows Server ltsc2025 + PowerShell 7 + MinGit + the Actions runner (no bash: `shell: bash` steps will not work) |
 | `entrypoint.ps1` | Container entrypoint: `run.cmd`, one job, exit |
 | `RunnerLauncher.psm1` | Helpers: JIT config request, `docker run` arguments, DPAPI token store |
 | `Start-EphemeralRunnerLoop.ps1` | Loop: get a JIT config, `docker run --rm`, repeat |
@@ -46,7 +46,9 @@ Hyper-V isolation is required on a Windows 11 host: the ltsc2025 image's build
 
 The runner registers with labels `self-hosted, Windows, X64,
 servercore-ltsc2025`. Point a job at it with
-`runs-on: [self-hosted, servercore-ltsc2025]`.
+`runs-on: [self-hosted, servercore-ltsc2025]`. The label keeps its first name,
+because workflows on open branches use it. The image is the full Windows Server
+one: winget needs Windows classes that Server Core does not have.
 
 `.github/workflows/fallback-ci.yml` runs the PR checks here when GitHub-hosted
 runners cannot run. See **Local CI Fallback** in

@@ -1,5 +1,5 @@
 # escape=`
-# Ephemeral GitHub Actions runner on Windows Server Core LTSC 2025.
+# Ephemeral GitHub Actions runner on Windows Server LTSC 2025.
 # Build:  docker build -t scoop-runner:ltsc2025 scripts\runner
 # The launcher (Start-EphemeralRunnerLoop.ps1) runs it with a JIT config in
 # ACTIONS_RUNNER_INPUT_JITCONFIG; the runner takes one job and the container is removed.
@@ -10,7 +10,10 @@
 # RUN lines use single quotes only: docker hands shell-form RUN to
 # powershell -Command as one command line, where double quotes get stripped.
 
-FROM mcr.microsoft.com/windows/servercore:ltsc2025
+# The full Server image, not servercore: winget picks an installer with the
+# Windows.Globalization classes, which Server Core does not have, so there every
+# "winget install" stops with 0x80040154 (class not registered). (#730)
+FROM mcr.microsoft.com/windows/server:ltsc2025
 
 ARG RUNNER_VERSION=latest
 ARG PWSH_VERSION=latest
