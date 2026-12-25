@@ -105,12 +105,12 @@ Describe 'PowerShell Gallery' -Tag 'Live' {
 Describe 'DbxProvider release on GitHub' -Tag 'Live' {
     It 'installs a module that loads, and a second run changes nothing' {
         $modules = Join-Path $TestDrive 'Modules'
-        Install-DbxProvider -ModulesRoot $modules -WarningAction SilentlyContinue 6>$null
+        Install-DbxProviderModule -ModulesRoot $modules -WarningAction SilentlyContinue 6>$null
         $manifest = Get-ChildItem $modules -Recurse -Filter DbxProvider.psd1
         @($manifest).Count | Should -Be 1
         (Test-ModuleManifest $manifest.FullName).Version | Should -Be $manifest.Directory.Name
         $before = $manifest.LastWriteTimeUtc
-        Install-DbxProvider -ModulesRoot $modules -WarningAction SilentlyContinue 6>$null
+        Install-DbxProviderModule -ModulesRoot $modules -WarningAction SilentlyContinue 6>$null
         (Get-ChildItem $modules -Recurse -Filter DbxProvider.psd1).LastWriteTimeUtc | Should -Be $before
     }
 }
