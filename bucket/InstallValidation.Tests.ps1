@@ -149,13 +149,13 @@ Describe 'Validate Package Installs' -Tag 'Light' {
                 $null = New-Item -ItemType Directory $Folder -Force
                 Set-Content (Join-Path $Folder 'Set-up.png') 'picture'
             }
-            $script:savedActions = $env:GITHUB_ACTIONS; $script:savedTemp = $env:TEMP
+            $script:savedRunner = $env:RUNNER_ENVIRONMENT; $script:savedTemp = $env:TEMP
         }
         BeforeEach { $env:TEMP = Join-Path $TestDrive ([guid]::NewGuid()); $null = New-Item -ItemType Directory $env:TEMP }
-        AfterEach { $env:GITHUB_ACTIONS = $savedActions; $env:TEMP = $savedTemp }
+        AfterEach { $env:RUNNER_ENVIRONMENT = $savedRunner; $env:TEMP = $savedTemp }
 
         It 'names and pictures the open windows when a package runs out of time on a runner' {
-            $env:GITHUB_ACTIONS = 'true'
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
             $result = Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 3
             $result.TimedOut | Should -BeTrue
             $result.Output   | Should -Match 'Open windows before the time-out: Set-up: Please sign in'
@@ -163,7 +163,7 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         }
 
         It 'says nothing about windows when the package finishes, and leaves no job behind' {
-            $env:GITHUB_ACTIONS = 'true'
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
             $before = @(Get-Job).Count
             $result = Invoke-WithTimeout -Command 'exit 3' -TimeoutSeconds 60
             $result.ExitCode | Should -Be 3
@@ -171,12 +171,21 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             @(Get-Job).Count | Should -Be $before
         }
 
+        It 'goes on with the next package when a window does not answer' {
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            function Save-WindowPicture { [Threading.Thread]::Sleep(25000) }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $result = Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 3
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 15
+            $result.Output | Should -Match 'Open windows before the time-out: Set-up: Please sign in'
+        }
+
         It 'uploads the pictures from the folder where the install step saves them' {
             $workflow | Should -Match '(?m)^\s+\$\{\{ env\.ARTIFACT_DIR \}\}/windows/\*\.png'
         }
 
         It 'does not look at the windows on a workstation' {
-            $env:GITHUB_ACTIONS = $null
+            $env:RUNNER_ENVIRONMENT = $null
             (Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 2).Output | Should -Not -Match 'Open windows'
             Join-Path $env:TEMP 'ScoopBucket\windows' | Should -Not -Exist
         }

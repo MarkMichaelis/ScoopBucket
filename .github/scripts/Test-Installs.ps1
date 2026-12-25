@@ -314,8 +314,8 @@ function Invoke-WithTimeout {
     )
     # A time-out alone does not say what the installer waited for. Look at the
     # open windows just before the time is up, because the kill closes them. Only
-    # on a runner: on a workstation the windows are the user's own.
-    $watch = if ($env:GITHUB_ACTIONS -eq 'true') {
+    # on GitHub's own machines: on any other, the windows are the user's.
+    $watch = if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
         Start-ThreadJob -ArgumentList ([Math]::Max(1, $TimeoutSeconds - 10)),
             ${function:Get-OpenWindow}.ToString(), ${function:Save-WindowPicture}.ToString() -ScriptBlock {
             param($Seconds, $GetOpenWindow, $SaveWindowPicture)
@@ -336,7 +336,11 @@ function Invoke-WithTimeout {
         }
         $result
     } finally {
-        if ($watch) { Remove-Job $watch -Force }
+        # Remove-Job alone waits as long as a window keeps PrintWindow waiting.
+        if ($watch) {
+            $watch.StopJobAsync()
+            if (Wait-Job $watch -Timeout 5) { Remove-Job $watch -Force }
+        }
     }
 }
 
