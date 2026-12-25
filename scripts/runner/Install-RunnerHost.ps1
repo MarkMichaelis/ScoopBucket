@@ -141,7 +141,7 @@ $sourceHash = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]
     (Get-Content -Raw (Join-Path $PSScriptRoot 'Dockerfile')) + (Get-Content -Raw (Join-Path $PSScriptRoot 'entrypoint.ps1')))))).Hash
 $builtHash = & $docker image ls --filter "label=scoop-runner.source=$sourceHash" -q $Image
 if (-not $builtHash) {
-    Write-Host "Building $Image (pulls servercore:ltsc2025, several GB)..."
+    Write-Host "Building $Image (pulls windows/server:ltsc2025, about 7 GB)..."
     & $docker build --isolation=hyperv --memory 4g --label "scoop-runner.source=$sourceHash" -t $Image $PSScriptRoot
     if ($LASTEXITCODE -ne 0) { throw "docker build failed ($LASTEXITCODE)" }
     $imageChanged = $true
