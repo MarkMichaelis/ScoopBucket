@@ -1429,14 +1429,13 @@ function Reset-AIAgentsMcpConfiguration {
         }
     }
 
-    # Prune entries this bucket intentionally skips (server -> skipped agents)
-    # so users upgrading from a pre-skip version get the stale entry cleaned.
-    $skipMap = @{ github = @('GitHub Copilot CLI') }
-    foreach ($serverName in $skipMap.Keys) {
-        foreach ($skipLabel in $skipMap[$serverName]) {
-            $agent = $jsonAgents | Where-Object { $_.Label -eq $skipLabel } | Select-Object -First 1
-            if ($agent) {
-                Remove-McpServerFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $serverName
+    # Prune the copies an older version wrote for an agent that has the server
+    # another way. An entry the user wrote stays (#723).
+    $remote = Get-AIAgentsRemoteMcpServer
+    foreach ($serverName in $remote.Keys) {
+        foreach ($agent in $jsonAgents) {
+            if (Test-McpServerProvided -AgentLabel $agent.Label -ServerName $serverName) {
+                Remove-McpLocalCopyFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $serverName -Package $remote[$serverName].Package -Shim $remote[$serverName].Shim
             }
         }
     }
