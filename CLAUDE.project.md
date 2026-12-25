@@ -31,7 +31,7 @@ than avoided.
 
 ## Testing: a green PR check is not verification
 
-The PR gate (`test.yml`) runs only the `Light` Pester tag, plus
+The PR gate (`ci.yml`) runs only the `Light` Pester tag, plus
 `PackagePickerRemovalReal`, `OtherInstallReal` and `PackageMoveReal.Tests.ps1`, each on
 a machine of its own. `Heavy` tests do run in
 CI — but in `validate-installs.yml`, which fires on push to `main`, i.e. *after*

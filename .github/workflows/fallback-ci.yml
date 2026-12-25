@@ -78,7 +78,7 @@ jobs:
           $env:Path = "$scoopShims;$env:Path"
           $scoopShims | Out-File -FilePath $env:GITHUB_PATH -Append
           scoop --version
-          # The same buckets as the Light suite in test.yml, which explains why.
+          # The same buckets as the Light suite in ci.yml, which explains why.
           scoop bucket add MarkMichaelis https://github.com/MarkMichaelis/ScoopBucket
           scoop bucket add extras
 
