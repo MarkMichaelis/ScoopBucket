@@ -276,3 +276,19 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./bucket/Invoke-Tests.ps1 -Pattern PackageMoveReal -Tag Install
+
+  # The one check to require: it always reports, and it passes only when every
+  # job above passed. The daily rules sync lands its update only after it.
+  ci-green:
+    needs: [verify-versions, pester, removal, no-second-copy, move]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Pass only when every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "verify-versions, pester, removal, no-second-copy, move: $RESULTS"
+          for result in $RESULTS; do [ "$result" = "success" ] || exit 1; done

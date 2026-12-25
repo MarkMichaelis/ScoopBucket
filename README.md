@@ -709,7 +709,7 @@ every affected manifest. The version bump must be in
 the same commit as the change, so `scoop update` picks it up.
 
 **This rule is auto-enforced and auto-fixed by CI.** A `verify-versions`
-job runs first in both `test.yml` and `validate-installs.yml`. If a
+job runs first in both `ci.yml` and `validate-installs.yml`. If a
 referenced file changed without a matching bump, it bumps the minor
 segment, amends the commit, and force-pushes back to the branch — your
 downstream CI jobs then run against the corrected commit. On `main`,

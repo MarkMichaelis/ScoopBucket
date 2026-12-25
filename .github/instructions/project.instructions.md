@@ -66,7 +66,7 @@ There is no compile step. The test suite is the build.
 .\Test-ManifestVersionBumps.ps1
 ```
 
-**Gotcha:** the PR gate (`.github/workflows/test.yml`) runs `Light` only, plus
+**Gotcha:** the PR gate (`.github/workflows/ci.yml`) runs `Light` only, plus
 `PackagePickerRemovalReal`, `OtherInstallReal` and `PackageMoveReal.Tests.ps1`, each on
 a machine of its own. `Heavy`
 tests do run in CI, but in `.github/workflows/validate-installs.yml`, which
@@ -115,7 +115,7 @@ Then:
   not move to the next place.
 - The fallback does not cover the package list in a real console
   (`PackagePickerConsole.Tests.ps1`), or the `removal` and `no-second-copy` jobs
-  in `test.yml`. They skip themselves off a GitHub-hosted machine, because they
+  in `ci.yml`. They skip themselves off a GitHub-hosted machine, because they
   need a desktop or winget. Say in the PR that they did not run. If the PR
   changes the code that lists, installs or removes packages under `module/`, or
   one of those tests: do not merge until hosted CI runs them, because no other
@@ -125,7 +125,7 @@ Then:
   for hosted CI. For the same reason, do not add a `pull_request` trigger to a
   workflow that uses the container, and do not approve a fork PR's workflow run
   when the PR changes a file in `.github/workflows/`. A fork PR can edit
-  `test.yml` to use the container, so keep **Require approval for all external
+  `ci.yml` to use the container, so keep **Require approval for all external
   contributors** on in Settings, Actions, General. If it is off: list it under
   **Needs you**.
 - If both places are blocked: do not merge. List the PR under **Needs you**,
