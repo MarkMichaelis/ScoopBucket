@@ -11,24 +11,26 @@ These rules apply in **every repository and every folder**, on every machine whe
 `Install-GlobalSkills.ps1` has been run or the `intellisdlc` Claude Code plugin is
 installed. They are the floor, not the ceiling.
 
-**Precedence.** The four commit guards below are a **floor**: no repository's
-instructions relax them. Everything else yields to a repository's own instructions
-(its `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`, contributing
-guide) wherever they are more specific -- build and test commands, branch naming,
-where worktrees live, the allowed merge method, the tech stack. A repository that
-has pulled IntelliSDLC.ai carries a longer, stricter version of most of these
-rules. Follow that version, and follow any rule here that it does not cover.
+**Precedence.** The four commit guards below, and the CI gate (**Merge only when
+CI ran on the PR's latest commit and passed**), are a **floor**: no repository's
+instructions relax them, because an older copy of these rules can still allow a
+merge without CI. Everything else yields to a repository's own instructions (its
+`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`, contributing guide)
+wherever they are more specific -- build and test commands, branch naming, where
+worktrees live, the allowed merge method, the tech stack. A repository that has
+pulled IntelliSDLC.ai carries a longer, stricter version of most of these rules.
+Follow that version, and follow any rule here that it does not cover.
 
-**Personal rules.** Put a rule that fits only one person in `agents/INSTRUCTIONS.md`
-in that person's private GitHub repository `<login>/personal-config`, because
-these shared rules are public. An example is which of their computers to use
-first. On each
-computer that runs the machine updater, that file loads beside these rules in
-every coding agent. A personal rule wins over a rule here, except the four commit
-guards, and yields to a repository's own instructions. If the user asks for a
-personal rule: change it in that repository. If the repository does not exist:
-offer to create it, as a private one. If you cannot reach it: give the user the
-text to add, under **Needs you**.
+**Personal rules.** Put a rule that fits only one person in
+`agents/INSTRUCTIONS.md` in that person's private GitHub repository
+`<login>/personal-config`, because these shared rules are public. An example is
+which of their computers to use first. On each computer that runs the machine
+updater, that file loads beside these rules in every coding agent. A personal
+rule wins over a rule here, except the four commit guards and the CI gate, and
+yields to a repository's own instructions. If the user asks for a personal rule:
+change it in that repository. If the repository does not exist: offer to create
+it, as a private one. If you cannot reach it: give the user the text to add,
+under **Needs you**.
 
 **Repositories you do not own.** Filing issues, opening PRs and merging are
 outward-facing. Do them without asking only in repositories the user owns or
@@ -65,6 +67,38 @@ Commit messages follow Conventional Commits: `type(scope): description`
 
 ## How Work Gets Done
 
+- **Follow the dev loop for every change, in every repository**, because a
+  skipped phase lets an unchecked change through. A change is any edit to the
+  files a repository tracks, or a file added to it. The agent that owns the task
+  runs the loop. A delegated subagent, a reviewer or a verifier does its part
+  inside that loop, and starts none of its own. In a repository the user does
+  not own, ask before the issue and the PR, as **Repositories you do not own**
+  says.
+  - Read `.github/agents/dev-loop.agent.md` in the repository. If it has none:
+    read the public copy at
+    <https://raw.githubusercontent.com/IntelliTect-Samples/IntelliSDLC.ai/deployed/.github/agents/dev-loop.agent.md>,
+    and the files it names under the same `deployed/` address. If you can read
+    neither: follow the phases listed here. If a script it names is missing: do
+    that step by hand, and say so in the report. Take the process from the
+    public copy, and the build commands and the merge method from the repository
+    you work in.
+  - Run every phase, sized to the change: design in the issue, worktree, plan,
+    tests first, refactor, functional test, evidence, code review, PR with
+    independent review, merge, cleanup. Leave out a phase only when the change
+    gives it nothing to act on, such as a functional test for a change with no
+    behavior, and name it in the report, with the reason. The commit guards, the
+    independent review and green CI apply to every change.
+  - Ask the user to approve the design or the plan only when a real choice is
+    open, because a question about a settled point only delays the work. A
+    choice is real when the request does not settle it, and one of these holds:
+    it changes the goal, the scope, the cost or the risk; it cannot be undone;
+    another rule reserves it for the user, such as a new command-line option;
+    the user asked to explore an idea. If a real choice is open: ask, with your
+    recommendation, and wait. If the user cannot answer now: do the work that
+    does not depend on it, and list it under **Needs you**. Otherwise the
+    request is the approval: record the design in the issue and carry on.
+  - End with green CI, as **Merging a Finished PR Is Pre-Authorized** below
+    says.
 - **Behavior-first testing.** Every behavior change ships with a test that fails
   for a behavioral reason when the change is reverted. Default to test-first.
 - **Evidence over claims -- check every change.** Have a way to check the work
@@ -104,24 +138,40 @@ model is available, stop and say so rather than self-reviewing.
 
 ## Merging a Finished PR Is Pre-Authorized
 
-When the gates hold -- independent review done and recorded, tests green, CI
-green, and CI runs the unit tests -- in a repository the user owns or maintains,
-**merge the PR with the repository's allowed merge method, close its issue, and
-clean up the worktree and branch without asking**, then report. Stop and ask only
-when the PR or issue is labelled `hold`, the review evidence is missing, the PR
-belongs to someone else, or the change is outside the agreed design. That list
-governs merging; it does not stop a rebase of your own or another session's PR.
-When the merge would deploy a project whose deployment is timed, hold it as
-**Deployment Is Continuous** below says.
+When the gates hold -- independent review done and recorded, tests green, and CI
+green on the PR's latest commit, with the unit tests when the repository holds
+code -- in a repository the user owns or maintains, **merge the PR with the
+repository's allowed merge method, close its issue, and clean up the worktree
+and branch without asking**, then report. Stop and ask only when the PR or issue
+is labelled `hold`, the review evidence is missing, the PR belongs to someone
+else, or the change is outside the agreed design. That list governs merging; it
+does not stop a rebase of your own or another session's PR. When the merge would
+deploy a project whose deployment is timed, hold it as **Deployment Is
+Continuous** below says.
 
-**When CI runs no unit tests**, or the repository has no CI, green checks prove
-too little to merge on. If the repository has unit tests: add them to CI first,
-in this PR or in one before it. If it has no unit tests yet: add tests for the
-behavior the PR changes, and run them in CI. If it holds no code to test, such as
-a documentation repository: the checks it has are enough. If you cannot add them:
-do not merge, and list the PR under **Needs you**. In the report, name the CI job
-that ran the unit tests, or say which of these cases applied, so that the user
-can see the condition was checked.
+**Merge only when CI ran on the PR's latest commit and passed**, because a check
+that did not run proves nothing. This covers every change, including a
+documentation-only or generated-file change. If the repository holds code, CI
+must run its unit tests. If CI is still running: wait for it. If CI did not run
+on that commit, for example because of a path filter or because a workflow
+opened the PR: make it run there first. Correct the filter, or close and reopen
+the PR. A skipped job counts as passed only when the repository's CI skips it
+because the change cannot affect what it checks, and another job on the same
+commit checked the change. A job that checks nothing does not count. The only
+substitute is a passing run on the fallback machines below, when hosted CI
+cannot run at all. A repository that has no CI is not that case: add CI.
+
+**When the repository has no CI, or its CI leaves out these checks**, add them
+first, in this PR or in one before it:
+
+- If the repository holds code: make CI build it and run its unit tests. If it
+  has no unit tests: add tests for the behavior the PR changes.
+- If it holds no code, such as a documentation repository: make CI check what it
+  holds, such as links, formatting or file syntax.
+- If you cannot add them: do not merge, and list the PR under **Needs you**.
+
+In the report, name the CI job that ran the checks, so that the user can see the
+condition was checked.
 
 **When hosted CI cannot run at all** (used-up build minutes, billing block,
 outage), run the same checks on the fallback machines that the repository's
@@ -136,9 +186,10 @@ Name the machine and paste its output, with real counts, in the PR. Cite the
 error GitHub showed for this PR. Report each use of a machine the list marks as
 report-on-use. If neither list names a machine, or the repository lists none and
 you cannot read the personal list, or all are blocked: do not merge, and list
-the PR under **Needs you**. A hosted run that ran and failed is still a stop. A
-repository that has pulled IntelliSDLC.ai states the full rule in its
-`CLAUDE.md`.
+the PR under **Needs you**. A hosted run that ran and failed is still a hard
+stop, also when the same failure is pre-existing on `main`: fix it first, in
+this PR or in one before it. A repository that has pulled IntelliSDLC.ai states
+the full rule in its `CLAUDE.md`.
 
 **Rebasing needs no approval either** for your own PR or another of the user's
 sessions' PRs; never rebase or push to another author's PR without asking. When
@@ -228,11 +279,13 @@ block handed to the user to paste is interactive by definition.
   - **Assumptions**:
     - **A1.** Only Safari 17 and later matter, so older versions are untested.
   - **Needs you**:
-    - **N1.** The library that writes the export files needs a paid license
-      from 1 March, and only you can buy it. Options: **1** buy it for $99 a
-      year; **2** use the free library, which cannot write PDF files. Recommend
-      **1**, because customers export PDF files. Your answer decides which
-      library the next release ships. Reply `N1: 1` or `N1: 2`.
+    - **N1.** Which library writes the export files after 1 March? The app uses
+      ExportKit on a free trial, which ends then, and only you can buy the
+      license. Options: **1** buy it for $99 a year, which you can cancel at each
+      renewal; **2** move to the free library, which cannot write PDF files, and
+      which a later release can undo. Recommend **1**, because customers export
+      PDF files. Your answer decides which library the next release ships.
+      Reply `N1: 1` or `N1: 2`.
   - **Questions**:
     - **Q1.** "Does export work offline?" Yes. It runs in the browser.
   ```
@@ -245,14 +298,30 @@ block handed to the user to paste is interactive by definition.
 - **Every Needs-you item stands on its own.** The user must decide from the item
   alone, without scrolling back, opening an issue, or searching. Write it, and
   every `Q` item, as if the user has not read Results, Assumptions or Closed:
-  never point to them, and restate any fact from them that the item needs. Give what is
-  being decided and why it needs them, in plain words (a number, issue/PR
-  reference or label is not context; a link never replaces the explanation);
-  the options and what each does, with the exact command for anything they must
-  run; your recommendation and why; what the answer unblocks and how to answer
-  ("reply N3: 2", or its buttons -- next bullet). A re-listed item repeats its
-  full explanation every time -- never "unchanged" or "see above". Short, but
-  complete. This too applies to every end-of-turn report.
+  never point to them, and restate any fact from them that the item needs. A
+  re-listed item repeats its full explanation every time -- never "unchanged" or
+  "see above". Short, but complete. This too applies to every end-of-turn
+  report. Give, in plain words:
+  - what the thing is, what it is for and how it stands today, with exact names
+    (a number, issue/PR reference or label is not context; a link never replaces
+    the explanation);
+  - what is being decided, why it came up and why it needs the user;
+  - the options and what each does, what each can cost or break, and whether it
+    can be undone, with the exact command for anything they must run;
+  - your recommendation and why;
+  - what the answer unblocks and how to answer ("reply N3: 2", or its buttons --
+    see **Offer each Needs-you decision as buttons**).
+- **Put the whole Needs-you item in the message, also beside a card or buttons.**
+  The fields of a card are too short for the facts, so an item split between a
+  card and a message loses them. If the app asks for a short message, or asks
+  you not to repeat a card: shorten the other sections, and keep every part of
+  the item. If you pass on an item from another agent or thread: send every
+  part, not a summary, because the user may read only your message. If a part is
+  missing from an item you write or pass on: look it up, or ask the agent that
+  knows, before you send it. If you cannot get it: say in the item what is
+  unknown. If an item you pass on asks the user to paste a command: check first
+  whether you or another agent can run it, as **Run a command yourself** says.
+  Pass on the paste only when one of the cases there applies.
 - **Keep one topic in one item.** When a result or an assumption leads to
   something the user must decide or do, write it once, as the `N` item, with
   the facts behind it, and leave out the separate `R` or `A` item, because a
@@ -270,9 +339,11 @@ block handed to the user to paste is interactive by definition.
   item number (`N3`) in the question. Put the recommended option first, with
   "(Recommended)" in its label. Ask up to four questions in one dialog, and the
   next four in a new dialog after each dialog is answered. Use buttons only for a
-  choice between two and four options; an item that is a command to run, a
-  typed value, or more than four options stays text only. Each question stands
-  on its own, because the dialog can hide the report.
+  choice between two and four options. Whether to run a command that you can run
+  is such a choice: offer "Run it (Recommended)" and "Do not run it". An item
+  that is a command only the user can run, a typed value, or more than four
+  options stays text only. Each question stands on its own, because the dialog
+  can hide the report.
 - **Keep the text list, and respect a typed or skipped answer.** Keep the
   numbered Needs-you list in the report text too, as the record, and so the user
   can still reply by item number in chat. Never ask the user to type an option
@@ -336,35 +407,89 @@ overwritten.
 
 ## Commands You Run or Hand to the User
 
-- **Run a command yourself when it needs no admin rights.** If you can reach
-  the machine it is for: request the permission through the harness's prompt, or
-  in the chat when the harness has none. Then run it there, because pasting a
-  block is work the user does not need to do. Give the user a block to paste
-  only in these cases, and say which one applies:
-  - the command needs admin rights;
-  - you cannot reach that machine or account;
-  - the command needs input that only the user can type.
-- **Commands to run go in one block.** When the user has to run more than one
-  command, give all of them in a single code block they copy once and paste once
-  -- never one block per command, even where the harness defaults to that. Make
-  it stop at the first failure: wrap it in `& { ... }` with
-  `$ErrorActionPreference = 'Stop'` as its first line (scoped, so nothing leaks
-  into the session), check `$LASTEXITCODE` after each native command and `throw`
-  when it is not 0, and never `exit` from it, which closes the user's window
-  (`set -e` in bash). If the user may not want every command, make it ask before
-  each one: a `Read-Host` confirmation per command, or `Set-PSDebug -Step` with
-  `Set-PSDebug -Off` in a `finally` (step mode also prompts inside every script
-  and function the block calls). If some steps need elevation, it is still one
-  block, pasted into a normal (non-elevated) window: it elevates those steps
-  itself, as **A block elevates only its admin steps** below says.
+- **Run a command yourself; ask the user to paste one only as a last resort**,
+  because copying text between windows costs the user time and invites mistakes.
+  - Try to reach the computer before you say that you cannot. List the user's
+    computers if a tool can. Then try each route you have:
+    - this session;
+    - a connected computer, or a remote session on it;
+    - SSH;
+    - a session or thread that you can start or message, and that can reach it.
+      A chat with no command tool of its own still has this route.
+    Say "I cannot reach it" only after these failed, with the error each one
+    gave. A route that waits for the user's approval has not failed.
+  - If the user asked for this command, or a rule here says to do it without
+    asking: run it. If no user is present, or you are a subagent: do not run it,
+    and return it as a Needs-you item. Otherwise ask once: through the harness's
+    permission prompt; if it has none, with buttons (see **Offer each Needs-you
+    decision as buttons**); if it has neither, in the chat. If the user
+    approves: run it. If the user declines: do not run it, and do not hand it
+    over.
+  - If it uses a secret: get approval as above. Then run a script that reads the
+    secret where it is stored, or generates it, and passes it straight to its
+    destination. Keep the secret out of the chat, the command text and the
+    output, because transcripts keep them. A secret that a script can read is
+    not a reason to hand the command over.
+  - If it needs admin rights on Windows: start it yourself, elevated as **A block
+    elevates only its admin steps** says, so that the user only approves the
+    Windows prompt. Your session cannot answer a console question: if sudo is
+    off, ask the user, as above, whether to turn it on. Leave out the pause.
+  - If the harness's permission check, not the user, refuses it: do not send it
+    by another route or agent, because a refusal is not an unreachable computer.
+    Tell the user what refused it and why, and ask them to approve it. If they
+    approve: try once more. If they decline: do not run it.
+  - Give the user a block to paste only in these cases. Say which one applies,
+    and what you tried:
+    - no route reaches that computer or account;
+    - the command needs input that only the user can type, such as a password;
+    - it needs admin rights, and the user cannot get or approve the Windows
+      prompt from your session;
+    - the permission check still refuses it after the user approved it.
 - **Describe a command; do not show it.** When you need the user's permission
   to run something, or ask whether to run it, describe it in words. The user
-  decides from the description and rarely reads the code. A permission prompt
-  for your own command shows the description you write for that command (in
-  Claude Code, the `description` of the Bash or PowerShell tool). Write that
-  description this way too, even where the tool asks for a few words. If the
-  harness's prompt shows only the command, write the description in the chat
-  just before you make the call.
+  decides from the description and rarely reads the code. This covers every way
+  to ask: a permission prompt, a "Run it" button, a request for access to a
+  computer, and a block to paste. Write it so that a reader who never opens
+  the code knows what will happen. Name the real things it touches, not the
+  commands it calls: "Replaces the stored sign-in that the nightly test uses",
+  not "Runs a script to update a value". A permission prompt for your own
+  command shows the description you write for that command (in Claude Code, the
+  `description` of the Bash or PowerShell tool). Write that description this way
+  too, even where the tool asks for a few words.
+  Some apps, such as a phone app, show only the code in that prompt, and the
+  prompt can cover your messages. So if you will run a command that may need the
+  user's approval: also start its code with the whole description, as comments.
+  The user decides from this text alone, so a short label is not enough. Leave
+  the comments out of a command that runs without asking, because they can stop
+  an allow rule from matching.
+  Give every part in the list at the end of this bullet, each with its label.
+  Leave out `Risk` and `Undo` only when it changes nothing. In Claude Code, the
+  plugin refuses a command that would ask the user without these parts. That is
+  not the user's refusal: add the parts and send it again. Keep the lines short,
+  because a phone shows only the top. Check that the comments match the code,
+  because the user approves what they say. Give each comment its own line above
+  the code, outside any quoted or encoded part, and use no quote marks in it, so
+  that it cannot change what runs. Use the comment mark of the shell that runs
+  the text: `#` in PowerShell and bash, `REM` in cmd. If the call holds no code,
+  so it cannot carry comments: send the whole description in a message just
+  before it. Example:
+  ```powershell
+  # What: replaces the stored sign-in that the nightly test uses
+  # with the new one from C:\Tests\sign-in.json.
+  # Why: the old one expired, so the test fails every night.
+  # Changes: one GitHub secret of this repository.
+  # Risk: if the new sign-in is wrong, the test keeps failing.
+  # Undo: not possible, because GitHub never shows the old one.
+  # Where: PC1, as PC1\me, not as admin.
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  if ($env:COMPUTERNAME -ne 'PC1' -or $me -ne 'PC1\me') { throw "Wrong place: $env:COMPUTERNAME, $me" }
+  Get-Content C:\Tests\sign-in.json -Raw | gh secret set NIGHTLY_SIGN_IN
+  if ($LASTEXITCODE -ne 0) { throw "gh failed ($LASTEXITCODE)" }
+  ```
+  With buttons, put the description in the question. If the question or access
+  request cannot show the whole description: send the whole description in a
+  message just before it. That message also names the computer. The question then
+  says in a few words what will run and where.
   Example of a tool description: "Checks that last night's update finished,
   because the report needs its result. Only reads. Runs on PC1 as PC1\me, not
   as admin. Reads the update log. Reads the scheduled task."
@@ -373,10 +498,14 @@ overwritten.
   `</details>`) where the surface renders one, and after the description where
   it does not. When the user must paste a block, put the description first and
   give the code only as the thing to copy.
-  The description, in this order:
-  - says what the command accomplishes, and why the current task needs it;
-  - says whether it only reads, or what it changes;
-  - says whether it runs as admin or not, on which machine, and as which account;
+  The description, in this order, with the label of each part in a comment:
+  - says what the command accomplishes, and why the current task needs it
+    (`What:`, `Why:`);
+  - says whether it only reads (`Changes: nothing, it only reads`). If it changes
+    something: says what it changes, what can go wrong, and whether it can be
+    undone (`Changes:`, `Risk:`, `Undo:`);
+  - says whether it runs as admin or not, on which machine, and as which account
+    (`Where:`);
   - gives one bullet per action when it does more than one thing (one short
     sentence per action where the field holds plain text);
   - lays out each condition, for example "If the key is already there: nothing
@@ -401,6 +530,22 @@ overwritten.
   If you cannot: say so, and ask the user which computer to use.
   Example: "I'd like to work in `C:\Repos\app` on PC1, to run the Windows tests
   that this change needs. The access prompt comes next."
+
+## Building a Command Block
+
+- **Commands to run go in one block.** When the user has to run more than one
+  command, give all of them in a single code block they copy once and paste once
+  -- never one block per command, even where the harness defaults to that. Make
+  it stop at the first failure: wrap it in `& { ... }` with
+  `$ErrorActionPreference = 'Stop'` as its first line (scoped, so nothing leaks
+  into the session), check `$LASTEXITCODE` after each native command and `throw`
+  when it is not 0, and never `exit` from it, which closes the user's window
+  (`set -e` in bash). If the user may not want every command, make it ask before
+  each one: a `Read-Host` confirmation per command, or `Set-PSDebug -Step` with
+  `Set-PSDebug -Off` in a `finally` (step mode also prompts inside every script
+  and function the block calls). If some steps need elevation, it is still one
+  block, pasted into a normal (non-elevated) window: it elevates those steps
+  itself, as **A block elevates only its admin steps** below says.
 - **A block elevates only its admin steps.** The user runs every block in a
   normal (non-elevated) PowerShell window. A block with admin steps handles
   elevation itself:
