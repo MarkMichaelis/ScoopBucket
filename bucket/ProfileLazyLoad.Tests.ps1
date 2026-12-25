@@ -204,6 +204,38 @@ if (-not (Get-Module -Name MarkMichaelis.ScoopBucket)) {
     }
 }
 
+Describe 'Add-ScoopBucketProfileBlock.ps1 keeps the rest of the profile (#734)' -Tag 'Light','Module' {
+    BeforeEach { $script:kept = Join-Path $TestDrive "$([guid]::NewGuid()).ps1" }
+
+    It 'keeps a UTF-16 profile readable when it adds, repeats and removes the block' {
+        [IO.File]::WriteAllText($script:kept, "# caf$([char]0xE9)`r`n", [Text.Encoding]::Unicode)
+        & $script:helperScript -ProfilePath $script:kept
+        $once = [IO.File]::ReadAllBytes($script:kept)
+        $text = [IO.File]::ReadAllText($script:kept)
+        $text | Should -Match "^# caf$([char]0xE9)"
+        $text | Should -Match '# MarkMichaelis.ScoopBucket:Import:BEGIN v4'
+        & $script:helperScript -ProfilePath $script:kept
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($script:kept)) | Should -BeExactly ([Convert]::ToHexString($once))
+        & $script:helperScript -ProfilePath $script:kept -Remove
+        [IO.File]::ReadAllText($script:kept).Trim() | Should -BeExactly "# caf$([char]0xE9)"
+    }
+
+    It 'adds no blank line at the end when it replaces an older block' {
+        [IO.File]::WriteAllText($script:kept, "# MarkMichaelis.ScoopBucket:Import:BEGIN v2`r`nold`r`n# MarkMichaelis.ScoopBucket:Import:END`r`nlast`r`n")
+        & $script:helperScript -ProfilePath $script:kept
+        [IO.File]::ReadAllText($script:kept) | Should -Match "END\r\nlast\r\n\z"
+    }
+
+    It 'refuses a profile that is not UTF-8, and leaves every byte as it was, with -Remove <Remove>' -ForEach @(
+        @{ Remove = $false }, @{ Remove = $true }
+    ) {
+        $before = [Text.Encoding]::Latin1.GetBytes("# caf$([char]0xE9)`r`n# MarkMichaelis.ScoopBucket:Import:BEGIN v2`r`nold`r`n# MarkMichaelis.ScoopBucket:Import:END`r`n")
+        [IO.File]::WriteAllBytes($script:kept, $before)
+        { & $script:helperScript -ProfilePath $script:kept -Remove:$Remove } | Should -Throw '*not UTF-8*'
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($script:kept)) | Should -BeExactly ([Convert]::ToHexString($before))
+    }
+}
+
 Describe 'Add-ScoopBucketProfileBlock.ps1 -Remove strips the sentinel block (#251)' -Tag 'Light','Module' {
     It 'removes a v2 sentinel block in place, preserving surrounding content' {
         $tempProfile = Join-Path ([IO.Path]::GetTempPath()) "scoopbucket-remove-v2-$([guid]::NewGuid().ToString('N')).ps1"
@@ -389,6 +421,8 @@ Describe 'v4 block is the same on every machine; the module dir stays local (#48
         try {
             New-Item -ItemType Directory -Path $otherClone | Out-Null
             Copy-Item -LiteralPath $script:helperScript -Destination $otherClone
+            $private = New-Item -ItemType Directory -Path (Join-Path $otherClone 'MarkMichaelis.ScoopBucket\Private')
+            Copy-Item -LiteralPath (Join-Path $script:moduleRoot 'Private\ProfileBlock.ps1') -Destination $private
             & $script:helperScript -ProfilePath $profileA | Out-Null
             & (Join-Path $otherClone 'Add-ScoopBucketProfileBlock.ps1') -ProfilePath $profileB | Out-Null
 
