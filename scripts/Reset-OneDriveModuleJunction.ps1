@@ -174,6 +174,11 @@ $results = foreach ($root in $scanPaths) {
         if ($item.LinkType -notin @('Junction', 'SymbolicLink')) { return }
 
         $target = $item.Target | Select-Object -First 1
+        # A relative link starts from the folder that holds it, not from the
+        # current folder. Otherwise a live target would look like a missing one.
+        if ($target -and -not [System.IO.Path]::IsPathRooted($target)) {
+            $target = [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $item.FullName) $target))
+        }
         $pointsToRepo = Test-TargetIsGitRepo -Target $target
         $targetExists = [bool]($target -and (Test-Path -LiteralPath $target))
         # A dangling link (its target is gone) is always worthless and always

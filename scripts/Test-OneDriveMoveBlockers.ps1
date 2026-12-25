@@ -112,22 +112,28 @@ $roots | ForEach-Object { Write-Host "  $_" }
 # OneDrive's own processes are stopped by the migration; do not count them.
 $oneDriveProcessNames = @('OneDrive', 'OneDrive.Sync.Service', 'FileCoAuth')
 
-# handle does case-insensitive substring matching on the object name, so a
-# common prefix scan catches every root in one pass; we still re-filter each
-# line against the resolved roots to avoid accidental prefix bleed.
-$commonPrefix = ($roots | Sort-Object Length | Select-Object -First 1)
+# handle does case-insensitive substring matching on the object name. So one
+# scan of 'OneDrive' also finds 'OneDrive - <Tenant>' beside it, and a root
+# needs a scan of its own only when no shorter root starts it.
+$roots = @($roots | ForEach-Object { $_.TrimEnd('\', '/') } | Sort-Object Length)
+$scans = [System.Collections.Generic.List[string]]::new()
+foreach ($r in $roots) {
+    if (-not ($scans | Where-Object { $r.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) })) { $scans.Add($r) }
+}
 
-$rawLines = & $handle.Source -accepteula -nobanner $commonPrefix 2>$null |
-    Where-Object { $_ -match 'pid:' }
+$rawLines = foreach ($scan in $scans) {
+    & $handle.Source -accepteula -nobanner $scan 2>$null | Where-Object { $_ -match 'pid:' }
+}
 
 $blockers = foreach ($line in $rawLines) {
-    if ($line -notmatch '^(?<proc>\S+)\s+pid:\s*(?<pid>\d+)\s+type:\s*File\s+\w+:\s*(?<path>.+)$') {
+    if ($line -notmatch '^(?<proc>.+?)\s+pid:\s*(?<pid>\d+)\s+type:\s*File\s+\w+:\s*(?<path>.+)$') {
         continue
     }
     $procName = $Matches.proc -replace '\.exe$', ''
     $path = $Matches.path.Trim()
 
-    if (-not ($roots | Where-Object { $path.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) })) {
+    # The root itself or something in it, not a folder with a longer name.
+    if (-not ($roots | Where-Object { "$path\".StartsWith("$_\", [System.StringComparison]::OrdinalIgnoreCase) })) {
         continue
     }
     if (-not $IncludeOneDriveProcesses -and $oneDriveProcessNames -contains $procName) {

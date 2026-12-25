@@ -137,7 +137,17 @@ function Remove-McpProfileSentinel {
 
     if (-not (Test-Path $Path)) { return $false }
 
-    $content = Get-Content -Path $Path -Raw -ErrorAction SilentlyContinue
+    # The whole file is written back, so keep its encoding, and leave a file
+    # alone when that would damage it: reading an ANSI profile as UTF-8 loses
+    # its accented letters.
+    $reader = [System.IO.StreamReader]::new($Path, [System.Text.UTF8Encoding]::new($false, $true), $true)
+    try {
+        $content = $reader.ReadToEnd()
+        $encoding = $reader.CurrentEncoding
+    } catch [System.Text.DecoderFallbackException] {
+        Write-Warning "$Path is not UTF-8 text, so the MCP block was not removed from it. Save it as UTF-8 and run this again."
+        return $false
+    } finally { $reader.Dispose() }
     if ([string]::IsNullOrEmpty($content)) { return $false }
 
     $startEsc = [regex]::Escape($script:McpProfileSentinelStart)
@@ -150,7 +160,7 @@ function Remove-McpProfileSentinel {
     if ([string]::IsNullOrWhiteSpace($newContent)) {
         Remove-Item -Path $Path -Force -ErrorAction SilentlyContinue
     } else {
-        Set-Content -Path $Path -Value $newContent.TrimEnd() -Encoding UTF8
+        [System.IO.File]::WriteAllText($Path, $newContent.TrimEnd() + "`r`n", $encoding)
     }
     return $true
 }
