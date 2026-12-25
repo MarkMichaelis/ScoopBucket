@@ -1,0 +1,32 @@
+# rclone filter of the GitFolderBackup package: the first rule that matches wins.
+# rclone runs with --ignore-case.
+
+# Everything in .git comes first: a branch can have the name of a folder that
+# is left out below, such as bin/x or venv/x.
++ .git/**
+
+# Folders that a tool can make again. Not dist or build: some repositories
+# commit those.
+- node_modules/**
+- bin/**
+- obj/**
+- .vs/**
+- .venv/**
+- venv/**
+- __pycache__/**
+- TestResults/**
+
+# Extra working copies of a repository. Their commits are in the .git folder
+# of that repository, which the backup keeps.
+- .worktrees/**
+- .claude/worktrees/**
+
+# Files that can hold a live sign-in: recordings of web traffic, and cookies or
+# tokens that a script saved. (Browser profiles are left out by their
+# "Local State" or "cookies.sqlite" file; see GitFolderBackup.ps1.)
+- *.har
+- .har-captures/**
+- storageState*.json
+- storage_state*.json
+- *cookies*.json
+- auth.json
