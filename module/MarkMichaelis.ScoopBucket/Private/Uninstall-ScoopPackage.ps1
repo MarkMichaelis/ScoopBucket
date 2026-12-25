@@ -48,9 +48,8 @@ function Uninstall-ScoopPackage {
     Write-Host "  scoop $($uninstallArgs -join ' ')"
     # Out of process: a manifest's uninstaller.script re-imports this module
     # with -Force. See Invoke-ScoopCommand and #451.
-    $out = @(Invoke-ScoopCommand @uninstallArgs *>&1 | ForEach-Object { [string]$_ })
+    $out = @(Invoke-ScoopCommand @uninstallArgs *>&1 | ForEach-Object { Write-Host $_; [string]$_ })
     $exit = $LASTEXITCODE
-    $out | Out-Host
     # scoop also exits 0 when it refuses, such as without admin rights or
     # while the app runs. So look again: the exit code alone would report a
     # removal that did not happen (#520). Compare the counts, because the

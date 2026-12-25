@@ -149,6 +149,15 @@ Describe 'AIAgents.Mcp helpers' -Tag 'Light','Bundle' {
             [Convert]::ToHexString([IO.File]::ReadAllBytes($script:ProfilePath)) | Should -BeExactly ([Convert]::ToHexString($before))
         }
 
+        It 'warns and carries on when another program has the profile locked (#734)' {
+            Add-McpProfileSentinel -Path $script:ProfilePath | Out-Null
+            $lock = [IO.File]::Open($script:ProfilePath, 'Open', 'ReadWrite', 'None')
+            try {
+                Remove-McpProfileSentinel -Path $script:ProfilePath -WarningVariable warned -WarningAction SilentlyContinue | Should -BeFalse
+            } finally { $lock.Dispose() }
+            $warned | Should -Match 'Could not read'
+        }
+
         It 'Remove on a file with only the sentinel deletes the file' {
             Add-McpProfileSentinel -Path $script:ProfilePath | Out-Null
             Remove-McpProfileSentinel -Path $script:ProfilePath | Out-Null
