@@ -314,13 +314,40 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             }
             $ids = @($ids | Sort-Object -Unique)
             $ids.Count | Should -BeGreaterThan 12
-            # No job installs Visual Studio. The check covers our shortcut to it.
+            # No job installs Visual Studio. The devenv tests below cover our shortcut to it.
             $expected = $ids | Where-Object { $_ -ne 'MarkMichaelis/VisualStudio2026Enterprise' }
             foreach ($id in $expected) {
                 $owners = @($plan | Where-Object { $_.PackageId -eq $id -and -not $_.SkipReason -and $_.Owner -eq $_.Bundle })
                 $owners.Count | Should -Be 1 -Because "'$id' must be installed by one job"
             }
             $plan.PackageId | Should -Contain 'MarkMichaelis/VisualStudio2026Enterprise'
+        }
+    }
+
+    Context 'What the container can install (#730)' {
+        It 'installs Warp' {
+            ($plan | Where-Object PackageId -eq 'Warp.Warp').SkipReason | Should -BeNullOrEmpty
+            $plan.PackageId | Should -Contain 'Warp.Warp'
+        }
+
+        It 'skips Tailscale, whose service does not start there' {
+            ($plan | Where-Object PackageId -eq 'Tailscale.Tailscale').SkipReason | Should -Match 'service'
+        }
+
+        It 'finds an installed package of either scope, and reports a missing one' {
+            $source = (Get-Content (Join-Path $scripts 'Test-Installs.ps1') -Raw) -replace "`r"
+            $source -match '(?ms)^    foreach \(\$r in \$spotCheck\) \{\n.+?^    \}' | Should -BeTrue
+            $loop = [scriptblock]::Create($Matches[0])
+            $found = @{}
+            function Test-Verification { param($Name, $Description, $Test) $found[$Name] = [bool](& $Test) }
+            # winget shows an app package for all users only when asked for the machine.
+            function Test-WingetInstalled { param($PackageId, $Scope) "$PackageId $Scope" -in 'Org.Msix machine', 'Org.User user' }
+            $packages = foreach ($id in 'Msix', 'User', 'Gone') { @{ Name = $id; InstallerType = 'winget'; PackageId = "Org.$id" } }
+            $spotCheck = $packages
+            & $loop
+            $found['winget-installed:Msix'] | Should -BeTrue
+            $found['winget-installed:User'] | Should -BeTrue
+            $found['winget-installed:Gone'] | Should -BeFalse
         }
     }
 
