@@ -126,7 +126,7 @@ function Invoke-PackageUninstall {
     # that the preference is off, or each small step of an uninstall would ask
     # again (#737).
     $declined = [System.Collections.Generic.HashSet[object]]::new()
-    if (-not $isWhatIf) {
+    if (-not $isWhatIf -and $ConfirmPreference -in 'Low', 'Medium') {
         foreach ($pkg in $filtered) {
             if (-not $pkg -or ($pkg.CISkip -and $isCi)) { continue }
             if (-not $PSCmdlet.ShouldProcess($pkg.Name, "Uninstall ($($pkg.Installer))")) { $null = $declined.Add($pkg) }
