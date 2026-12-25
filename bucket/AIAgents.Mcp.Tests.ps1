@@ -24,15 +24,33 @@ BeforeAll {
     }
 
     $script:TempRoots = New-Object System.Collections.Generic.List[string]
+
+    # The code under test edits the agents' config files. Point the profile
+    # folders at a scratch one, so that a missing mock can never reach the real
+    # files of whoever runs the tests (#723).
+    $script:RealProfile = @{}
+    $script:ScratchProfile = New-TempDir
+    $script:TempRoots.Add($script:ScratchProfile)
+    foreach ($name in 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
+        $script:RealProfile[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, (Join-Path $script:ScratchProfile $name))
+    }
 }
 
 AfterAll {
+    foreach ($name in $script:RealProfile.Keys) { [Environment]::SetEnvironmentVariable($name, $script:RealProfile[$name]) }
     foreach ($p in $script:TempRoots) {
         if ($p -and (Test-Path $p)) { Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
 Describe 'AIAgents.Mcp helpers' -Tag 'Light','Bundle' {
+
+    It 'runs against a scratch profile, never the real agent config files (#723)' {
+        $paths = @(Get-AIAgentsMcpJsonAgent) + @(Get-AIAgentsMcpTomlAgent) | ForEach-Object { $_.Path }
+        $paths.Count | Should -Be 6
+        foreach ($path in $paths) { $path.StartsWith($script:ScratchProfile) | Should -BeTrue -Because $path }
+    }
 
     Context 'Get-McpProfileSentinelBlock' {
         It 'emits the canonical start and end markers' {
