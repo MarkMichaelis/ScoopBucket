@@ -127,6 +127,8 @@ $endMarker
 if (-not $ProfilePath) {
     throw 'ProfilePath is empty; cannot emit MarkMichaelis.ScoopBucket profile block.'
 }
+# .NET resolves a relative path from the process folder, not from this one.
+$ProfilePath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ProfilePath)
 
 if ($Remove) {
     if ((Test-Path -LiteralPath $moduleDirFile -PathType Leaf) -and

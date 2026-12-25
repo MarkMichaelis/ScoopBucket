@@ -144,6 +144,9 @@ function Remove-McpProfileSentinel {
     try {
         $content = $reader.ReadToEnd()
         $encoding = $reader.CurrentEncoding
+        # The reader is not strict when it finds a BOM, so check again.
+        $null = [System.Text.Encoding]::GetEncoding($encoding.CodePage, [System.Text.EncoderFallback]::ExceptionFallback,
+            [System.Text.DecoderFallback]::ExceptionFallback).GetString([System.IO.File]::ReadAllBytes($Path))
     } catch [System.Text.DecoderFallbackException] {
         Write-Warning "$Path is not UTF-8 text, so the MCP block was not removed from it. Save it as UTF-8 and run this again."
         return $false

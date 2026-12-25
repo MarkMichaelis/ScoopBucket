@@ -13,9 +13,11 @@ BeforeAll {
     $script:Long = [Package]@{ Name = 'Visual Studio'; Installer = 'scoop'; Id = "MarkMichaelis/$script:LongName" }
 
     # Four properties: PowerShell prints such objects as a table, as it does scoop's.
+    $script:Removed = $false
     $script:SlowScoop = {
         Write-Host 'Installed apps:'
         foreach ($name in '7zip', 'git', 'VisualStudio2026EnterpriseTools', $script:LongName) {
+            if ($script:Removed -and $name -eq $script:LongName) { continue }
             if ($args.Count -gt 1 -and $name -notmatch $args[1]) { continue }
             [pscustomobject]@{ Name = $name; Version = '1.0'; Source = 'MarkMichaelis'; Info = 'Global install' }
             Start-Sleep -Milliseconds 400
@@ -26,7 +28,11 @@ BeforeAll {
 Describe 'Scoop apps with long names count as installed when scoop is slow (#704)' -Tag 'Light', 'Module' {
     BeforeEach {
         Mock -ModuleName MarkMichaelis.ScoopBucket scoop $script:SlowScoop
-        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand { $global:LASTEXITCODE = 0 }
+        $script:Removed = $false
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
+            if ($ArgumentList[0] -eq 'uninstall') { $script:Removed = $true }
+            $global:LASTEXITCODE = 0
+        }
     }
 
     It 'the stand-in is cut when printed, as the real one was' {

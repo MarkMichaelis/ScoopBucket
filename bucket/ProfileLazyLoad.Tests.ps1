@@ -211,13 +211,21 @@ Describe 'Add-ScoopBucketProfileBlock.ps1 keeps the rest of the profile (#734)' 
         [IO.File]::WriteAllText($script:kept, "# caf$([char]0xE9)`r`n", [Text.Encoding]::Unicode)
         & $script:helperScript -ProfilePath $script:kept
         $once = [IO.File]::ReadAllBytes($script:kept)
+        $once[0..1] | Should -Be 0xFF, 0xFE
         $text = [IO.File]::ReadAllText($script:kept)
         $text | Should -Match "^# caf$([char]0xE9)"
         $text | Should -Match '# MarkMichaelis.ScoopBucket:Import:BEGIN v4'
         & $script:helperScript -ProfilePath $script:kept
         [Convert]::ToHexString([IO.File]::ReadAllBytes($script:kept)) | Should -BeExactly ([Convert]::ToHexString($once))
         & $script:helperScript -ProfilePath $script:kept -Remove
+        [IO.File]::ReadAllBytes($script:kept)[0..1] | Should -Be 0xFF, 0xFE
         [IO.File]::ReadAllText($script:kept).Trim() | Should -BeExactly "# caf$([char]0xE9)"
+    }
+
+    It 'takes a relative path from the current PowerShell folder' {
+        Push-Location $TestDrive
+        try { & $script:helperScript -ProfilePath './relative.ps1'; & $script:helperScript -ProfilePath './relative.ps1' -Remove } finally { Pop-Location }
+        [IO.File]::ReadAllText((Join-Path $TestDrive 'relative.ps1')) | Should -Not -Match 'Import:BEGIN'
     }
 
     It 'adds no blank line at the end when it replaces an older block' {
