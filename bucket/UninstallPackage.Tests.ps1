@@ -581,3 +581,55 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'CompTestBundle'
         $output | Should -Not -Match '\[uninstall\] \[winget\] Owner \(Test\.Owner\)'
     }
 }
+
+Describe 'Uninstall-Package -Confirm (#737)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        # The question needs a host that can ask, so a child process runs the
+        # command and reads the answers from its standard input.
+        $script:bucket = Join-Path $TestDrive 'bucket'
+        $null = New-Item $script:bucket -ItemType Directory
+        Set-Content (Join-Path $script:bucket 'ConfirmBundle.ps1') @"
+Import-Module '$($script:moduleManifest -replace "'", "''")'
+`$Packages = [Package[]]@(
+    [Package]@{ Name = 'alpha'; Installer = 'custom'; CustomInstallScript = { }; CustomUninstallScript = { Set-Content (Join-Path '$TestDrive' 'alpha.removed') 'x' } }
+    [Package]@{ Name = 'bravo'; Installer = 'custom'; CustomInstallScript = { }; CustomUninstallScript = { Set-Content (Join-Path '$TestDrive' 'bravo.removed') 'x' } }
+)
+Invoke-PackageInstall -Packages `$Packages -Bundle 'ConfirmBundle'
+"@
+        Set-Content (Join-Path $script:bucket 'ConfirmBundle.json') '{ "version": "1.0", "url": "https://example.invalid/x", "installer": { "script": "ConfirmBundle.ps1" } }'
+        $script:child = Join-Path $TestDrive 'child.ps1'
+        Set-Content $script:child @"
+param([string]`$Confirm)
+Import-Module '$($script:moduleManifest -replace "'", "''")' -Force
+`$extra = @{}
+if (`$Confirm) { `$extra.Confirm = `$Confirm -eq 'yes' }
+Uninstall-Package ConfirmBundle -BucketPath '$($script:bucket)' -SkipCompletion @extra |
+    ForEach-Object { "ROW `$(`$_.Name) `$(`$_.Status) `$(`$_.Reason)" }
+"@
+        $script:uninstall = {
+            param([string]$Confirm, [string[]]$Answers)
+            Remove-Item (Join-Path $TestDrive '*.removed')
+            $pwsh = (Get-Process -Id $PID).Path
+            $output = $Answers | & $pwsh -NoProfile -File $script:child -Confirm $Confirm 2>&1 | Out-String
+            [pscustomobject]@{
+                Output  = $output
+                Rows    = @([regex]::Matches($output, '(?m)^ROW (.*?)\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+                Removed = @((Get-ChildItem $TestDrive -Filter '*.removed').BaseName | Sort-Object)
+            }
+        }
+    }
+
+    It 'asks once for each package, and leaves the one that is declined' {
+        # The last package goes first.
+        $r = & $script:uninstall -Confirm 'yes' -Answers 'N', 'Y'
+        $r.Rows | Should -Be 'alpha Uninstalled', 'bravo Skipped Not confirmed.' -Because $r.Output
+        $r.Removed | Should -Be 'alpha'
+        [regex]::Matches($r.Output, 'Yes to All').Count | Should -Be 2 -Because 'the steps inside an uninstall must not ask again'
+    }
+
+    It 'does not ask without -Confirm' {
+        $r = & $script:uninstall -Confirm '' -Answers @()
+        $r.Removed | Should -Be 'alpha', 'bravo' -Because $r.Output
+        $r.Output | Should -Not -Match 'Yes to All'
+    }
+}

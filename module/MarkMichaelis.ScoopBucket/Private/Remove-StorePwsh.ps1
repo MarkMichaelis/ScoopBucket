@@ -94,12 +94,12 @@ function Remove-StorePwshPathEntry {
         [Parameter(Mandatory)][ValidateSet('Machine', 'User')][string]$Scope
     )
     try {
-        $current = [Environment]::GetEnvironmentVariable('Path', $Scope)
+        $current = Get-PersistedPath -Scope $Scope
         if (-not $current) { return }
         $cleaned = Remove-StorePwshFromPathString -PathValue $current
         if ($cleaned -ne $current -and
             $PSCmdlet.ShouldProcess("$Scope PATH", 'Remove sealed WindowsApps PowerShell entry')) {
-            [Environment]::SetEnvironmentVariable('Path', $cleaned, $Scope)
+            Set-PersistedPath -Scope $Scope -Value $cleaned
         }
     } catch {
         Write-Warning "Remove-StorePwshPathEntry: could not scrub $Scope PATH ($($_.Exception.Message))."

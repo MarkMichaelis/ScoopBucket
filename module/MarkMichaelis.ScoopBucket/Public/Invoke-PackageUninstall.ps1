@@ -122,6 +122,18 @@ function Invoke-PackageUninstall {
         $PSCmdlet.WriteError($errRec)
     }
 
+    # -Confirm asks about each package before the first one is removed. After
+    # that the preference is off, or each small step of an uninstall would ask
+    # again (#737).
+    $declined = [System.Collections.Generic.HashSet[object]]::new()
+    if (-not $isWhatIf) {
+        foreach ($pkg in $filtered) {
+            if (-not $pkg -or ($pkg.CISkip -and $isCi)) { continue }
+            if (-not $PSCmdlet.ShouldProcess($pkg.Name, "Uninstall ($($pkg.Installer))")) { $null = $declined.Add($pkg) }
+        }
+        $ConfirmPreference = 'None'
+    }
+
     foreach ($pkg in $filtered) {
         # Validate per package (non-throwing) so a malformed declaration
         # fails just this one teardown and the batch continues — same
@@ -137,6 +149,11 @@ function Invoke-PackageUninstall {
             $reason = "CISkip: $($pkg.CISkip)"
             Write-UpdateStatus -Activity 'Uninstall-Package' "[skip] $($pkg.Name) -- $reason"
             & $addState $pkg 'Skipped' $reason $null
+            continue
+        }
+
+        if ($declined.Contains($pkg)) {
+            & $addState $pkg 'Skipped' 'Not confirmed.' $null
             continue
         }
 

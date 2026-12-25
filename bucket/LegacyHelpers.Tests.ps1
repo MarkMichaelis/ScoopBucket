@@ -131,3 +131,41 @@ Describe 'Install-BucketApp' -Tag 'Light', 'Module' {
         Should -Not -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-LocalManifest
     }
 }
+
+Describe 'The scoop wrapper: install' -Tag 'Light', 'Module' {
+    BeforeAll {
+        # A scoop folder in which this bucket has two apps, one in a subfolder.
+        $script:root = Join-Path $TestDrive 'scoop'
+        $bucket = Join-Path $script:root 'buckets/MarkMichaelis/bucket'
+        $null = New-Item (Join-Path $bucket 'os') -ItemType Directory -Force
+        Set-Content (Join-Path $bucket 'Ours.json') '{}'
+        Set-Content (Join-Path $bucket 'os/Nested.json') '{}'
+    }
+    BeforeEach {
+        $script:ran = $null
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopRoot { $script:root }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand { $script:ran = $ArgumentList -join ' ' }
+    }
+
+    It 'runs "<Expected>" for "<Given>" (#737)' -ForEach @(
+        @{ Given = 'install Ours'; Expected = 'install MarkMichaelis/Ours' }
+        @{ Given = 'install ours'; Expected = 'install MarkMichaelis/ours' }
+        @{ Given = 'install -g Nested'; Expected = 'install -g MarkMichaelis/Nested' }
+        @{ Given = 'install git Ours'; Expected = 'install git MarkMichaelis/Ours' }
+        @{ Given = 'install Ours@1.2'; Expected = 'install MarkMichaelis/Ours@1.2' }
+        @{ Given = 'install git'; Expected = 'install git' }
+        @{ Given = 'install extras/Ours'; Expected = 'install extras/Ours' }
+        @{ Given = 'install C:\apps\Ours.json'; Expected = 'install C:\apps\Ours.json' }
+        @{ Given = 'uninstall Ours'; Expected = 'uninstall Ours' }
+    ) {
+        $words = -split $Given
+        scoop @words
+        $script:ran | Should -BeExactly $Expected
+    }
+
+    It 'passes the name on unchanged when scoop is not found' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopRoot { }
+        scoop install Ours
+        $script:ran | Should -BeExactly 'install Ours'
+    }
+}

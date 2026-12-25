@@ -216,18 +216,17 @@ function scoop {
 
     switch ($cmd) {
         'install' {
-            # Make $script:UserBucket the priority.
-            $null, $bucket, $null = parse_app $arg1
-            if (-not $bucket) {
-                scoop search $arg1 -PSCustomObject | Where-Object {
-                    $_.name -match "^$args$"
-                } | Where-Object {
-                    $_.Bucket -eq $script:UserBucket
-                } | ForEach-Object {
-                    $index = [array]::indexof($localArgs, $_.name)
-                    $localArgs[$index] = "$script:UserBucket/$arg1"
-                }
-            }
+            # Make $script:UserBucket the priority: scoop itself takes the
+            # first bucket that has the app. The manifest file answers this
+            # without a search of every bucket.
+            $scoopRoot = Resolve-ScoopRoot
+            $userBucketPath = if ($scoopRoot) { Join-Path $scoopRoot 'buckets' $script:UserBucket 'bucket' }
+            $localArgs = @(foreach ($arg in $localArgs) {
+                    $appName = $arg -replace '@[^@]*$'
+                    if ($appName -and $appName -notlike '-*' -and (Resolve-BucketManifestPath -Name $appName -BucketPath $userBucketPath)) {
+                        "$script:UserBucket/$arg"
+                    } else { $arg }
+                })
             # Out of process (#451). This wrapper is exported and SHADOWS the
             # real scoop command for every session that imports the module, so
             # an interactive `scoop install <bundle>` lands here too -- and an
@@ -302,74 +301,6 @@ function Import-ChocolateyModule {
         # such PackageManagement provider, and nothing here uses it (#593).
     } else {
         throw 'Chocolatey is not installed'
-    }
-}
-
-function Install-WebDownloadOfZip {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$PackageName,
-        [Parameter(Mandatory)][Alias('Uri')][string]$url,
-        $UnzipLocation = "$env:ChocolateyInstall\lib\$PackageName"
-    )
-
-    Import-ChocolateyModule
-
-    $originalChocolateyAllowEmptyChecksums = $env:ChocolateyAllowEmptyChecksums
-    $originalChocolateyAllowEmptyChecksumsSecure = $env:ChocolateyAllowEmptyChecksumsSecure
-    try {
-        if (-not (Test-Path variable:\helpersPath)) {
-            $setHelpersPath = $true
-            $global:helpersPath = $env:ChocolateyInstall
-        }
-        $env:ChocolateyAllowEmptyChecksums = 'true'
-        $env:ChocolateyAllowEmptyChecksumsSecure = 'true'
-        Install-ChocolateyZipPackage -packageName $PackageName -url $url -unzipLocation $UnzipLocation -specificFolder ''
-        Get-ChildItem $UnzipLocation *.exe | ForEach-Object { Install-BinFile -name TrayIt -path $_.FullName }
-    } finally {
-        if ($setHelpersPath) {
-            Remove-Item variable:\global:helpersPath
-        }
-        $env:ChocolateyAllowEmptyChecksums = $originalChocolateyAllowEmptyChecksums
-        $env:ChocolateyAllowEmptyChecksumsSecure = $originalChocolateyAllowEmptyChecksumsSecure
-    }
-}
-
-function Install-WebDownload {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][Alias('Uri')][string]$url,
-        [Parameter(Mandatory)][string]$PackageName,
-        [Parameter(ParameterSetName = 'CommandLine')][string]$arguments = $null,
-        [Parameter(ParameterSetName = 'ScriptBlock')][ScriptBlock]$postDownloadScriptBlock,
-        [Parameter(ParameterSetName = 'UnattendedSilentSwitchFinder',
-            HelpMessage = 'Lookup the unattended silent switch for the setup program.')][switch]$ussf,
-        [string]$installFileName = [System.Management.Automation.WildcardPattern]::Escape((Split-Path $url -Leaf)),
-        [switch]$forceDownload
-    )
-
-    $tempPath = Get-TempPath
-
-    if ([IO.Path]::GetExtension($installFileName) -eq '.zip') {
-        Install-WebDownloadOfZip -Uri $url -packageName $PackageName
-    } else {
-        $installFileName = Join-Path $tempPath $installFileName
-
-        if ($forceDownload -or ($installFileName -eq 'Setup.exe') -or -not (Test-Path $installFileName)) {
-            Invoke-WebRequest $url -OutFile $installFileName
-        }
-
-        if ($ussf) {
-            ussf $installFileName
-        } else {
-            if ([string]::IsNullOrWhiteSpace($PsCmdlet.ParameterSetName) -or ($PsCmdlet.ParameterSetName -eq 'CommandLine')) {
-                $postDownloadScriptBlock = [ScriptBlock] {
-                    $process = Start-Process $installFileName $arguments -PassThru -wait
-                    return $process.ExitCode
-                }
-            }
-        }
-        Write-Output (Invoke-Command $postDownloadScriptBlock)
     }
 }
 
