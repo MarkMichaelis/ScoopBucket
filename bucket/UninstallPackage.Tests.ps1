@@ -581,3 +581,65 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'CompTestBundle'
         $output | Should -Not -Match '\[uninstall\] \[winget\] Owner \(Test\.Owner\)'
     }
 }
+
+Describe 'Uninstall-Package -Confirm (#737)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        # The question needs a host that can ask, so a child process runs the
+        # command and reads the answers from its standard input.
+        $script:bucket = Join-Path $TestDrive 'bucket'
+        $null = New-Item $script:bucket -ItemType Directory
+        Set-Content (Join-Path $script:bucket 'ConfirmBundle.ps1') @"
+Import-Module '$($script:moduleManifest -replace "'", "''")'
+`$Packages = [Package[]]@(
+    [Package]@{ Name = 'alpha'; Installer = 'custom'; CustomInstallScript = { }; CustomUninstallScript = { Set-Content (Join-Path '$TestDrive' 'alpha.removed') 'x' } }
+    [Package]@{ Name = 'bravo'; Installer = 'custom'; CustomInstallScript = { }; CustomUninstallScript = { Set-Content (Join-Path '$TestDrive' 'bravo.removed') 'x' } }
+)
+Invoke-PackageInstall -Packages `$Packages -Bundle 'ConfirmBundle'
+"@
+        Set-Content (Join-Path $script:bucket 'ConfirmBundle.json') '{ "version": "1.0", "url": "https://example.invalid/x", "installer": { "script": "ConfirmBundle.ps1" } }'
+        $script:child = Join-Path $TestDrive 'child.ps1'
+        Set-Content $script:child @"
+param([string]`$Confirm)
+Import-Module '$($script:moduleManifest -replace "'", "''")' -Force
+`$extra = @{}
+if (`$Confirm -eq 'preference') { `$global:ConfirmPreference = 'Low' } elseif (`$Confirm) { `$extra.Confirm = `$Confirm -eq 'yes' }
+Uninstall-Package ConfirmBundle -BucketPath '$($script:bucket)' -SkipCompletion @extra |
+    ForEach-Object { "ROW `$(`$_.Name) `$(`$_.Status) `$(`$_.Reason)" }
+"UNREAD `$([Console]::In.ReadLine())"
+"@
+        $script:uninstall = {
+            param([string]$Confirm, [string[]]$Answers)
+            Remove-Item (Join-Path $TestDrive '*.removed')
+            # Windows does not write the questions to redirected output. So the
+            # line after the answers tells how many were asked: one question too
+            # many reads it.
+            $pwsh = (Get-Process -Id $PID).Path
+            $output = $Answers + 'end of answers' | & $pwsh -NoProfile -File $script:child -Confirm $Confirm 2>&1 | Out-String
+            [pscustomobject]@{
+                Output  = $output
+                Rows    = @([regex]::Matches($output, '(?m)^ROW (.*?)\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+                Removed = @((Get-ChildItem $TestDrive -Filter '*.removed').BaseName | Sort-Object)
+            }
+        }
+    }
+
+    It 'asks once for each package, and leaves the one that is declined (<Confirm>)' -ForEach @(
+        @{ Confirm = 'yes' }
+        @{ Confirm = 'preference' }
+    ) {
+        # The last package goes first.
+        $r = & $script:uninstall -Confirm $Confirm -Answers 'N', 'Y'
+        $r.Rows | Should -Be 'alpha Uninstalled', 'bravo Skipped Not confirmed.' -Because $r.Output
+        $r.Removed | Should -Be 'alpha'
+        $r.Output | Should -Match '(?m)^UNREAD end of answers' -Because 'the steps inside an uninstall must not ask again'
+    }
+
+    It 'does not ask without -Confirm, or with -Confirm:$false' -ForEach @(
+        @{ Confirm = '' }
+        @{ Confirm = 'no' }
+    ) {
+        $r = & $script:uninstall -Confirm $Confirm -Answers @()
+        $r.Removed | Should -Be 'alpha', 'bravo' -Because $r.Output
+        $r.Output | Should -Match '(?m)^UNREAD end of answers' -Because 'nothing may be asked'
+    }
+}

@@ -51,8 +51,6 @@
         'Get-LocalBucket',
         'Get-InstallArgs',
         'Get-Program',
-        'Install-WebDownload',
-        'Install-WebDownloadOfZip',
         'Install-LocalManifest',
         'Install-BucketApp',
         'Register-CliCompletion',

@@ -36,6 +36,11 @@ function Uninstall-Package {
     .PARAMETER SkipCompletion
         Don't touch the profile at all (overrides -KeepCompletion).
 
+    .PARAMETER Confirm
+        Ask about each package. The questions for a bundle come before the
+        first package of that bundle is removed. A package that is not
+        confirmed is Skipped.
+
     .PARAMETER BucketPath
         Override the auto-detected bucket directory.
 
@@ -54,6 +59,11 @@ function Uninstall-Package {
         [switch]$SkipCompletion,
         [string]$BucketPath
     )
+
+    # The driver asks, once per package. Here -Confirm (or a low
+    # $ConfirmPreference) would only make the steps that find the package ask (#737).
+    $ask = $ConfirmPreference -in 'Low', 'Medium'
+    $ConfirmPreference = 'None'
 
     $bundleArgs = @{}
     if ($BucketPath) { $bundleArgs['BucketPath'] = $BucketPath }
@@ -164,7 +174,7 @@ function Uninstall-Package {
         try {
             Invoke-PackageUninstall -Packages $pkgObjects -Bundle $entry.Bundle `
                 -Name @($entry.Names) -DryRun:$DryRun -KeepCompletion:$KeepCompletion -SkipCompletion:$SkipCompletion `
-                -ErrorAction Continue
+                -ErrorAction Continue -Confirm:$ask
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {
@@ -183,7 +193,7 @@ function Uninstall-Package {
         try {
             Invoke-PackageUninstall -Packages $pkgObjects -Bundle $b.Bundle `
                 -DryRun:$DryRun -KeepCompletion:$KeepCompletion -SkipCompletion:$SkipCompletion `
-                -ErrorAction Continue
+                -ErrorAction Continue -Confirm:$ask
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {
