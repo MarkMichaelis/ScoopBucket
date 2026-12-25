@@ -1230,10 +1230,12 @@ if ($passedWinget.Count -gt 0) {
         if (-not $pkgId) { continue }
         Test-Verification -Name "winget-installed:$($r.Name)" `
             -Description "Winget package '$($r.Name)' ($pkgId) should appear in 'winget list'" `
-            -Test ([scriptblock]::Create(@"
-                `$output = cmd /c 'winget list --id $pkgId --accept-source-agreements --disable-interactivity 2>&1'
-                `$output -match [regex]::Escape('$pkgId')
-"@))
+            -Test {
+                # Without a scope, winget leaves out an app package that Windows
+                # holds for all users, such as Windows Terminal. (#730)
+                (Test-WingetInstalled -PackageId $pkgId -Scope machine) -or
+                (Test-WingetInstalled -PackageId $pkgId -Scope user)
+            }
     }
 }
 

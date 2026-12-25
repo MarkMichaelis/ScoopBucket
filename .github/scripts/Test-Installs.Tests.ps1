@@ -903,6 +903,10 @@ Describe 'CISkipPackages recurring-failure skip list' {
         $script:SkipList.ContainsKey('Warp.Warp') | Should -BeFalse
     }
 
+    It 'skips Tailscale, whose service does not start in a container (#730)' {
+        $script:SkipList['Tailscale.Tailscale'] | Should -Match 'service'
+    }
+
     It 'does not skip-list the removed Todoist CLI (Sachaos.Todoist delisted from winget, #326)' {
         $script:SkipList.ContainsKey('Sachaos.Todoist') | Should -BeFalse
     }

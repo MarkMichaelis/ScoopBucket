@@ -459,6 +459,10 @@ Describe 'Validate Package Installs' -Tag 'Light' {
                 Should -Match '"archiveExtractionMethod": "tar"'
         }
 
+        It 'keeps an installer from closing the runner (#730)' {
+            $workflow | Should -Match '(?s)DisableAutomaticApplicationShutdown 1.+?name: Run install validation'
+        }
+
         It 'gives the fallback every command that the Light suite mocks (#730)' {
             $fallback = Get-Content (Join-Path $repoRoot '.github\workflows\fallback-ci.yml') -Raw
             $fallback | Should -Match 'community\.chocolatey\.org/install\.ps1'

@@ -176,6 +176,16 @@ jobs:
           winget install --id Microsoft.VCRedist.2015+.x64 --exact --accept-source-agreements --accept-package-agreements --disable-interactivity --silent
           exit $LASTEXITCODE
 
+      # An installer may close every program that uses the files it replaces. The
+      # one of PowerShell closed the runner, which uses the same .NET files.
+      - name: Keep installers from closing the runner
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy DisableAutomaticApplicationShutdown 1 -Type DWord
+
       - name: Bootstrap Chocolatey
         timeout-minutes: 5
         shell: pwsh
