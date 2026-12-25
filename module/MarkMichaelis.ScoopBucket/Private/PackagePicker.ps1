@@ -1269,8 +1269,10 @@ function Format-PickerScreen {
             $moving = if (@($plan.MoveIds).Count -gt 0) { "   $(@($plan.MoveIds).Count) to move" } else { '' }
             # With both counts there is less room for the hint in 80 columns.
             if ($moving -or $removing) { $hint = $hint -replace '^ +', '  ' -replace 'add everything not installed', 'add missing' }
-            & $add ("{0} new   {1} upgrades   {2} needed{3}{4}{5}" -f `
-                    @($plan.New).Count, @($plan.Upgrade).Count, @($plan.Required).Count, $moving, $removing, $hint) 'White'
+            $counts = '{0} new   {1} upgrades   {2} needed{3}{4}' -f @($plan.New).Count, @($plan.Upgrade).Count, @($plan.Required).Count, $moving, $removing
+            # No hint rather than half of one.
+            if (($counts + $hint).Length -gt $Width) { $hint = '' }
+            & $add ($counts + $hint) 'White'
         }
         $detail = '? details  Esc cancel'
         if ($State.ShowDetails -and $rows.Count -gt 0) {

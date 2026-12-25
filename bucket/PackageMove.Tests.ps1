@@ -194,6 +194,50 @@ Describe 'Moving an app (#727)' -Tag 'Light', 'Module' {
         }
     }
 
+    It 'still installs an app that is a companion of what it needs' {
+        # Bitwarden CLI: it needs Bitwarden, which brings it along.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-PackageInstall {
+            foreach ($n in @($Name) + $(if ($Name -contains 'desktop') { 'Zoom' })) {
+                if ($Skip -contains $n) { continue }
+                $global:moveTest.Log.Add("install $n")
+                $there = $n -eq 'Zoom' -and $global:moveTest.Old
+                if ($n -eq 'Zoom' -and -not $there) { $global:moveTest.New = $true }
+                [PackageResult]@{ Operation = 'Install'; Status = $(if ($there) { 'AlreadyInstalled' } else { 'Installed' }); Name = $n }
+            }
+        }
+        $zoom = [Package]@{ Name = 'Zoom'; Installer = 'scoop'; Id = 'extras/zoom'; DependsOn = @('desktop') }
+        $desktop = [Package]@{ Name = 'desktop'; Installer = 'winget'; Id = 'T.Desktop'; Companions = @('Zoom') }
+        $rows = @(& $script:M { param($p) Invoke-PackageMove -Packages $p -Bundle 'B' -Name 'Zoom' } @($zoom, $desktop))
+        $global:moveTest.Log | Should -Be 'install desktop', 'uninstall old-Zoom', 'install Zoom'
+        $rows.Name | Should -Be 'desktop', 'Zoom'
+        $rows.Status | Should -Be 'Installed', 'Installed'
+    }
+
+    It 'installs a moved app that the list skips as a companion' {
+        # Everything CLI: the list skips it for Everything, and moves it.
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-PackageInstall {
+            foreach ($n in $Name) {
+                if ($Skip -contains $n) { continue }
+                $global:moveTest.New = $true
+                [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = $n }
+            }
+        }
+        $rows = @(& $script:M { param($p) Invoke-PackageMove -Packages @($p) -Bundle 'B' -Name 'Zoom' -Skip 'Zoom', 'other' } $script:Zoom)
+        $rows.Status | Should -Be 'Installed'
+        $rows.Reason | Should -Match '^Moved from '
+    }
+
+    It 'says so when the new copy is beside an old one of the same key' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-UninstallEntryRow {
+            @{ Name = 'Foxit PDF Reader'; Id = 'ARP\User\X64\F'; ProductCode = 'F'; Installed = '1.0'; Folder = 'C:\Users\me\F' }
+            if ($global:moveTest.New) { @{ Name = 'Foxit PDF Reader'; Id = 'ARP\Machine\X64\F'; ProductCode = 'F'; Installed = '2.0'; Folder = 'C:\F' } }
+        }
+        $row = & $script:move $script:Foxit
+        $row.Status | Should -Be 'Failed'
+        $row.Reason | Should -Match 'still lists the old one too: .*cannot tell them apart'
+        $global:moveTest.Log | Should -Be 'install Foxit PDF Reader' -Because 'that key names both copies'
+    }
+
     It 'leaves the old copy when installing over it fails' {
         $global:moveTest.InstallFails = $true
         $row = & $script:move $script:Foxit
@@ -274,7 +318,7 @@ Describe 'Moving an app (#727)' -Tag 'Light', 'Module' {
             [Package]@{ Name = 'mine'; Installer = 'winget'; Id = 'a'; Scope = 'user' }
             [Package]@{ Name = 'all'; Installer = 'winget'; Id = 'b' }
         }
-        $entry = { param($n, $m) [pscustomobject]@{ BundlePath = 'x'; Bundle = 'B'; Name = $n; Skip = @(); Machine = $m } }
+        $entry = { param($n, $m) [pscustomobject]@{ BundlePath = 'x'; Bundle = 'B'; Name = $n; Skip = @($n); Machine = $m } }
         $split = & $script:M { param($e) Split-MovePlanByElevation -Entry $e } @((& $entry 'mine' $false), (& $entry 'all' $false), (& $entry 'mine' $true))
         $split.User.Labels | Should -Be 'mine'
         $split.Admin.Labels | Should -Be 'all', 'mine'
@@ -424,6 +468,12 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'Main'
             $rows = & $script:M { param($s) Get-PickerRows -State $s } $script:state
             $script:state.Cursor = [array]::IndexOf(@($rows.Node.Name), $on)
             @(Get-Screen | Where-Object { $_ -match ' new   ' })[0] | Should -Not -Match '~\s*$' -Because $on
+        }
+        # Every step of a group's Space, not only the first (#727).
+        $script:state.Cursor = 0
+        foreach ($step in 1..4) {
+            & $script:M { param($s) Invoke-PickerKey -State $s -Key ([ConsoleKeyInfo]::new(' ', 'Spacebar', $false, $false, $false)) } $script:state | Out-Null
+            @(Get-Screen | Where-Object { $_ -match ' new   ' })[0] | Should -Not -Match '~\s*$' -Because "step $step"
         }
         $notes = & $script:M { param($s) $m = $s.Detail['scoop|extras/foreign'].Move; foreach ($i in 'winget', 'scoop') { $s.Leaves['scoop|extras/foreign'].Package.Installer = $i; Get-PickerMoveNote -State $s -Identity 'scoop|extras/foreign' } } $script:state
         & $script:M { param($s) $s.Leaves['scoop|extras/foreign'].Package.Installer = 'scoop' } $script:state
