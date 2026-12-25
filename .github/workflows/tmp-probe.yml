@@ -22,22 +22,34 @@ jobs:
       - name: Diagnose
         shell: pwsh
         run: |
-          $log = "$env:TEMP\WinGet\defaultState"
-          function Try-Install($id, $label) {
-            Remove-Item "$log\*" -Force -ErrorAction Ignore
-            winget install --id $id --scope machine --accept-package-agreements --accept-source-agreements --disable-interactivity --silent --verbose-logs | Out-Null
-            "RESULT $label $id exit $LASTEXITCODE"
-            if ($LASTEXITCODE) { Get-ChildItem $log -Filter *.log | Get-Content | Select-Object -Last 45 | ForEach-Object { "LOG $_" } }
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          public static class Ro {
+            [DllImport("combase.dll")] static extern int RoInitialize(int t);
+            [DllImport("combase.dll", CharSet=CharSet.Unicode)] static extern int WindowsCreateString(string s, int n, out IntPtr h);
+            [DllImport("combase.dll")] static extern int RoGetActivationFactory(IntPtr h, ref Guid iid, out IntPtr f);
+            public static int Test(string name) {
+              RoInitialize(1); IntPtr h, f; WindowsCreateString(name, name.Length, out h);
+              Guid g = new Guid("00000000-0000-0000-C000-000000000046");
+              return RoGetActivationFactory(h, ref g, out f);
+            }
           }
-          Get-Service DoSvc -ErrorAction Ignore | Format-Table | Out-String
-          Try-Install jqlang.jq default
-          $settings = "$env:LOCALAPPDATA\Microsoft\WinGet\Settings\defaultState\settings.json"
-          New-Item -ItemType Directory (Split-Path $settings) -Force | Out-Null
-          '{ "network": { "downloader": "wininet" } }' | Set-Content $settings
-          Try-Install jqlang.jq wininet
-          Try-Install 7zip.7zip wininet
-          Try-Install Notepad++.Notepad++ wininet
-          Try-Install OpenJS.NodeJS.LTS wininet
-          Try-Install Google.Chrome wininet
-          Get-Command jq -ErrorAction Ignore | Out-String
+          '@
+          $dir = 'C:\Program Files\winget-portable'
+          foreach ($f in 'WindowsPackageManager.dll', 'winget.exe') {
+            $b = [IO.File]::ReadAllBytes("$dir\$f")
+            $names = foreach ($o in 0, 1) {
+              [regex]::Matches([Text.Encoding]::Unicode.GetString($b, $o, $b.Length - $o - (($b.Length - $o) % 2)), '(?:Windows|Microsoft)\.[A-Z][A-Za-z]+(?:\.[A-Za-z]+)+').Value
+            }
+            $names | Sort-Object -Unique | ForEach-Object { "CLASS $f $_ 0x{0:X8}" -f [Ro]::Test($_) }
+          }
+          foreach ($d in 'Windows.Globalization.dll', 'globinputhost.dll', 'Windows.Web.Http.dll', 'Windows.Web.dll', 'Windows.Storage.ApplicationData.dll', 'AppXDeploymentClient.dll', 'urlmon.dll', 'dosvc.dll', 'windows.applicationmodel.store.dll') {
+            "DLL $d $(Test-Path "$env:SystemRoot\System32\$d")"
+          }
+          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId' | Where-Object PSChildName -Match 'Globalization' | ForEach-Object { "REG $($_.PSChildName) $($_.GetValue('DllPath'))" }
+          winget show --id jqlang.jq --accept-source-agreements --disable-interactivity | Out-Null
+          "RESULT show $LASTEXITCODE"
+          winget download --id jqlang.jq -d C:\dl --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Null
+          "RESULT download $LASTEXITCODE"
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion') | Select-Object ProductName, InstallationType, CurrentBuild, UBR | Format-List | Out-String
           exit 0
