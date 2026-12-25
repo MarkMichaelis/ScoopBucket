@@ -368,9 +368,10 @@ does not accept a restored repository, create an empty `.git\refs` folder in it.
 These are left out:
 
 - what a tool can make again: `node_modules`, `.vs`, Python environments, and
-  build and test output, such as `bin`, `obj`, `dist`, `publish`, `TestResults`
-  and coverage reports. Committed files are safe in `.git`: after a restore,
-  `git restore .` brings back a committed `dist` folder;
+  build and test output, such as `bin`, `obj`, `dist`, `TestResults` and
+  coverage reports. Committed files are safe in `.git`: after a restore,
+  `git restore -- dist` brings back a committed `dist` folder. Do not run
+  `git restore .`, which discards your uncommitted work;
 - agent worktrees (`.worktrees`, `.claude\worktrees`): their commits are in the
   `.git` folder, but uncommitted files in them have no backup;
 - files that can hold a live sign-in: web recordings (`*.har`,
