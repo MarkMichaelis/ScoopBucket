@@ -152,7 +152,10 @@ function Invoke-ElevatedBucketRefresh {
     # spelled out because the elevated process does not load this module.
     $run = "& $(& $q $entry)"
     $quiet = "try { if ((`$($run config show_update_log *>&1) | Out-String) -match 'is not set') { `$null = $run config show_update_log false *>&1 } } catch { }"
-    $command = "`$env:SCOOP = $(& $q (Resolve-ScoopRoot)); $quiet; `$global:LASTEXITCODE = 1; $run update$tee; exit `$LASTEXITCODE"
+    # So is the trust for clones that another account owns, for the same reason.
+    $trust = "$(foreach ($f in 'Test-ScoopCloneOwnerIsAdmin', 'Add-ScoopCloneTrust') { "function $f {$((Get-Command $f).Definition)}`n" })" +
+        "Add-ScoopCloneTrust -Path $(@(Get-ScoopUpdateClone | ForEach-Object { & $q $_ }) -join ', ')"
+    $command = "`$env:SCOOP = $(& $q (Resolve-ScoopRoot)); $quiet; $trust; `$global:LASTEXITCODE = 1; $run update$tee; exit `$LASTEXITCODE"
     $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
     $exit = Invoke-ElevatedProcess -Context $Context -EncodedCommand $encoded -UseSudo:$useSudo
     $tail = ''
@@ -186,6 +189,15 @@ function Get-ScoopBucketClones {
     } catch {
         Write-Verbose "Get-ScoopBucketClones: $($_.Exception.Message)"
     }
+}
+
+function Get-ScoopUpdateClone {
+    # Every clone `scoop update` pulls: Scoop itself, then the buckets.
+    [OutputType([string])]
+    param()
+    $root = try { Resolve-ScoopRoot } catch { return }
+    Join-Path $root 'apps\scoop\current'
+    Get-ScoopBucketClones
 }
 
 function Invoke-BucketRefresh {
