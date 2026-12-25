@@ -167,6 +167,15 @@ jobs:
         shell: pwsh
         run: ./scripts/runner/Install-Winget.ps1
 
+      # GitHub's image has this runtime. Warp installs for one user, and winget
+      # finds no installer of the runtime for one user.
+      - name: Install the Visual C++ runtime
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          winget install --id Microsoft.VCRedist.2015+.x64 --exact --accept-source-agreements --accept-package-agreements --disable-interactivity --silent
+          exit $LASTEXITCODE
+
       - name: Bootstrap Chocolatey
         timeout-minutes: 5
         shell: pwsh
