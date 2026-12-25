@@ -1,122 +1,78 @@
 <#
 .SYNOPSIS
-    Locate a CLI binary on disk by short-name when it is not on $env:PATH.
+    Finds programs on disk that are not on $env:PATH. Dot-source it.
 
 .DESCRIPTION
-    Phase 1.5 helper for issue #47 (a Phase-1.5 follow-up to #45). When
-    Get-PackageCommands.ps1 finds an expected CLI is not reachable via
-    Get-Command, it calls this helper to determine whether the binary
-    exists somewhere on the machine — distinguishing "not installed" from
-    "installed but PATH/shim missing".
+    When Get-PackageCommands.ps1 finds that an expected CLI is not reachable via
+    Get-Command, it uses these functions to tell "not installed" from "installed
+    but PATH/shim missing" (#47).
 
-    Default search roots (existence-checked):
-
-        - $env:ProgramFiles
-        - ${env:ProgramFiles(x86)}
-        - $env:LOCALAPPDATA\Programs
-        - $env:LOCALAPPDATA\Microsoft\WinGet\Packages
-        - $env:USERPROFILE\scoop\apps
-        - $env:ProgramData\scoop\apps
-        - $env:ChocolateyInstall\bin (if $env:ChocolateyInstall is set)
-
-    Plus the per-machine and per-user "App Paths" registry keys
-    (HKLM/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\<name>.exe).
-
-.PARAMETER Name
-    The CLI short-name (without extension), e.g. 'bw', 'gh', 'rg'.
-
-.PARAMETER SearchRoots
-    Optional override list of directories to search (recursively). When
-    omitted, the defaults above are used.
-
-.PARAMETER All
-    If set, return every match found. Default returns the first match.
-
-.OUTPUTS
-    [pscustomobject] @{ Name=<short-name>; Path=<full path>; FoundIn=<root that matched> }
-    Returns nothing when no match is found.
+    The disk is read once, into an index. Reading it again for every missing
+    command took about half a minute each time and used up the job (#182, #578).
 #>
-[CmdletBinding()]
-param(
-    [Parameter(Mandatory)][string] $Name,
-    [string[]] $SearchRoots,
-    [int] $MaxDepth = 6,
-    [switch] $All
-)
-
-Set-StrictMode -Version 3.0
-$ErrorActionPreference = 'Stop'
 
 function Get-DefaultSearchRoots {
     $roots = @(
-        $env:ProgramFiles,
-        ${env:ProgramFiles(x86)},
-        (Join-Path $env:LOCALAPPDATA 'Programs'),
-        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'),
-        (Join-Path $env:USERPROFILE 'scoop\apps'),
+        $env:ProgramFiles
+        ${env:ProgramFiles(x86)}
+        (Join-Path $env:LOCALAPPDATA 'Programs')
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages')
+        (Join-Path $env:USERPROFILE 'scoop\apps')
         (Join-Path $env:ProgramData 'scoop\apps')
     )
-    if ($env:ChocolateyInstall) {
-        $roots += (Join-Path $env:ChocolateyInstall 'bin')
-    }
+    if ($env:ChocolateyInstall) { $roots += Join-Path $env:ChocolateyInstall 'bin' }
     $roots | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 }
 
-function Get-AppPathsHit {
-    param([string] $ShortName)
-    $exe   = "$ShortName.exe"
-    $paths = @(
-        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$exe",
-        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\$exe",
-        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$exe"
-    )
-    foreach ($p in $paths) {
-        try {
-            $key = Get-Item -LiteralPath $p -ErrorAction Stop
-            $default = $key.GetValue('')
-            if ($default -and (Test-Path -LiteralPath $default)) {
-                [pscustomobject]@{
-                    Name    = $ShortName
-                    Path    = [string]$default
-                    FoundIn = $p
-                }
+function New-BinaryIndex {
+    <#
+    .SYNOPSIS
+        Maps the short name of each program under the folders to its full path.
+        The first folder wins, and within it an .exe wins over a script.
+    #>
+    param([string[]]$SearchRoots = (Get-DefaultSearchRoots))
+
+    $options = [IO.EnumerationOptions]@{
+        RecurseSubdirectories = $true
+        MaxRecursionDepth     = 6
+        IgnoreInaccessible    = $true
+        AttributesToSkip      = 'None'
+    }
+    $rank  = @{ '.exe' = 0; '.cmd' = 1; '.bat' = 2; '.ps1' = 3 }
+    $index = @{}
+    foreach ($root in $SearchRoots) {
+        $inRoot = @{}
+        foreach ($file in [IO.Directory]::EnumerateFiles($root, '*', $options)) {
+            $extension = [IO.Path]::GetExtension($file)
+            if (-not $rank.ContainsKey($extension)) { continue }
+            $name = [IO.Path]::GetFileNameWithoutExtension($file)
+            if (-not $inRoot.ContainsKey($name) -or
+                $rank[$extension] -lt $rank[[IO.Path]::GetExtension($inRoot[$name])]) {
+                $inRoot[$name] = $file
             }
-        } catch { }
-    }
-}
-
-if (-not $SearchRoots -or $SearchRoots.Count -eq 0) {
-    $SearchRoots = Get-DefaultSearchRoots
-}
-
-$candidates = @("$Name.exe", "$Name.cmd", "$Name.bat", "$Name.ps1")
-$hits       = [System.Collections.Generic.List[object]]::new()
-
-# Registry App Paths first — fastest, most authoritative for installed apps.
-foreach ($r in (Get-AppPathsHit -ShortName $Name)) {
-    $hits.Add($r) | Out-Null
-    if (-not $All) { return $r }
-}
-
-foreach ($root in $SearchRoots) {
-    if (-not (Test-Path -LiteralPath $root)) { continue }
-    try {
-        $found = Get-ChildItem -LiteralPath $root -Recurse -Depth $MaxDepth -File `
-            -Include $candidates -ErrorAction Ignore -Force |
-            Select-Object -First $(if ($All) { 100 } else { 1 })
-    } catch {
-        continue
-    }
-    foreach ($f in $found) {
-        $rec = [pscustomobject]@{
-            Name    = $Name
-            Path    = $f.FullName
-            FoundIn = $root
         }
-        $hits.Add($rec) | Out-Null
-        if (-not $All) { return $rec }
+        foreach ($name in $inRoot.Keys) {
+            if (-not $index.ContainsKey($name)) { $index[$name] = $inRoot[$name] }
+        }
     }
+    return $index
 }
 
-if ($All) { return $hits.ToArray() }
-return $null
+function Find-PackageBinary {
+    <#
+    .SYNOPSIS
+        Returns the full path of a program by its short name (such as 'bw'), or
+        nothing. Asks the "App Paths" registry keys first, then the index.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][hashtable]$Index
+    )
+    foreach ($key in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE') {
+        $path = "$key\Microsoft\Windows\CurrentVersion\App Paths\$Name.exe"
+        $item = Get-Item -LiteralPath $path -ErrorAction Ignore
+        $target = if ($item) { [string]$item.GetValue('') }
+        if ($target -and (Test-Path -LiteralPath $target)) { return $target }
+    }
+    return $Index[$Name]
+}

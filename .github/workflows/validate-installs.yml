@@ -6,8 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  issues: write
-  contents: write
+  contents: read
 
 jobs:
   verify-versions:
@@ -18,6 +17,8 @@ jobs:
     concurrency:
       group: verify-versions-${{ github.ref }}
       cancel-in-progress: false
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -44,11 +45,32 @@ jobs:
             Write-Host "::warning::Auto-corrected missing manifest version bump on main: $triggered -> $current. Install the opt-in pre-push hook (git config core.hooksPath .githooks) to have this happen locally."
           }
 
+      # One job per large bundle and one for all the others, so that each has a
+      # disk and a clock of its own (#578). A new bundle is included by itself.
+      - name: Divide the bundles into jobs
+        id: plan
+        shell: pwsh
+        run: |
+          . ./.github/scripts/InstallPlan.ps1
+          Import-Module ./module/MarkMichaelis.ScoopBucket/MarkMichaelis.ScoopBucket.psd1
+          $jobs = Get-InstallJobs -Bundle (Get-Package -BucketPath (Resolve-Path ./bucket)).Bundle
+          $jobs | Format-Table -AutoSize | Out-String | Write-Host
+          "jobs=$(ConvertTo-Json @($jobs) -Compress)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
   validate-installs:
-    name: Install & Validate Packages
+    name: Install & Validate Packages (${{ matrix.name }})
     needs: verify-versions
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.verify-versions.outputs.jobs) }}
+    # A newer push replaces the installs of an older one. This is per job and not
+    # for the workflow, because verify-versions must not stop halfway.
+    concurrency:
+      group: validate-installs-${{ github.ref }}-${{ matrix.name }}
+      cancel-in-progress: true
 
     steps:
       - name: Checkout repository
@@ -128,6 +150,8 @@ jobs:
 
       - name: Run install validation
         id: test
+        # The script stops by itself well before this; see InstallPlan.ps1.
+        timeout-minutes: 85
         shell: pwsh
         run: |
           Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -138,10 +162,15 @@ jobs:
           # end-of-job so no state leaks anyway. -Cleanup is a dev-box
           # convenience for running Test-Installs.ps1 locally — see README
           # "Heavy validate-installs — local cleanup" for details.
-          & "${{ github.workspace }}\.github\scripts\Test-Installs.ps1"
+          Start-Transcript -Path (Join-Path $env:ARTIFACT_DIR 'install-log.txt')
+          try {
+            & "${{ github.workspace }}\.github\scripts\Test-Installs.ps1" -Bundle ('${{ matrix.bundles }}' -split ',')
+          } finally {
+            Stop-Transcript
+          }
 
       - name: Apply post-install hooks (PATH/shim sidecars)
-        if: always()
+        if: ${{ !cancelled() }}
         continue-on-error: true
         shell: pwsh
         run: |
@@ -149,20 +178,18 @@ jobs:
           & "${{ github.workspace }}\.github\scripts\Invoke-PostInstallHooks.ps1"
 
       - name: CLI availability discovery (#45 Phase 2, non-failing)
-        if: always()
+        if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          # Get-PackageCommands.ps1 now self-writes via Save-Artifact to
-          # $env:TEMP\ScoopBucket\cli-availability\latest.json (plus
-          # rotating timestamped snapshots).
-          & "${{ github.workspace }}\.github\scripts\Get-PackageCommands.ps1" -Quiet | Out-Null
-          # Run the Pester scaffold (also non-failing).
+          # The test runs Get-PackageCommands.ps1, which writes its results to
+          # $env:TEMP\ScoopBucket\cli-availability\latest.json.
           Invoke-Pester -Path "${{ github.workspace }}\bucket\PackageCommands.Tests.ps1" -Tag Heavy -Output Detailed -PassThru | Out-Null
 
       - name: CLI availability — write step summary
-        if: always()
+        if: ${{ !cancelled() }}
         continue-on-error: true
         shell: pwsh
         run: |
@@ -198,7 +225,7 @@ jobs:
           $sb.ToString() | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: CLI availability — pinned contract (enforcing)
-        if: always()
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -210,7 +237,7 @@ jobs:
           Write-Host "Pinned CLI contract held: $($result.PassedCount)/$($result.TotalCount) checks passed."
 
       - name: CLI completion — per-bundle native registration (pinned)
-        if: always()
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -222,7 +249,7 @@ jobs:
           Write-Host "Per-bundle completion contract intact: $($result.PassedCount)/$($result.TotalCount) checks passed."
 
       - name: CLI completion — bundle entry-point + idempotency
-        if: always()
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -234,7 +261,7 @@ jobs:
           Write-Host "CLI completion bundle tests passed: $($result.PassedCount)/$($result.TotalCount)."
 
       - name: CLI completion — native command output (behavioural)
-        if: always()
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -250,12 +277,43 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: cli-availability
+          name: cli-availability-${{ matrix.name }}
+          overwrite: true
           path: ${{ env.ARTIFACT_DIR }}/cli-availability/latest.json
           retention-days: 30
 
-      - name: Ensure issue labels exist
+      - name: Upload results artifact
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-validation-results-${{ matrix.name }}
+          overwrite: true
+          path: |
+            ${{ env.ARTIFACT_DIR }}/test-results/latest.json
+            ${{ env.ARTIFACT_DIR }}/install-log.txt
+          retention-days: 30
+
+  # One job files the issues, so that the install jobs do not file the same issue
+  # at the same time, and do not hold a token that can write.
+  report-failures:
+    name: File issues for failures
+    needs: validate-installs
+    if: ${{ !cancelled() && needs.validate-installs.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Get the results of all jobs
+        # No artifact at all is a failure of the workflow, and is filed as one.
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: install-validation-results-*
+          path: results
+
+      - name: Ensure issue labels exist
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -265,16 +323,24 @@ jobs:
           gh label create "verification-failure" --description "Automated: post-install verification failed" --color "e4e669" --force
 
       - name: File issues for failures
-        if: always() && steps.test.outputs.has_failures == 'true'
+        id: file
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $results = Get-Content (Join-Path $env:ARTIFACT_DIR 'test-results\latest.json') | ConvertFrom-Json
-          $failures = $results | Where-Object { $_.Status -eq 'fail' }
+          # Every job checks a few common things, so the same failure can come
+          # from several jobs.
+          $failures = @(Get-ChildItem results -Recurse -Filter latest.json -ErrorAction Ignore |
+            ForEach-Object { Get-Content $_ -Raw | ConvertFrom-Json } |
+            Where-Object Status -eq 'fail' |
+            Sort-Object Name, InstallerType -Unique)
+          "count=$($failures.Count)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           $runUrl = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
           foreach ($pkg in $failures) {
+            # An issue body holds 65536 characters; the end of the output says most.
+            $errorOutput = "$($pkg.ErrorOutput)"
+            if ($errorOutput.Length -gt 20000) { $errorOutput = '...' + $errorOutput.Substring($errorOutput.Length - 20000) }
             $title = "[CI] Install failure: $($pkg.Name) ($($pkg.InstallerType))"
 
             # Check for existing open issue to avoid duplicates
@@ -289,10 +355,11 @@ jobs:
           **Exit Code:** ``$($pkg.ExitCode)``
           **Error:**
           ``````
-          $($pkg.ErrorOutput)
+          $errorOutput
           ``````
           "@
-              gh issue comment $existing.Split("`n")[0].Trim() --body $commentBody
+              $commentBody | Set-Content body.md
+              gh issue comment $existing.Split("`n")[0].Trim() --body-file body.md
               continue
             }
 
@@ -310,7 +377,7 @@ jobs:
 
           ### Error Output
           ``````
-          $($pkg.ErrorOutput)
+          $errorOutput
           ``````
 
           ### Command Attempted
@@ -323,11 +390,12 @@ jobs:
           "@
 
             Write-Host "Creating issue for: $($pkg.Name)"
-            gh issue create --title $title --body $body --label "install-failure" --label "automated"
+            $body | Set-Content body.md
+            gh issue create --title $title --body-file body.md --label "install-failure" --label "automated"
           }
 
       - name: File issue for workflow-level failure
-        if: (failure() || cancelled()) && steps.test.outputs.has_failures != 'true'
+        if: steps.file.outputs.count == '0'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -344,14 +412,17 @@ jobs:
           The workflow failed again in [run]($runUrl).
           Commit: ``${{ github.sha }}``
           "@
-            gh issue comment $existing.Split("`n")[0].Trim() --body $commentBody
+            $commentBody | Set-Content body.md
+            gh issue comment $existing.Split("`n")[0].Trim() --body-file body.md
           } else {
             $body = @"
           ## Workflow-Level Failure
 
-          The **validate-installs** workflow failed before individual package results could be recorded.
-          This typically means a prerequisite tool (scoop, choco, git, etc.) was not available or a
-          setup step crashed.
+          The **validate-installs** workflow failed, but no package failed to install. Possible causes:
+
+          - The installs stopped early, because the time budget ran out or the disk was nearly full.
+          - A check after the installs failed, such as a pinned command that is missing.
+          - A setup step crashed, or a tool (scoop, choco, git) was not available.
 
           | Field | Value |
           |---|---|
@@ -365,13 +436,6 @@ jobs:
           ---
           *This issue was automatically created by the CI validation workflow.*
           "@
-            gh issue create --title $title --body $body --label "install-failure" --label "automated"
+            $body | Set-Content body.md
+            gh issue create --title $title --body-file body.md --label "install-failure" --label "automated"
           }
-
-      - name: Upload results artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: install-validation-results
-          path: ${{ env.ARTIFACT_DIR }}/test-results/latest.json
-          retention-days: 30

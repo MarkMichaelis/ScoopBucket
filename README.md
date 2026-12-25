@@ -890,9 +890,9 @@ See #45 for the tracking issue. Rolling out in three phases:
   local diagnostic runs never accumulate in the working tree).
 - **Phase 2 — CI integration.** A Pester `Heavy`-tagged test
   (`bucket\PackageCommands.Tests.ps1`) runs the discovery script after
-  the validate-installs job, uploads
+  the installs of each validate-installs job, uploads
   `$env:TEMP\ScoopBucket\cli-availability\latest.json` as the
-  `cli-availability` workflow artifact, and posts a Markdown summary
+  `cli-availability-<job>` workflow artifact, and posts a Markdown summary
   to `GITHUB_STEP_SUMMARY`. The test does **not** fail the build at
   this phase — it only reports.
 - **Phase 3 — Enforcement.** The test asserts availability for an
@@ -1291,6 +1291,30 @@ still say "up to date" until master catches up — Scoop compares the
 canonical URL's content, not your working tree. Re-running
 `Install-LocalManifest` is the right way to iterate; `scoop update` is
 not.
+
+### Heavy validate-installs — how the work is divided
+
+`validate-installs.yml` runs one job per large bundle and one job, `Others`, for
+all the rest, so that each has a disk and a clock of its own.
+`.github/scripts/InstallPlan.ps1` holds the rules:
+
+- **A new bundle needs no change.** It goes into `Others`. To give a bundle a job
+  of its own, add it to `$OwnJobBundles`.
+- **Each package is installed once.** If several bundles list it, the first one by
+  name that installs it owns it. A bundle listed inside another bundle is not
+  installed there.
+- **Some packages are not installed.** The summary of the job gives the reason:
+  off by default, a `CISkip`, a Store app, or an installer type that the check
+  cannot run (`custom`, `dotnetTool`).
+- **A job stops by itself** when its time budget is used up or the disk is nearly
+  full. The remaining packages are listed as *not reached* and the job fails.
+- **The checks after the installs** look only at the packages of their own job.
+
+To install the packages of one bundle, for example on a test machine:
+
+```powershell
+& .github\scripts\Test-Installs.ps1 -Bundle GitTools
+```
 
 ### Heavy validate-installs — local cleanup (`-Cleanup`)
 
