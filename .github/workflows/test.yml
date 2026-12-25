@@ -90,7 +90,7 @@ jobs:
           if (-not (Get-Command scoop -ErrorAction Ignore)) {
             $env:SCOOP = "$env:ProgramData\scoop"
             [Environment]::SetEnvironmentVariable('SCOOP', $env:SCOOP, 'Machine')
-            Invoke-Expression "& {$(Invoke-RestMethod get.scoop.sh)} -RunAsAdmin"
+            Invoke-Expression "& {$(Invoke-RestMethod https://get.scoop.sh -MaximumRetryCount 6 -RetryIntervalSec 15)} -RunAsAdmin"
           }
           # Ensure scoop shims are on PATH for this and all subsequent steps
           $scoopShims = Join-Path $env:ProgramData 'scoop\shims'
@@ -181,7 +181,7 @@ jobs:
           if (-not (Get-Command scoop -ErrorAction Ignore)) {
             $env:SCOOP = "$env:ProgramData\scoop"
             [Environment]::SetEnvironmentVariable('SCOOP', $env:SCOOP, 'Machine')
-            Invoke-Expression "& {$(Invoke-RestMethod get.scoop.sh)} -RunAsAdmin"
+            Invoke-Expression "& {$(Invoke-RestMethod https://get.scoop.sh -MaximumRetryCount 6 -RetryIntervalSec 15)} -RunAsAdmin"
           }
           # Ensure scoop shims are on PATH for this and all subsequent steps
           $scoopShims = Join-Path $env:ProgramData 'scoop\shims'
