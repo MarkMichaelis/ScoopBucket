@@ -5,8 +5,9 @@ function Read-ProfileText {
         writes the whole file back. A missing file is an empty text.
 
     .DESCRIPTION
-        Throws when the file has no BOM and is not UTF-8, such as one that
-        Windows PowerShell saved in the ANSI code page. Reading it as UTF-8
+        Throws when the file holds bytes that are not valid in its encoding,
+        such as one that Windows PowerShell saved in the ANSI code page.
+        Without a BOM, the encoding is UTF-8. Reading it as UTF-8
         anyway turns each accented letter into a replacement character, and
         writing it back would make that loss permanent.
     #>
@@ -14,16 +15,23 @@ function Read-ProfileText {
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][string]$Path)
 
-    # Strict: an invalid byte throws. A BOM in the file selects its encoding.
-    $encoding = [Text.UTF8Encoding]::new($false, $true)
+    $encoding = [Text.UTF8Encoding]::new($false)
     if (-not (Test-Path -LiteralPath $Path)) { return [pscustomobject]@{ Text = ''; Encoding = $encoding } }
+    # A BOM in the file selects its encoding.
     $reader = [IO.StreamReader]::new($Path, $encoding, $true)
     try {
-        $text = $reader.ReadToEnd()
+        $null = $reader.Peek()
         $encoding = $reader.CurrentEncoding
-    } catch [Text.DecoderFallbackException] {
-        throw "$Path is not UTF-8 text, so it was left unchanged. Save it as UTF-8 and run this again."
     } finally { $reader.Dispose() }
+    # Decode strictly here, because the reader does not when it finds a BOM.
+    $strict = [Text.Encoding]::GetEncoding($encoding.CodePage, [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback)
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $start = $encoding.GetPreamble().Length
+    try {
+        $text = $strict.GetString($bytes, $start, $bytes.Length - $start)
+    } catch [Text.DecoderFallbackException] {
+        throw "$Path is not $($encoding.WebName.ToUpperInvariant()) text, so it was left unchanged. Save it as UTF-8 and run this again."
+    }
     [pscustomobject]@{ Text = $text; Encoding = $encoding }
 }
 

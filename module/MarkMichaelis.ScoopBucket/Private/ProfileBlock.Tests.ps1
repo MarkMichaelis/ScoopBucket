@@ -1,9 +1,9 @@
 #requires -Version 7.0
 #requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
-# Every writer of a PowerShell profile reads the whole file, changes its own
-# block and writes the file back. The rest of the profile is the owner's, so
-# it must come back unchanged (#734).
+# These writers read the whole PowerShell profile, change their own block and
+# write the file back. The rest of the text is the owner's, so none of it may
+# get lost (#734).
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\MarkMichaelis.ScoopBucket.psd1') -Force
@@ -56,6 +56,15 @@ Describe 'Set-ProfileBlock' -Tag 'Light', 'Module' {
 }
 
 Describe 'A profile that is not UTF-8 text' -Tag 'Light', 'Module' {
+    It 'is refused when it starts with a UTF-8 BOM too' {
+        $path = Join-Path $TestDrive 'bom.ps1'
+        [byte[]]$before = 0xEF, 0xBB, 0xBF + $script:ansiBytes
+        [IO.File]::WriteAllBytes($path, $before)
+
+        { & $script:module { param($p) Set-ProfileBlock -ProfilePath $p -Name 'Demo' -Body 'one' } $path } | Should -Throw '*not UTF-8*'
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($path)) | Should -BeExactly ([Convert]::ToHexString($before))
+    }
+
     It '<Writer> refuses it, and leaves every byte as it was' -ForEach @(
         @{ Writer = 'Set-ProfileBlock'; Write = { param($p) Set-ProfileBlock -ProfilePath $p -Name 'Demo' -Body 'one' } }
         @{ Writer = 'Register-PackageCompletion'; Write = { param($p) Register-PackageCompletion -Cli 'newtool' -PreCapturedNative "'x'" -ProfilePath $p -SidecarDirectory (Split-Path $p) } }

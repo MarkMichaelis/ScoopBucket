@@ -85,9 +85,8 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
             # `scoop` wrapper; the mutating `scoop uninstall` goes out of
             # process via Invoke-ScoopCommand (#451).
             Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
-                if ($args[0] -eq 'list') { return [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
+                if ($args[0] -eq 'list' -and -not $script:captured) { return [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
                 $global:LASTEXITCODE = 0
-                return ''
             }
             Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
                 $script:captured = $ArgumentList
@@ -115,6 +114,27 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
             $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' })
             $r.State  | Should -Be 'Failed'
             $r.Reason | Should -Match 'admin rights'
+        }
+
+        It 'returns Failed when scoop exits 0 but the app is still installed (#520)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop { [pscustomobject]@{ Name = '7zip'; Version = '24.0' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
+                $global:LASTEXITCODE = 0
+                'ERROR The following instances of "7zip" are still running. Close them and try again.'
+            }
+            $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' })
+            $r.State  | Should -Be 'Failed'
+            $r.Reason | Should -Match 'still installed'
+        }
+
+        It 'returns Uninstalled when only the copy in the other scope is left' {
+            $script:copies = 2
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
+                1..$script:copies | ForEach-Object { [pscustomobject]@{ Name = '7zip'; Version = '24.0' } }
+            }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand { $script:copies = 1; $global:LASTEXITCODE = 0 }
+            $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' })
+            $r.State | Should -Be 'Uninstalled'
         }
 
         It 'returns NotInstalled when scoop list has no row' {
