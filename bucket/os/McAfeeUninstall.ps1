@@ -13,14 +13,18 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 #endregion MarkMichaelis.ScoopBucket bundle module import
 
 Function Uninstall-McAfeeApplications {
+    [CmdletBinding()]
+    param()
     Get-Program 'McAfee*' | ForEach-Object {
+        $program = $_
         try {
-            Write-Host "Uninstalling $($_.Name)..."
-            $UninstallCmd = $_.UninstallString
-            # String up to and including the .exe
-            $UninstallExecutible = $UninstallCmd.substring(0, $UninstallCmd.IndexOf(".exe") + 4 )
-            # Any parts after the .exe		
-            $UninstallArguments = $UninstallCmd.substring($UninstallCmd.IndexOf(".exe") + 4 )
+            Write-Host "Uninstalling $($program.Name)..."
+            # The program, with or without quotes around it, then its arguments.
+            if ($program.UninstallString -notmatch '^\s*(?:"(?<file>[^"]+)"|(?<file>.+?\.exe))\s*(?<arguments>.*)$') {
+                throw "it has no uninstall command"
+            }
+            $UninstallExecutible = $Matches.file
+            $UninstallArguments = $Matches.arguments
             $parms = @{
                 "FilePath" = "$UninstallExecutible";
                 "Wait"     = $true;
@@ -32,7 +36,7 @@ Function Uninstall-McAfeeApplications {
             Start-Process @parms
         }
         catch {
-            Write-Error "Error occurred: $_"
+            Write-Error "Could not uninstall $($program.Name): $_"
         }
     }
 }

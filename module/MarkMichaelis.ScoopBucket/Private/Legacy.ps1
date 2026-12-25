@@ -123,7 +123,8 @@ function Test-ChocolateyPackageInstalled {
 
     $local = @(Get-ChocoLocalOnlyArgument)
     $installed = choco list $PackageName @local --no-progress | Where-Object {
-        $_ -match "$PackageName\s.*"
+        # The whole id: `choco list git` also lists posh-git.
+        $_ -match "^$([regex]::Escape($PackageName))\s+\d"
     }
     Write-Output (@($installed).Count -gt 0)
 }
@@ -133,11 +134,7 @@ function Test-ScoopPackageInstalled {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PackageName)
 
-    $scoopOutput = scoop export $PackageName
-    $installed = $scoopOutput | Where-Object {
-        $_ -match "\s*$PackageName\s.*"
-    }
-    Write-Output (@($installed).Count -gt 0)
+    Write-Output (@(Get-ScoopInstalledAppName -AppName $PackageName).Count -gt 0)
 }
 
 function choco {
@@ -576,10 +573,13 @@ function Update-LocalManifestInstallMetadata {
                     $canonicalPrefix = "https://raw.githubusercontent.com/$BucketName/ScoopBucket/main/bucket"
                     $manifestJson.url = @(
                         $manifestJson.url | ForEach-Object {
-                            # Strip any file:// or local path prefix and rebuild against canonical master URL.
-                            $leaf = [System.IO.Path]::GetFileName(([Uri]$_).LocalPath)
-                            if (-not $leaf) { $leaf = [System.IO.Path]::GetFileName($_) }
-                            "$canonicalPrefix/$leaf"
+                            # Only this bucket's own files were rewritten to a local
+                            # path; a download from another site stays as it is.
+                            if ($_ -match '^https?://') { return $_ }
+                            $local = ([Uri]::UnescapeDataString($_)) -replace '\\', '/'
+                            # Keep the category folder: bucket/os/<file>.
+                            $relative = if ($local -match '^.*/bucket/(.+)$') { $Matches[1] } else { ($local -split '/')[-1] }
+                            "$canonicalPrefix/$relative"
                         }
                     )
                     $manifestJson | ConvertTo-Json -Depth 20 |
@@ -684,15 +684,7 @@ function Read-CompletionProfileContent {
     [OutputType([string])]
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
-    if (Test-Path $Path) {
-        # Get-Content -Raw returns $null for an empty file; coalesce so
-        # callers can pass the result straight to [regex]::IsMatch
-        # without "Value cannot be null" exceptions.
-        $raw = Get-Content -Path $Path -Raw -Encoding UTF8
-        if ($null -eq $raw) { return '' }
-        return $raw
-    }
-    return ''
+    return (Read-ProfileText -Path $Path).Text
 }
 
 function Set-CompletionProfileBlock {

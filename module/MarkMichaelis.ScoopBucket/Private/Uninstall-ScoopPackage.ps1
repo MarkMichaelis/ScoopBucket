@@ -46,8 +46,15 @@ function Uninstall-ScoopPackage {
     Write-Host "  scoop $($uninstallArgs -join ' ')"
     # Out of process: a manifest's uninstaller.script re-imports this module
     # with -Force. See Invoke-ScoopCommand and #451.
-    Invoke-ScoopCommand @uninstallArgs
+    $out = @(Invoke-ScoopCommand @uninstallArgs *>&1 | ForEach-Object { [string]$_ })
     $exit = $LASTEXITCODE
+    $out | Out-Host
+    # scoop exits 0 when it refuses to remove a global app without admin
+    # rights, so the exit code alone would report a removal that did not
+    # happen (#520).
+    if ($out -match 'need admin rights') {
+        return @{ State = 'Failed'; Reason = "scoop needs admin rights to uninstall $appName. Run this again from an elevated PowerShell." }
+    }
     if ($exit -eq 0) {
         return @{ State = 'Uninstalled'; Reason = $null }
     }
