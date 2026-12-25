@@ -73,7 +73,7 @@ jobs:
           $env:SCOOP = "$env:ProgramData\scoop"
           [Environment]::SetEnvironmentVariable('SCOOP', $env:SCOOP, 'Machine')
           "SCOOP=$env:SCOOP" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Invoke-Expression "& {$(Invoke-RestMethod get.scoop.sh)} -RunAsAdmin"
+          Invoke-Expression "& {$(Invoke-RestMethod https://get.scoop.sh -MaximumRetryCount 6 -RetryIntervalSec 15)} -RunAsAdmin"
           $scoopShims = Join-Path $env:SCOOP 'shims'
           $env:Path = "$scoopShims;$env:Path"
           $scoopShims | Out-File -FilePath $env:GITHUB_PATH -Append
