@@ -1,0 +1,31 @@
+name: Live Services
+
+# Checks that the outside services the bucket uses still answer: download
+# addresses, git repositories, the PowerShell Gallery and the DbxProvider
+# release. Not a pull request check, because an outage elsewhere must not
+# block a merge.
+on:
+  schedule:
+    - cron: '23 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Live services (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run the live tests
+        shell: pwsh
+        env:
+          # Lifts GitHub's limit for anonymous API calls.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./bucket/Invoke-Tests.ps1 -Pattern LiveServices -Tag Live
