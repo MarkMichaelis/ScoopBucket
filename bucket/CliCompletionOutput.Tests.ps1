@@ -25,10 +25,16 @@
 Describe 'CliCompletion native command output' -Tag 'Heavy','CompletionOutput' {
 
     It '<Cli> native command produces a usable PowerShell completion script' -ForEach @(
-        @{ Cli = 'gh'; Command = { gh completion -s powershell 2>$null } }
-        @{ Cli = 'rg'; Command = { rg --generate complete-powershell 2>$null } }
+        @{ Cli = 'gh'; PackageId = 'GitHub.cli'; Command = { gh completion -s powershell 2>$null } }
+        @{ Cli = 'rg'; PackageId = 'BurntSushi.ripgrep.MSVC'; Command = { rg --generate complete-powershell 2>$null } }
     ) {
-        param($Cli, $Command)
+        param($Cli, $PackageId, $Command)
+
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) '.github\scripts\InstallPlan.ps1')
+        if (-not (Test-InThisJob -PackageId $PackageId)) {
+            Set-ItResult -Skipped -Because "another job installs $PackageId."
+            return
+        }
 
         if (-not (Get-Command $Cli -ErrorAction SilentlyContinue)) {
             Set-ItResult -Skipped -Because "$Cli is not on PATH in this environment."

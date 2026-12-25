@@ -23,6 +23,17 @@
 Describe 'CLI availability — pinned contract' -Tag 'Heavy','CliAvailability' {
 
     BeforeAll {
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) '.github\scripts\InstallPlan.ps1')
+
+        # Each job installs only some of the packages (#578). Another job judges
+        # the rest; InstallValidation.Tests.ps1 checks that one does.
+        function Skip-UnlessInThisJob {
+            param([string]$PackageId)
+            if (-not (Test-InThisJob -PackageId $PackageId)) {
+                Set-ItResult -Skipped -Because "another job installs $PackageId"
+            }
+        }
+
         # Refresh PATH from registry so newly-installed shims/dirs are visible
         # in this Pester process, mirroring Invoke-PostInstallHooks.ps1.
         $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -42,21 +53,22 @@ Describe 'CLI availability — pinned contract' -Tag 'Heavy','CliAvailability' {
     # -------------------------------------------------------------------------
     Context 'PATH-refresh-fixed CLIs (PR #63)' {
         It 'resolves <Cli>' -ForEach @(
-            @{ Cli = 'bw';       Package = 'Bitwarden.CLI' }
-            @{ Cli = 'rg';       Package = 'BurntSushi.ripgrep.MSVC (winget, #465)' }
-            @{ Cli = 'calibre';  Package = 'calibre.calibre' }
-            @{ Cli = 'sox';      Package = 'ChrisBagwell.SoX' }
-            @{ Cli = 'copilot';  Package = 'GitHub.Copilot' }
-            @{ Cli = 'gcloud';   Package = 'Google.CloudSDK' }
-            @{ Cli = 'fzf';      Package = 'junegunn.fzf' }
-            @{ Cli = 'code';     Package = 'Microsoft.VisualStudioCode' }
-            @{ Cli = 'bat';      Package = 'sharkdp.bat' }
-            @{ Cli = 'es';       Package = 'voidtools.Everything.Cli' }
-            @{ Cli = 'bcompare'; Package = 'extras/beyondcompare' }
+            @{ Cli = 'bw';       PackageId = 'Bitwarden.CLI' }
+            @{ Cli = 'rg';       PackageId = 'BurntSushi.ripgrep.MSVC' }
+            @{ Cli = 'calibre';  PackageId = 'calibre.calibre' }
+            @{ Cli = 'sox';      PackageId = 'ChrisBagwell.SoX' }
+            @{ Cli = 'copilot';  PackageId = 'GitHub.Copilot' }
+            @{ Cli = 'gcloud';   PackageId = 'Google.CloudSDK' }
+            @{ Cli = 'fzf';      PackageId = 'junegunn.fzf' }
+            @{ Cli = 'code';     PackageId = 'Microsoft.VisualStudioCode' }
+            @{ Cli = 'bat';      PackageId = 'sharkdp.bat' }
+            @{ Cli = 'es';       PackageId = 'voidtools.Everything.Cli' }
+            @{ Cli = 'bcompare'; PackageId = 'extras/beyondcompare' }
         ) {
-            param($Cli, $Package)
+            param($Cli, $PackageId)
+            Skip-UnlessInThisJob -PackageId $PackageId
             $cmd = Get-Command $Cli -ErrorAction SilentlyContinue
-            $cmd | Should -Not -BeNullOrEmpty -Because "expected '$Cli' (from $Package) to be on PATH"
+            $cmd | Should -Not -BeNullOrEmpty -Because "expected '$Cli' (from $PackageId) to be on PATH"
         }
     }
 
@@ -65,11 +77,14 @@ Describe 'CLI availability — pinned contract' -Tag 'Heavy','CliAvailability' {
     # -------------------------------------------------------------------------
     Context 'Post-install-hook CLIs (PR #64)' {
         It 'resolves ffmpeg (scoop install ffmpeg now actually runs in CI)' {
+            Skip-UnlessInThisJob -PackageId 'main/ffmpeg'
             $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
             $cmd | Should -Not -BeNullOrEmpty
         }
 
         It 'resolves devenv (shim created by Invoke-PostInstallHooks.ps1 via vswhere)' {
+            # The runner image has Visual Studio; no job installs it.
+            Skip-UnlessInThisJob -PackageId 'MarkMichaelis/VisualStudio2026Enterprise'
             $cmd = Get-Command devenv -ErrorAction SilentlyContinue
             $cmd | Should -Not -BeNullOrEmpty
         }
@@ -82,6 +97,7 @@ Describe 'CLI availability — pinned contract' -Tag 'Heavy','CliAvailability' {
     # -------------------------------------------------------------------------
     Context 'Sysinternals suite (install dir on Machine PATH)' {
         It 'resolves <_>' -ForEach @('procexp','procmon','psexec','handle','pslist') {
+            Skip-UnlessInThisJob -PackageId 'extras/sysinternals'
             $cmd = Get-Command $_ -ErrorAction SilentlyContinue
             $cmd | Should -Not -BeNullOrEmpty -Because "extras/sysinternals install dir must be on Machine PATH"
         }
@@ -97,11 +113,13 @@ Describe 'CLI availability — pinned contract' -Tag 'Heavy','CliAvailability' {
     # -------------------------------------------------------------------------
     Context 'BeyondCompare three-binary surface (PR #64)' {
         It 'resolves bcompare -> BCompare.exe (main app)' {
+            Skip-UnlessInThisJob -PackageId 'extras/beyondcompare'
             $cmd = Get-Command bcompare -ErrorAction SilentlyContinue
             $cmd | Should -Not -BeNullOrEmpty
         }
 
         It 'resolves bcomp and targets BComp.com (console-waiting variant)' {
+            Skip-UnlessInThisJob -PackageId 'extras/beyondcompare'
             $cmd = Get-Command bcomp -ErrorAction SilentlyContinue
             $cmd | Should -Not -BeNullOrEmpty
             # Resolve through the shim to its ultimate target.  Scoop shims are
@@ -120,6 +138,7 @@ Describe 'CLI availability — pinned contract' -Tag 'Heavy','CliAvailability' {
         }
 
         It 'resolves bcomp.exe by explicit extension (BC install dir on PATH)' {
+            Skip-UnlessInThisJob -PackageId 'extras/beyondcompare'
             $cmd = Get-Command bcomp.exe -ErrorAction SilentlyContinue
             $cmd | Should -Not -BeNullOrEmpty
         }

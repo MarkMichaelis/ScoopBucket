@@ -27,47 +27,25 @@
 
 .PARAMETER LedgerPath
     Override the ledger file location.  Mainly for tests.
+
+.PARAMETER Bundle
+    Install only the packages of these bundles, for example -Bundle AIAgents.
+    A package that other bundles list too is installed only by the bundle that
+    owns it. An unknown name is an error. Default: all bundles.
 #>
 
 [CmdletBinding()]
 param(
     [switch]$Cleanup,
-    [string]$LedgerPath
+    [string]$LedgerPath,
+    [string[]]$Bundle
 )
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'  # Speed up web requests
 
-# ============================================================================
-# CI Skip List — packages that cannot install on a headless Windows Server
-# ============================================================================
-# Key = PackageId (winget) or package name (choco).  These are marked 'untested'
-# instead of 'fail' so the build stays green while still documenting coverage gaps.
-#
-# Reasons a package ends up here:
-#   - winget "No applicable installer found" — only user-scope MSIX/APPX available
-#   - Chocolatey package delisted / no longer in the community repo
-#   - Requires GUI session, license activation, or interactive prompts
-#   - winget resolves a machine-context MSIX — winget finds AND hash-verifies an
-#     applicable installer, but provisioning needs runFullTrust on an interactive
-#     desktop with sideloading, so headless runners return
-#     APPINSTALLER_CLI_ERROR_INSTALL_SYSTEM_NOT_SUPPORTED (-1978334957). See #85, #465.
-
-$script:CISkipPackages = @{
-    # winget: user-scope-only MSIX apps (no machine-scope MSI/EXE installer)
-    'Pushbullet.Pushbullet'         = 'User-scope MSIX only — no machine installer; no msstore/scoop/choco alternative (#8)'
-    # winget: GUI app requiring VCRedist + an interactive/desktop session
-    'Warp.Warp'                     = 'GUI terminal; pulls a VCRedist dependency and expects a desktop session — installer returns -1/0xFFFFFFFF on the headless Server runner (persistently flaky). Revisit if upstream ships a headless-clean installer (#322)'
-    # choco: delisted or CI-incompatible
-    'Office365ProPlus'              = 'Requires GUI session and license activation (exit 17004)'
-    # scoop: wraps a user-scope winget nullsoft app not yet validated headless
-    'MarkMichaelis/Gemini'          = 'Wraps winget Google.GeminiDesktop, a user-scope nullsoft installer (#534) not yet validated on a headless Server runner. It replaced the browser-watch installer that needed an interactive Download click (#25, #26). Drop this skip, together with the AIAgents Gemini CISkip, once a validate-installs run proves it installs headless.'
-    # winget: machine-scope MSIX, same provisioning shape as Claude Desktop (#85) --
-    # runFullTrust requires an interactive desktop with sideloading enabled;
-    # fails headless Server runners with APPINSTALLER_CLI_ERROR_INSTALL_SYSTEM_NOT_SUPPORTED
-    'Notion.Notion'                 = 'Machine-scope winget install resolves an MSIX (unscoped default is nullsoft/per-user); same #85 shape as Claude Desktop on a headless runner (#465). Do NOT "fix" this with Scope=user -- that silently changes the installed artifact to the per-user nullsoft build; see the Notion Notes in bucket/ClientBasePackages.ps1'
-    'Microsoft.Teams'               = 'MSIX-only client (no EXE fallback available via Scope=user); same #85 shape as Claude Desktop on a headless runner (#465)'
-}
+# What to install, what to skip and why, and when to stop.
+. (Join-Path $PSScriptRoot 'InstallPlan.ps1')
 
 # ============================================================================
 # Results Tracking
@@ -82,7 +60,7 @@ function Add-Result {
         [string]$InstallerType,
         [string]$SourceScript,
         [string]$Command,
-        [ValidateSet('pass','fail','untested')]
+        [ValidateSet('pass','fail','untested','not-reached')]
         [string]$Status,
         [int]$ExitCode = 0,
         [string]$ErrorOutput = ''
@@ -96,8 +74,13 @@ function Add-Result {
         Status        = $Status
         ExitCode      = $ExitCode
         ErrorOutput   = $ErrorOutput
+        # Filled in by the install loop.
+        StartedAt     = $null
+        Minutes       = $null
+        FreeGBBefore  = $null
+        FreeGBAfter   = $null
     })
-    $icon = switch ($Status) { 'pass' { '✅' } 'fail' { '❌' } 'untested' { '⏭️' } }
+    $icon = switch ($Status) { 'pass' { '✅' } 'fail' { '❌' } 'untested' { '⏭️' } 'not-reached' { '⏹️' } }
     Write-Host "$icon [$InstallerType] $Name - $Status $(if ($ExitCode -ne 0) { "(exit $ExitCode)" })"
     # Surface captured installer stdout/stderr for failures so post-mortem
     # doesn't require a special re-run to learn the real cause.  Wrapped in a
@@ -307,10 +290,9 @@ function Test-PSModuleInstalled {
 # ============================================================================
 
 # Per-package timeout (seconds) to prevent one hung install from consuming the
-# entire CI budget.  Scoop gets a longer window because Visual Studio installs
-# are legitimately large.
+# entire CI budget.  On a timeout the whole process tree is killed.
 $script:DefaultTimeoutSec  = 900   # 15 minutes — winget / choco / ps-module
-$script:ScoopTimeoutSec    = 2400  # 40 minutes — scoop (covers VS installs)
+$script:ScoopTimeoutSec    = 900   # 15 minutes — Visual Studio is not installed here
 
 function Invoke-WithTimeout {
     <#
@@ -534,6 +516,25 @@ function Skip-Package {
     )
     Add-Result -Name $Name -PackageId $PackageId -InstallerType $InstallerType `
         -SourceScript $SourceScript -Command "SKIPPED: $Reason" -Status 'untested'
+}
+
+function Clear-DownloadCache {
+    <#
+    .SYNOPSIS
+        Deletes the installers that winget, choco and scoop keep after an
+        install. Only for a runner that is thrown away: the disk is small.
+    #>
+    $caches = @(
+        (Join-Path $env:TEMP 'WinGet')
+        (Join-Path $env:TEMP 'chocolatey')
+        (Join-Path $env:ProgramData 'scoop\cache')
+        (Join-Path $env:USERPROFILE 'scoop\cache')
+    )
+    if ($env:SCOOP) { $caches += Join-Path $env:SCOOP 'cache' }
+    foreach ($cache in $caches | Where-Object { Test-Path -LiteralPath $_ }) {
+        Get-ChildItem -LiteralPath $cache -Force -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # ============================================================================
@@ -860,34 +861,13 @@ function Get-AllPackages {
     $declarativeBundles = @{}
 
     # --- Source 0: declarative bundles via Get-Package -----------------------
-    try {
-        $modulePath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1'
-        if (Test-Path $modulePath) {
-            Import-Module $modulePath -Force -ErrorAction Stop
-            foreach ($p in (Get-Package -BucketPath $BucketPath -ErrorAction Stop)) {
-                $declarativeBundles[$p.Bundle] = $true
-                $installerType = switch ($p.Installer) {
-                    'winget'     { if ($p.Source -eq 'msstore') { 'winget-store' } else { 'winget' } }
-                    'scoop'      { 'scoop' }
-                    'choco'      { 'choco' }
-                    'npmGlobal'  { 'npm' }
-                    'dotnetTool' { 'dotnetTool' }
-                    'custom'     { 'custom' }
-                    default      { $p.Installer }
-                }
-                $null = $allPackages.Add([pscustomobject]@{
-                    Name             = $p.Name
-                    PackageId        = $p.Id
-                    InstallerType    = $installerType
-                    Scope            = if ($p.Scope) { $p.Scope } else { 'machine' }
-                    SourceScript     = "$($p.Bundle).ps1"
-                    AdditionalArgs   = ''
-                    WingetExtraArgs  = @($p.WingetExtraArgs)
-                })
-            }
-        }
-    } catch {
-        Write-Warning "Get-Package discovery failed: $($_.Exception.Message). Falling back to text parsing for all bundles."
+    # A failure here must stop the run: without the declarations hardly any
+    # package is left, and the check would pass without testing anything.
+    $modulePath = Join-Path (Split-Path -Parent $BucketPath) 'module\MarkMichaelis.ScoopBucket\MarkMichaelis.ScoopBucket.psd1'
+    Import-Module $modulePath -Force -ErrorAction Stop
+    foreach ($p in (Get-InstallPlan -Package (Get-Package -BucketPath $BucketPath -ErrorAction Stop))) {
+        $declarativeBundles[$p.Bundle] = $true
+        if ($p.Owner -eq $p.Bundle) { $null = $allPackages.Add($p) }
     }
 
     # --- Source 1: legacy text-parsing for bundles not yet migrated ---------
@@ -955,6 +935,12 @@ if ((Get-PSRepository PSGallery).InstallationPolicy -ne 'Trusted') {
 # Discover packages
 Write-Host "`n========== Discovering Packages ==========" -ForegroundColor Cyan
 $packages = Get-AllPackages -BucketPath $bucketPath
+if ($Bundle) {
+    $unknown = @($Bundle | Where-Object { $_ -notin (Get-Package -BucketPath $bucketPath).Bundle })
+    if ($unknown) { throw "Unknown bundle: $($unknown -join ', ')" }
+    # @(): a small bundle can own no package at all, or just one.
+    $packages = @($packages | Where-Object { [IO.Path]::GetFileNameWithoutExtension($_.SourceScript) -in $Bundle })
+}
 
 $packageCount = $packages.Count
 $scriptCount = ($packages | Select-Object -ExpandProperty SourceScript -Unique).Count
@@ -972,20 +958,37 @@ Write-Host "--- End Package List ---`n" -ForegroundColor DarkGray
 
 # Execute installs grouped by source script
 $grouped = $packages | Group-Object SourceScript | Sort-Object Name
+$stopReason = $null
+$installClock = [Diagnostics.Stopwatch]::StartNew()
 
 try {
 foreach ($group in $grouped) {
     Write-Host "`n========== $($group.Name) ==========" -ForegroundColor Cyan
 
     foreach ($pkg in $group.Group) {
-        # Check the CI skip list before attempting install
-        $skipKey = if ($pkg.InstallerType -eq 'choco') { $pkg.Name } else { $pkg.PackageId }
-        if ($script:CISkipPackages.ContainsKey($skipKey)) {
+        # Legacy text-parsed packages carry no SkipReason.
+        if ($pkg.PSObject.Properties['SkipReason'] -and $pkg.SkipReason) {
             Skip-Package -Name $pkg.Name -PackageId $pkg.PackageId `
                 -InstallerType $pkg.InstallerType -SourceScript $pkg.SourceScript `
-                -Reason $script:CISkipPackages[$skipKey]
+                -Reason $pkg.SkipReason
             continue
         }
+
+        if (-not $stopReason) {
+            $stopReason = Get-InstallStopReason -FreeGB (Get-FreeSpaceGB) `
+                -ElapsedMinutes $installClock.Elapsed.TotalMinutes
+            if ($stopReason) { Write-Host "::error::Stopped installing. $stopReason" }
+        }
+        if ($stopReason) {
+            Add-Result -Name $pkg.Name -PackageId $pkg.PackageId -InstallerType $pkg.InstallerType `
+                -SourceScript $pkg.SourceScript -Command "NOT REACHED: $stopReason" -Status 'not-reached'
+            continue
+        }
+
+        $firstRow  = $script:Results.Count
+        $startedAt = Get-Date
+        $freeBefore = Get-FreeSpaceGB
+        Write-Host "[$($startedAt.ToString('HH:mm:ss'))] $($pkg.Name): $freeBefore GB free"
 
         switch ($pkg.InstallerType) {
             'winget' {
@@ -1017,9 +1020,24 @@ foreach ($group in $grouped) {
                     -Reason 'MSIX sideload not reliable in CI'
             }
             default {
-                Write-Warning "Unknown installer type '$($pkg.InstallerType)' for $($pkg.Name) in $($pkg.SourceScript)"
+                Skip-Package -Name $pkg.Name -PackageId $pkg.PackageId `
+                    -InstallerType $pkg.InstallerType -SourceScript $pkg.SourceScript `
+                    -Reason "Not tested: unknown installer type '$($pkg.InstallerType)'"
             }
         }
+
+        if ($env:GITHUB_ACTIONS -eq 'true') { Clear-DownloadCache }
+        $minutes   = [math]::Round(((Get-Date) - $startedAt).TotalMinutes, 1)
+        $freeAfter = Get-FreeSpaceGB
+        for ($i = $firstRow; $i -lt $script:Results.Count; $i++) {
+            $script:Results[$i].StartedAt    = $startedAt.ToString('o')
+            $script:Results[$i].Minutes      = $minutes
+            $script:Results[$i].FreeGBBefore = $freeBefore
+            $script:Results[$i].FreeGBAfter  = $freeAfter
+        }
+        Write-Host "  Took $minutes min; $freeAfter GB free"
+        # Keep the file current, so that it exists even if this process is killed.
+        $null = Save-Artifact -Kind 'test-results' -Data $script:Results -Depth 5
     }
 }
 
@@ -1206,9 +1224,10 @@ Write-Host "`n========== RESULTS SUMMARY ==========" -ForegroundColor Cyan
 $passed   = @($script:Results | Where-Object Status -eq 'pass').Count
 $failed   = @($script:Results | Where-Object Status -eq 'fail').Count
 $untested = @($script:Results | Where-Object Status -eq 'untested').Count
+$notReached = @($script:Results | Where-Object Status -eq 'not-reached').Count
 $total    = $script:Results.Count
 
-Write-Host "Total: $total | Passed: $passed | Failed: $failed | Untested: $untested"
+Write-Host "Total: $total | Passed: $passed | Failed: $failed | Untested: $untested | Not reached: $notReached"
 
 # Write JSON results file via the module's Save-Artifact helper
 # (rotating snapshot + stable latest.json under
@@ -1223,9 +1242,11 @@ if ($env:GITHUB_OUTPUT) {
 
 # Write GitHub Actions step summary
 if ($env:GITHUB_STEP_SUMMARY) {
+    $title = if ($Bundle) { $Bundle -join ', ' } else { 'all bundles' }
+    $stopNote = if ($stopReason) { "`n> [!CAUTION]`n> Stopped installing. $stopReason $notReached package(s) were not reached.`n" }
     $summary = @"
-# Package Install Validation Results
-
+# Package Install Validation Results: $title
+$stopNote
 > Packages were **dynamically discovered** from bucket scripts - no hardcoded list.
 
 | Status | Count |
@@ -1233,16 +1254,19 @@ if ($env:GITHUB_STEP_SUMMARY) {
 | Passed | $passed |
 | Failed | $failed |
 | Untested | $untested |
+| Not reached | $notReached |
 | **Total** | **$total** |
 
 ## Detailed Results
 
-| Status | Package | Installer | Source Script | Exit Code |
-|--------|---------|-----------|---------------|-----------|
+| Status | Package | Installer | Source Script | Exit Code | Started (UTC) | Minutes | Free GB before | Free GB after | Note |
+|--------|---------|-----------|---------------|-----------|---------------|---------|----------------|---------------|------|
 "@
     foreach ($r in ($script:Results | Sort-Object Status, Name)) {
-        $icon = switch ($r.Status) { 'pass' { 'PASS' } 'fail' { 'FAIL' } 'untested' { 'SKIP' } }
-        $summary += "`n| $icon | $($r.Name) | $($r.InstallerType) | $($r.SourceScript) | $($r.ExitCode) |"
+        $icon = switch ($r.Status) { 'pass' { 'PASS' } 'fail' { 'FAIL' } 'untested' { 'SKIP' } 'not-reached' { 'NOT REACHED' } }
+        $started = if ($r.StartedAt) { ([datetime]$r.StartedAt).ToUniversalTime().ToString('HH:mm:ss') }
+        $note = if ($r.Status -in 'untested', 'not-reached') { $r.Command -replace '^SKIPPED: ' -replace '\|', '\|' }
+        $summary += "`n| $icon | $($r.Name) | $($r.InstallerType) | $($r.SourceScript) | $($r.ExitCode) | $started | $($r.Minutes) | $($r.FreeGBBefore) | $($r.FreeGBAfter) | $note |"
     }
 
     if ($failed -gt 0) {
@@ -1270,6 +1294,9 @@ $errorSnippet
 # Exit with failure if any packages failed
 if ($failed -gt 0) {
     Write-Host "`n$failed package(s) failed to install." -ForegroundColor Red
+    exit 1
+} elseif ($stopReason) {
+    Write-Host "`nStopped before all packages were tried. $stopReason" -ForegroundColor Red
     exit 1
 } else {
     Write-Host "`nAll testable packages installed successfully." -ForegroundColor Green

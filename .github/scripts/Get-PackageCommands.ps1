@@ -169,7 +169,11 @@ function Get-ExpectedCliName {
     }
 }
 
-$script:FindBinaryScript  = Join-Path $PSScriptRoot 'Find-PackageBinary.ps1'
+# What this job installed, and the search on disk. The index is built when the
+# first command is missing.
+. (Join-Path $PSScriptRoot 'InstallPlan.ps1')
+. (Join-Path $PSScriptRoot 'Find-PackageBinary.ps1')
+$script:BinaryIndex = $null
 $script:HelpProbeScript   = Join-Path $PSScriptRoot 'Test-CliHelpFlag.ps1'
 
 function Update-PathFromRegistry {
@@ -212,10 +216,15 @@ function New-Record {
         [Parameter(Mandatory)][string] $Source,
         [Parameter(Mandatory)][string] $PackageId,
         [Parameter(Mandatory)][string] $SourceScript,
-        [string] $ParserNote = ''
+        [string] $ParserNote = '',
+        [AllowNull()][AllowEmptyString()][string] $ExpectedCli
     )
 
-    $expected     = Get-ExpectedCliName -Identifier $PackageId -Source $Source
+    # The bundle declares its commands. Guess from the id only for a script that
+    # does not declare its packages.
+    $expected     = if ($PSBoundParameters.ContainsKey('ExpectedCli')) { $ExpectedCli }
+                    else { Get-ExpectedCliName -Identifier $PackageId -Source $Source }
+    if (-not $expected) { $expected = $null }
     $available    = $false
     $path         = $null
     $onDiskPath   = $null
@@ -236,14 +245,14 @@ function New-Record {
             # responds to a help flag. Distinguishes "not installed" from
             # "installed but PATH/shim missing" (issue #47).
             try {
-                $hit = & $script:FindBinaryScript -Name $expected
+                if ($null -eq $script:BinaryIndex) { $script:BinaryIndex = New-BinaryIndex }
+                $onDiskPath = Find-PackageBinary -Name $expected -Index $script:BinaryIndex
             } catch {
-                $hit = $null
+                Write-Warning "Search on disk for '$expected' failed: $($_.Exception.Message)"
             }
-            if ($hit -and $hit.Path) {
-                $onDiskPath = $hit.Path
+            if ($onDiskPath) {
                 try {
-                    $probe = & $script:HelpProbeScript -Path $hit.Path
+                    $probe = & $script:HelpProbeScript -Path $onDiskPath
                     if ($probe -and $probe.Success) {
                         $helpFlag = $probe.Flag
                         $helpExit = $probe.ExitCode
@@ -307,40 +316,18 @@ try {
                 'custom'     { 'custom' }
                 default      { $p.Installer }
             }
+            # Custom packages can have no id; the results use their name then.
+            $id = if ($p.Id) { [string]$p.Id } else { [string]$p.Name }
+            if (-not (Test-InThisJob -PackageId $id)) { continue }
             $bundleScript = "$($p.Bundle).ps1"
-            $clis = @($p.CliCommands)
-            if ($clis.Count -eq 0) {
-                # No expected CLI -- still record the package so coverage reflects it.
-                $key = "$src|$($p.Id)|$bundleScript|"
-                if ($seen.Add($key)) {
-                    $rec = New-Record -Package $p.Name -Source $src -PackageId ([string]$p.Id) -SourceScript $bundleScript -ParserNote 'declarative'
-                    # Override expected CLI when the declarative form said "none".
-                    $rec.ExpectedCli = $null
-                    $rec.Available   = $false
-                    $records.Add($rec) | Out-Null
-                }
-            } else {
-                foreach ($cli in $clis) {
-                    $key = "$src|$($p.Id)|$bundleScript|$cli"
-                    if (-not $seen.Add($key)) { continue }
-                    $rec = New-Record -Package $p.Name -Source $src -PackageId ([string]$p.Id) -SourceScript $bundleScript -ParserNote 'declarative'
-                    # CliCommands wins over the heuristic ExpectedCli that
-                    # New-Record computed from the engine identifier.
-                    if ($rec.ExpectedCli -ne $cli) {
-                        $rec.ExpectedCli = $cli
-                        $cmd = Get-Command $cli -ErrorAction Ignore | Select-Object -First 1
-                        if ($cmd) {
-                            $rec.Available = $true
-                            $rec.Path = if ($cmd.Source) { $cmd.Source } else { $cmd.Definition }
-                            $rec.OnDiskPath = $null
-                            $rec.HelpFlag = $null
-                            $rec.HelpExitCode = $null
-                        } else {
-                            $rec.Available = $false
-                        }
-                    }
-                    $records.Add($rec) | Out-Null
-                }
+            # One record per command, or one without a command so that the
+            # package still shows.
+            $clis = @($p.CliCommands | Where-Object { $_ })
+            if ($clis.Count -eq 0) { $clis = @('') }
+            foreach ($cli in $clis) {
+                if (-not $seen.Add("$src|$id|$cli")) { continue }
+                $records.Add((New-Record -Package $p.Name -Source $src -PackageId $id `
+                    -SourceScript $bundleScript -ParserNote 'declarative' -ExpectedCli $cli)) | Out-Null
             }
         }
     }
@@ -361,6 +348,9 @@ $bundleScripts = Get-ChildItem -Path $BucketPath -Filter *.ps1 -Recurse |
     }
 
 foreach ($file in $bundleScripts) {
+    # Without results of an install run every script counts; with them, only the
+    # packages of this job do, and those are all declared.
+    if (-not (Test-InThisJob -PackageId "(legacy) $($file.Name)")) { continue }
     $scriptName = $file.Name
     $content    = Get-Content -Path $file.FullName -Raw
 

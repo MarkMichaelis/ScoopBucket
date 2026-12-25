@@ -17,6 +17,10 @@ name: Retry validate-installs on runner outage
 # remaining steps (artifact upload, issue filing, etc.) before the job
 # is marked failed.
 #
+# A full disk looks the same, because the runner then cannot write its own
+# log. It is not an outage: the next attempt fills the disk again (#578). GitHub
+# says so in an annotation on the job, so such a job is left alone.
+#
 # Capped at run_attempt < 3 so a persistently-broken main branch can't
 # enter an infinite rerun loop.
 
@@ -27,6 +31,7 @@ on:
 
 permissions:
   actions: write
+  checks: read
   contents: read
 
 jobs:
@@ -56,15 +61,24 @@ jobs:
           # An in-progress step with no conclusion on a failed job means
           # the runner died mid-step. Real failures complete the step
           # (conclusion=failure) before the job is marked failed.
-          abandoned=$(echo "$jobs_json" | jq '
-            [ .jobs[]
-              | select(.conclusion == "failure")
-              | .steps[]?
-              | select(.status == "in_progress" and .conclusion == null)
-            ] | length
+          candidates=$(echo "$jobs_json" | jq -r '
+            .jobs[]
+            | select(.conclusion == "failure")
+            | select(any(.steps[]?; .status == "in_progress" and .conclusion == null))
+            | .id
           ')
 
-          echo "abandoned (in_progress, conclusion=null) steps on failed jobs: $abandoned"
+          abandoned=0
+          for job in $candidates; do
+            notes=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
+            if grep -qi 'not enough space on the disk' <<< "$notes"; then
+              echo "::warning::Job $job filled the disk. Not counted as a runner outage."
+            else
+              abandoned=$((abandoned + 1))
+            fi
+          done
+
+          echo "failed jobs that the runner abandoned mid-step: $abandoned"
 
           if [ "$abandoned" -gt 0 ]; then
             echo "::notice::Hosted-runner outage signature detected. Will rerun failed jobs."

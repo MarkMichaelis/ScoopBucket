@@ -36,6 +36,7 @@ BeforeAll {
     # Create a script block with the extracted functions and execute it
     $loadScript = $functionBodies -join "`n`n"
     Invoke-Expression $loadScript
+    . (Join-Path $PSScriptRoot 'InstallPlan.ps1')
 
     # Set repo root for bucket path
     $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -884,7 +885,7 @@ Describe 'Install helper command construction' -Tag 'Unit' {
 
 Describe 'CISkipPackages recurring-failure skip list' {
     BeforeAll {
-        $scriptPath = Join-Path $PSScriptRoot 'Test-Installs.ps1'
+        $scriptPath = Join-Path $PSScriptRoot 'InstallPlan.ps1'
         $content = Get-Content $scriptPath -Raw
         # Extract the literal hashtable assignment and evaluate it into a local
         # (the closing brace sits at column 0; inner lines are all indented).
@@ -894,7 +895,7 @@ Describe 'CISkipPackages recurring-failure skip list' {
             $script:SkipList = $skip
         }
         else {
-            throw 'Could not locate $script:CISkipPackages block in Test-Installs.ps1'
+            throw 'Could not locate $script:CISkipPackages block in InstallPlan.ps1'
         }
     }
 
@@ -933,10 +934,7 @@ Describe 'CISkipPackages recurring-failure skip list' {
     It 'keys each MSIX entry the way the install gate actually computes skipKey' {
         # The two assertions above only prove the config agrees with a
         # literal in this test. The real failure mode is a MISMATCH between
-        # the skip-list key and the identifier Test-Installs.ps1 derives at
-        # install time:
-        #     $skipKey = if ($pkg.InstallerType -eq 'choco') { $pkg.Name }
-        #                else { $pkg.PackageId }
+        # the skip-list key and the package id the install plan looks up.
         # Retargeting either package's Id (e.g. to Microsoft.Teams.Classic,
         # which the bundle Notes expressly forbid) would leave the key dead
         # while a literal-only test stayed green -- and CI would then do a
@@ -956,7 +954,7 @@ Describe 'CISkipPackages recurring-failure skip list' {
             # not 'user'.
             "$($pkg[0].Scope)" | Should -Not -Be 'user'
 
-            $skipKey = if ($pkg[0].Installer -eq 'choco') { $pkg[0].Name } else { $pkg[0].Id }
+            $skipKey = $pkg[0].Id
             $script:SkipList.ContainsKey($skipKey) | Should -BeTrue `
                 -Because "the gate looks '$name' up as '$skipKey'; the skip list must carry that exact key"
         }
