@@ -1,4 +1,4 @@
-name: Temporary probe 2
+name: Temporary probe 3
 on:
   push:
     branches: [claude/project-thread-6kchpz]
@@ -6,46 +6,24 @@ on:
 permissions:
   contents: read
 jobs:
-  winget:
+  skipped:
     runs-on: [self-hosted, servercore-ltsc2025]
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - name: Real App Installer
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install winget
+        shell: pwsh
+        run: ./scripts/runner/Install-Winget.ps1
+      - name: Packages on the skip list
         shell: pwsh
         run: |
-          $ProgressPreference = 'SilentlyContinue'
-          $r = 'https://github.com/microsoft/winget-cli/releases/latest/download'
-          New-Item -ItemType Directory C:\ai | Out-Null
-          Invoke-WebRequest "$r/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle" -OutFile C:\ai\ai.msixbundle
-          Invoke-WebRequest "$r/DesktopAppInstaller_Dependencies.zip" -OutFile C:\ai\d.zip
-          Expand-Archive C:\ai\d.zip C:\ai\d
-          powershell -NoProfile -Command {
-            $ErrorActionPreference = 'Continue'
-            try { Add-AppxPackage C:\ai\ai.msixbundle -DependencyPath (Get-ChildItem C:\ai\d\x64 -File).FullName -ErrorAction Stop; 'RESULT add ok' } catch { "RESULT add $($_.Exception.Message)" }
-            Get-AppxPackage Microsoft.DesktopAppInstaller | ForEach-Object { "RESULT pkg $($_.PackageFullName) $($_.Status)" }
-          }
-          $alias = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe"
-          "RESULT alias $(Test-Path $alias)"
-          try { "RESULT version $(& $alias --version) $LASTEXITCODE" } catch { "RESULT alias $_" }
-          foreach ($id in 'jqlang.jq', 'BurntSushi.ripgrep.MSVC') {
-            & $alias install --id $id --accept-source-agreements --accept-package-agreements --disable-interactivity --silent 2>&1 | Select-Object -Last 6
-            "RESULT packaged $id $LASTEXITCODE"
-          }
-          & $alias install --id 9NT1R1C2HH7J --source msstore --accept-source-agreements --accept-package-agreements --disable-interactivity --silent 2>&1 | Select-Object -Last 6
-          "RESULT packaged store $LASTEXITCODE"
-          exit 0
-      - name: Unpacked copy with tar
-        shell: pwsh
-        run: |
-          ./scripts/runner/Install-Winget.ps1 | Out-Null
-          $w = "$env:ProgramFiles\winget-portable\winget.exe"
-          & $w --info --disable-interactivity
-          "TAR $((Get-Command tar -ErrorAction Ignore).Source)"
-          $s = '{ "installBehavior": { "archiveExtractionMethod": "tar" } }'
-          foreach ($f in "$env:LOCALAPPDATA\Microsoft\WinGet\Settings\settings.json", "$env:LOCALAPPDATA\Microsoft\WinGet\Settings\defaultState\settings.json") {
-            New-Item -ItemType Directory (Split-Path $f) -Force | Out-Null; $s | Set-Content $f
-            & $w install --id sharkdp.fd --accept-source-agreements --accept-package-agreements --disable-interactivity --silent 2>&1 | Select-Object -Last 4
-            "RESULT portable fd after $f $LASTEXITCODE"
+          foreach ($id in 'Bitwarden.CLI', 'Notion.Notion', 'Microsoft.Teams', 'Pushbullet.Pushbullet', 'Warp.Warp') {
+            $out = winget install --id $id --exact --scope machine --accept-source-agreements --accept-package-agreements --disable-interactivity --silent 2>&1
+            $code = $LASTEXITCODE
+            $out | Select-Object -Last 5 | ForEach-Object { "OUT $_" }
+            winget list --id $id --exact --accept-source-agreements --disable-interactivity | Out-Null
+            "RESULT $id install $code list $LASTEXITCODE"
           }
           exit 0
