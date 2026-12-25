@@ -13,6 +13,7 @@
 - .vs/**
 - .venv/**
 - venv/**
+- site-packages/**
 - __pycache__/**
 - TestResults/**
 
@@ -21,8 +22,9 @@
 - .worktrees/**
 - .claude/worktrees/**
 
-# Files that can hold a live sign-in: recordings of web traffic, and cookies or
-# tokens that a script saved. (Browser profiles are left out by their
+# Files that can hold a live sign-in: recordings of web traffic, and cookies,
+# tokens or passwords that a script saved. The names are narrow, so that source
+# files such as TokenParser.cs stay in the backup. (Browser profiles are left out by their
 # "Local State" or "cookies.sqlite" file; see GitFolderBackup.ps1.)
 - *.har
 - .har-captures/**
@@ -30,3 +32,13 @@
 - storage_state*.json
 - *cookies*.json
 - auth.json
+- token.json
+- tokens.json
+- token.pickle
+- secrets.json
+- *_token.json
+- *-token.json
+- *credentials*.json
+- client_secret*.json
+- Google.Apis.Auth.OAuth2.Responses.TokenResponse-*
+- *password*.txt

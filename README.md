@@ -340,7 +340,8 @@ PowerShell 7.5 or Claude Code is missing.
 (`\MarkMichaelis.ScoopBucket\GitFolderBackup`) that copies `D:\Git`, or
 `C:\Git`, to `$env:Data\Backup\Git\<computer name>` with rclone. It
 protects work that is not pushed yet. It runs at 03:00, or at the next chance
-after a missed start, as you, not elevated and without a window.
+after a missed start, as you, not elevated and without a window. Without
+`$env:Data`, it uses the Dropbox folder of the PC.
 
 ```powershell
 scoop install MarkMichaelis/GitFolderBackup
@@ -360,10 +361,13 @@ The `.git` folder of each repository is copied completely. These are left out:
 - agent worktrees (`.worktrees`, `.claude\worktrees`): their commits are in the
   `.git` folder, but uncommitted files in them have no backup;
 - files that can hold a live sign-in: web recordings (`*.har`,
-  `.har-captures`), saved cookies and tokens (such as `auth.json`; see
+  `.har-captures`), saved cookies, tokens and passwords (such as `auth.json`; see
   `GitFolderBackup.filter.txt`), and browser profiles, which are all folders
   with a `Local State` or `cookies.sqlite` file. So do not keep a profile in
   the root of a repository: that leaves out the whole repository.
+
+A new version can leave out more. Files that are already in the backup then
+stay there; delete them by hand.
 
 A `.env` file is copied. Read the log to see a failure: Task Scheduler's Last
 Run Result is always 0. Ending the task does not stop a copy that is running;

@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
     Register (or remove) a daily scheduled task that copies the Git folder to
-    $env:Data\Backup\Git\<computer name>.
+    $env:Data\Backup\Git\<computer name>. Without $env:Data, the Dropbox folder
+    of this computer takes its place.
 
 .DESCRIPTION
     Protects work that is not pushed yet: uncommitted files, stashes and local
@@ -71,6 +72,25 @@ function Find-GitFolder {
             Select-Object -First 1
         if ($repository) { return $folder }
     }
+}
+
+function Find-DataFolder {
+    <#
+    .SYNOPSIS
+        The synced folder: $env:Data, else the personal Dropbox folder that
+        the Dropbox app recorded, or nothing when neither exists (#747).
+    #>
+    [OutputType([string])]
+    param(
+        [string]$DataVariable = $env:Data,
+        [string]$DropboxInfoPath = (Join-Path $env:LOCALAPPDATA 'Dropbox\info.json')
+    )
+    # A wrong $env:Data is an error to report, not a reason to pick another folder.
+    $folder = $DataVariable
+    if (-not $folder -and (Test-Path -LiteralPath $DropboxInfoPath)) {
+        $folder = (Get-Content -LiteralPath $DropboxInfoPath -Raw | ConvertFrom-Json).personal.path
+    }
+    if ($folder -and (Test-Path -LiteralPath $folder -PathType Container)) { $folder }
 }
 
 function Find-Rclone {
@@ -155,12 +175,12 @@ function Install-GitFolderBackup {
         [Parameter(Mandatory)][string]$TaskName,
         [Parameter(Mandatory)][string]$TaskPath,
         [Parameter(Mandatory)][string]$InstallRoot,
-        [string]$DataFolder = $env:Data,
+        [string]$DataFolder = (Find-DataFolder),
         [string]$ComputerName = $env:COMPUTERNAME
     )
 
-    if (-not $DataFolder -or -not (Test-Path -LiteralPath $DataFolder -PathType Container)) {
-        throw 'Git folder backup: $env:Data is not set to an existing folder, so there is nowhere to copy to. Set it to the synced folder, then install this again.'
+    if (-not $DataFolder) {
+        throw 'Git folder backup: there is no folder to copy to: $env:Data names a missing folder, or it is not set and no Dropbox folder was found. Set $env:Data to the synced folder, then install this again.'
     }
     $source = Find-GitFolder
     if (-not $source) { throw 'Git folder backup: neither D:\Git nor C:\Git holds a Git repository, so there is nothing to back up.' }
