@@ -171,3 +171,7 @@ Invoke-Hook -Name 'Final PATH refresh' -Block {
 }
 
 Write-Host 'Post-install hooks complete.'
+
+# Every problem above is a warning. Without this, the exit code of the last
+# failed `scoop prefix` would mark the step as failed.
+exit 0

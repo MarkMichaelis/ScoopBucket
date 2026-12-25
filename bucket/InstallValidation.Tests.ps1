@@ -104,18 +104,25 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             Get-InstallStopReason -ElapsedMinutes $InstallBudgetMinutes -FreeGB 50 | Should -Match 'time budget'
         }
 
-        It 'leaves room in the job for one package that times out, and for the checks' {
+        It 'leaves room in the install step for one package that times out' {
             $source = Get-Content (Join-Path $scripts 'Test-Installs.ps1') -Raw
             $limits = [regex]::Matches($source, '\$script:(?:Default|Scoop)TimeoutSec\s*=\s*(\d+)') | ForEach-Object { [int]$_.Groups[1].Value / 60 }
             $limits.Count | Should -Be 2
             $longest = ($limits | Measure-Object -Maximum).Maximum
-            $workflow -match '(?s)\n  validate-installs:.+?\n    timeout-minutes: (\d+)' | Should -BeTrue
-            $job = [int]$Matches[1]
             $workflow -match '(?s)id: test\r?\n.*?timeout-minutes: (\d+)' | Should -BeTrue
-            $step = [int]$Matches[1]
+            [int]$Matches[1] | Should -BeGreaterThan ($InstallBudgetMinutes + $longest)
+        }
 
-            $step | Should -BeGreaterThan ($InstallBudgetMinutes + $longest)
-            $job  | Should -BeGreaterOrEqual ($step + 20)
+        It 'lets no step run into the limit of the job, because that is not reported' {
+            $workflow -match '(?s)\n  validate-installs:(.+?)\n  # One job files' | Should -BeTrue
+            $job = $Matches[1]
+            $steps = @($job -split '(?m)^      - name: ' | Select-Object -Skip 1)
+            $minutes = foreach ($step in $steps) {
+                $step -match '(?m)^        timeout-minutes: (\d+)' | Should -BeTrue -Because "'$(($step -split "`n")[0])' needs a limit"
+                [int]$Matches[1]
+            }
+            $job -match '(?m)^    timeout-minutes: (\d+)' | Should -BeTrue
+            [int]$Matches[1] | Should -BeGreaterThan ($minutes | Measure-Object -Sum).Sum
         }
 
         It 'kills everything that a package started when it runs out of time' {

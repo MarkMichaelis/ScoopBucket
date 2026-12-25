@@ -36,6 +36,12 @@ Describe 'CliCompletion native command output' -Tag 'Heavy','CompletionOutput' {
             return
         }
 
+        # The installers changed PATH after this process started; without this, a
+        # CLI that the job did install looks absent and the check is skipped.
+        $env:Path = @($env:Path
+            [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';'
+
         if (-not (Get-Command $Cli -ErrorAction SilentlyContinue)) {
             Set-ItResult -Skipped -Because "$Cli is not on PATH in this environment."
             return
