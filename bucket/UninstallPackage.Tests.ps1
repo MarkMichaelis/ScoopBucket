@@ -122,7 +122,9 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
                 $global:LASTEXITCODE = 0
                 'ERROR The following instances of "7zip" are still running. Close them and try again.'
             }
-            $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' })
+            $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' }) -InformationVariable shown 6>$null
+            @($r)     | Should -HaveCount 1 -Because 'the output of scoop is shown, not returned'
+            "$shown"  | Should -Match 'still running'
             $r.State  | Should -Be 'Failed'
             $r.Reason | Should -Match 'still installed'
         }

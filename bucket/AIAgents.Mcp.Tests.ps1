@@ -149,13 +149,18 @@ Describe 'AIAgents.Mcp helpers' -Tag 'Light','Bundle' {
             [Convert]::ToHexString([IO.File]::ReadAllBytes($script:ProfilePath)) | Should -BeExactly ([Convert]::ToHexString($before))
         }
 
-        It 'warns and carries on when another program has the profile locked (#734)' {
+        It 'warns and carries on when another program keeps it from <Verb> the profile (#734)' -ForEach @(
+            @{ Verb = 'reading'; Access = 'ReadWrite'; Share = 'None'; Message = 'Could not read' }
+            @{ Verb = 'writing'; Access = 'Read'; Share = 'Read'; Message = 'Could not write' }
+        ) {
+            if ($Access -eq 'Read' -and -not $IsWindows) { Set-ItResult -Skipped -Because 'only Windows enforces a lock that allows reading' }
+            [IO.File]::WriteAllText($script:ProfilePath, "# mine`r`n")
             Add-McpProfileSentinel -Path $script:ProfilePath | Out-Null
-            $lock = [IO.File]::Open($script:ProfilePath, 'Open', 'ReadWrite', 'None')
+            $lock = [IO.File]::Open($script:ProfilePath, 'Open', $Access, $Share)
             try {
                 Remove-McpProfileSentinel -Path $script:ProfilePath -WarningVariable warned -WarningAction SilentlyContinue | Should -BeFalse
             } finally { $lock.Dispose() }
-            $warned | Should -Match 'Could not read'
+            $warned | Should -Match $Message
         }
 
         It 'Remove on a file with only the sentinel deletes the file' {
