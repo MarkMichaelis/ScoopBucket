@@ -321,7 +321,13 @@ function Invoke-WithTimeout {
             param($Seconds, $GetOpenWindow, $SaveWindowPicture)
             Start-Sleep -Seconds $Seconds
             & ([scriptblock]::Create($GetOpenWindow))
-            & ([scriptblock]::Create($SaveWindowPicture)) (Join-Path $env:TEMP 'ScoopBucket\windows')
+            # A window that does not answer blocks the picture, and a blocked thread
+            # keeps this script from ending. A process can be killed.
+            $folder = Join-Path $env:TEMP 'ScoopBucket\windows'
+            $code = "& { $SaveWindowPicture } '$($folder -replace "'", "''")'"
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+            $picture = Start-Process pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -NoNewWindow -PassThru
+            if (-not $picture.WaitForExit(8000)) { $picture.Kill($true) }
         }
     }
     try {
@@ -331,16 +337,13 @@ function Invoke-WithTimeout {
                 -TimeoutSeconds $Sec -CaptureOutput
         } $Command $TimeoutSeconds
         if ($result.TimedOut -and $watch) {
+            $null = Wait-Job $watch -Timeout 15
             $windows = @(Receive-Job $watch -ErrorAction SilentlyContinue)
             $result.Output += "`nOpen windows before the time-out: $(if ($windows) { $windows -join '; ' } else { 'none' })"
         }
         $result
     } finally {
-        # Remove-Job alone waits as long as a window keeps PrintWindow waiting.
-        if ($watch) {
-            $watch.StopJobAsync()
-            if (Wait-Job $watch -Timeout 5) { Remove-Job $watch -Force }
-        }
+        if ($watch) { Remove-Job $watch -Force }
     }
 }
 
