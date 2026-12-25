@@ -22,19 +22,17 @@ ARG GIT_VERSION=latest
 SHELL ["powershell", "-NoLogo", "-NoProfile", "-Command", "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = 'Tls12';"]
 
 # PowerShell 7 (workflows here use `shell: pwsh`). From the win-x64 zip: 7.7+
-# no longer ships an MSI, and the zip exists for every release. Not in Program
-# Files\PowerShell\7: a job that installs PowerShell there would close the one
-# that runs the container, and with it the runner. (#730)
+# no longer ships an MSI, and the zip exists for every release.
 RUN $tag = if ($env:PWSH_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + $env:PWSH_VERSION }; `
     $rel = Invoke-RestMethod ('https://api.github.com/repos/PowerShell/PowerShell/releases/' + $tag) -Headers @{ 'User-Agent' = 'scoop-runner-build' }; `
     $asset = $rel.assets | Where-Object { $_.name -match '^PowerShell-[\d.]+-win-x64\.zip$' } | Select-Object -First 1; `
     if (-not $asset) { throw ('no matching release asset in ' + $rel.tag_name) }; `
     Invoke-WebRequest $asset.browser_download_url -OutFile C:\pwsh.zip; `
-    Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('C:\pwsh.zip', 'C:\pwsh'); Remove-Item C:\pwsh.zip; `
-    & 'C:\pwsh\pwsh.exe' -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'; `
+    Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('C:\pwsh.zip', 'C:\Program Files\PowerShell\7'); Remove-Item C:\pwsh.zip; `
+    & 'C:\Program Files\PowerShell\7\pwsh.exe' -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'; `
     if ($LASTEXITCODE -ne 0) { throw ('pwsh does not start: ' + $LASTEXITCODE) }; `
     $path = [Environment]::GetEnvironmentVariable('Path', 'Machine'); `
-    [Environment]::SetEnvironmentVariable('Path', $path + ';C:\pwsh', 'Machine')
+    [Environment]::SetEnvironmentVariable('Path', $path + ';C:\Program Files\PowerShell\7', 'Machine')
 
 # Git (MinGit: no installer, no UI, and no bash -- shell: bash steps will not work).
 RUN $tag = if ($env:GIT_VERSION -eq 'latest') { 'latest' } else { 'tags/' + $env:GIT_VERSION }; `
@@ -57,4 +55,4 @@ RUN $tag = if ($env:RUNNER_VERSION -eq 'latest') { 'latest' } else { 'tags/v' + 
 COPY entrypoint.ps1 C:/actions-runner/entrypoint.ps1
 WORKDIR C:/actions-runner
 
-ENTRYPOINT ["C:\\pwsh\\pwsh.exe", "-NoLogo", "-NoProfile", "-File", "C:\\actions-runner\\entrypoint.ps1"]
+ENTRYPOINT ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-NoLogo", "-NoProfile", "-File", "C:\\actions-runner\\entrypoint.ps1"]

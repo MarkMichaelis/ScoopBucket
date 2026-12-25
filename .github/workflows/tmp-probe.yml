@@ -1,4 +1,4 @@
-name: Temporary probe 6
+name: Temporary probe 7
 on:
   push:
     branches: [claude/project-thread-6kchpz]
@@ -19,24 +19,20 @@ jobs:
       - name: Terminal and Tailscale
         shell: pwsh
         run: |
-          winget install --id Microsoft.WindowsTerminal --exact --scope machine --accept-source-agreements --accept-package-agreements --disable-interactivity --silent 2>&1 | ForEach-Object { "OUT $_" }
-          "RESULT terminal $LASTEXITCODE"
-          powershell -NoProfile -Command "Get-AppxProvisionedPackage -Online | ForEach-Object { 'PROV ' + $_.DisplayName + ' ' + $_.Version }; Get-AppxPackage -AllUsers *Terminal* | ForEach-Object { 'ALL ' + $_.PackageFullName + ' ' + ($_.PackageUserInformation -join ',') }"
-          winget list --id Microsoft.WindowsTerminal --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { "LIST $_" }
-          winget install --id Tailscale.Tailscale --exact --scope machine --accept-source-agreements --accept-package-agreements --disable-interactivity --silent | Out-Null
+          winget list --id Microsoft.WindowsTerminal --exact --scope machine --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { "LISTM $_" }
+          "RESULT listm $LASTEXITCODE"
+          $ps = '(Get-AppxProvisionedPackage -Online).DisplayName; "--"; (Get-AppxPackage -AllUsers *Terminal*).PackageFullName'
+          powershell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps))) 2>&1 | ForEach-Object { "PROV $_" }
+          winget list --id 7zip.7zip --exact --scope machine --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { "LIST7 $_" }
+          Set-Service netprofm -StartupType Manual
+          Start-Service netprofm -ErrorAction Continue
+          Get-Service netprofm, nlasvc | ForEach-Object { "SVC $($_.Name) $($_.Status) $($_.StartType)" }
+          winget install --id Tailscale.Tailscale --exact --scope machine --accept-source-agreements --accept-package-agreements --disable-interactivity --silent 2>&1 | ForEach-Object { "OUT $_" }
           "RESULT tailscale $LASTEXITCODE"
           $log = Get-ChildItem $env:TEMP\WinGet -Recurse -Filter Tailscale*.log | Select-Object -First 1
           $text = @(Get-Content $log)
-          $text | Select-String 'return value 3|Error \d|failed|0x8' | Select-Object -First 25 | ForEach-Object { "MSI $_" }
           $at = ($text | Select-String 'return value 3' | Select-Object -First 1).LineNumber
           if ($at) { $text[[Math]::Max(0, $at - 25)..$at] | ForEach-Object { "MSI> $_" } }
-          # Without this policy the installer may close the PowerShell that runs the container.
-          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
-          New-Item $policy -Force | Out-Null
-          New-ItemProperty $policy DisableAutomaticApplicationShutdown -Value 1 -PropertyType DWord -Force | Out-Null
-          Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" | ForEach-Object { "PROC $($_.ProcessId) $($_.ExecutablePath)" }
-          winget install --id Microsoft.PowerShell --exact --scope machine --version 7.6.11 --installer-type wix --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --log C:\ps.log 2>&1 | ForEach-Object { "OUT $_" }
-          "RESULT powershell $LASTEXITCODE"
-          Get-Content C:\ps.log | Select-String 'RESTART MANAGER|in use|Info 1603|reboot' | Select-Object -First 25 | ForEach-Object { "MSI $_" }
-          "RESULT version $((Get-Item 'C:\Program Files\PowerShell\7\pwsh.exe').VersionInfo.ProductVersion)"
+          Get-Service *tailscale* | ForEach-Object { "SVC $($_.Name) $($_.Status) $($_.StartType)" }
+          winget list --id Tailscale.Tailscale --exact --scope machine --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { "LISTT $_" }
           exit 0
