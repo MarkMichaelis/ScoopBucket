@@ -216,3 +216,63 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./bucket/Invoke-Tests.ps1 -Pattern OtherInstallReal -Tag Install
+
+  move:
+    # Really moves apps to the installer the bucket declares, through the package
+    # list (#727). It installs them another way first, so it has a machine of
+    # its own.
+    name: Move apps through the package list (Windows)
+    needs: verify-versions
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+
+      - name: Bootstrap Scoop
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy Bypass -Scope Process -Force
+          if (-not (Get-Command scoop -ErrorAction Ignore)) {
+            $env:SCOOP = "$env:ProgramData\scoop"
+            [Environment]::SetEnvironmentVariable('SCOOP', $env:SCOOP, 'Machine')
+            Invoke-Expression "& {$(Invoke-RestMethod get.scoop.sh)} -RunAsAdmin"
+          }
+          # Ensure scoop shims are on PATH for this and all subsequent steps
+          $scoopShims = Join-Path $env:ProgramData 'scoop\shims'
+          if ($env:Path -notlike "*$scoopShims*") {
+            $env:Path = "$scoopShims;$env:Path"
+          }
+          # Persist for subsequent steps via GITHUB_PATH
+          if ($env:GITHUB_PATH) {
+            $scoopShims | Out-File -FilePath $env:GITHUB_PATH -Append
+          }
+          # Verify scoop is now available
+          Write-Host "Scoop location: $(Get-Command scoop -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)"
+          scoop --version
+
+      - name: Add MarkMichaelis bucket
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (scoop bucket list | Select-String MarkMichaelis)) {
+            scoop bucket add MarkMichaelis https://github.com/MarkMichaelis/ScoopBucket
+          }
+          # Zoom comes from here.
+          if (-not (scoop bucket list | Select-String extras)) { scoop bucket add extras }
+
+      - name: Refresh winget sources
+        shell: pwsh
+        run: |
+          winget source reset --force --disable-interactivity
+          winget source update --accept-source-agreements --disable-interactivity
+          winget source list
+
+      - name: Run the move test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./bucket/Invoke-Tests.ps1 -Pattern PackageMoveReal -Tag Install

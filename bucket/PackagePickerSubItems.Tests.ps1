@@ -134,7 +134,7 @@ Describe 'An app listed in several places (#705)' -Tag 'Light', 'Module' {
     It 'changes on every row, whichever row gets Space or R' {
         $script:twins.Count | Should -Be 2
         foreach ($row in $script:twins) {
-            foreach ($step in @(@('Switch-PickerNode', '[*]'), @('Switch-PickerNode', '[=]'), @('Switch-PickerRemoval', '[R]'), @('Switch-PickerRemoval', '[=]'))) {
+            foreach ($step in @(@('Switch-PickerNode', '[x]'), @('Switch-PickerNode', '[=]'), @('Switch-PickerRemoval', '[R]'), @('Switch-PickerRemoval', '[=]'))) {
                 & $script:M { param($s, $n, $f) & $f -State $s -Node $n } $script:state $row.Node $step[0]
                 & $script:boxes | Should -Be @($step[1], $step[1]) -Because "$($step[0]) on $($row.Path)"
             }

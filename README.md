@@ -436,7 +436,7 @@ installable item in the bucket, shown as a tree:
 
 ```
 Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
-[x] install  [*] upgrade  [=] keep  [!] needed  [~] some  [ ] skip  ✓ installed
+[x] on [*] update [>] move [=] keep [R] remove [!] needed [~] some ✓ installed
 >   -[~] Client Base Packages  30/35
     ✓  [*] exiftool
       +[x] AI Agents  14/14
@@ -445,7 +445,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
     +[~] Developer Base Packages  10/23
     +[~] OS Base Packages  19/26
     +[ ] Admin  0/3
-20 new   50 upgrades   0 needed     Space: check all
+20 new   4 upgrades   0 needed     Space: check all
 ```
 
 - The tree is built from the bucket each time, never from a list:
@@ -462,12 +462,27 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
 - `McAfeeUninstall` is listed, and installed by `'*'`, only where McAfee is
   installed.
 - The legend under the keys explains every box. A `✓` before the box marks an
-  installed item: `[*]` is checked and will be upgraded, `[=]` is unchecked and
-  is left exactly as it is, and `[R]` will be uninstalled.
-- An app that is here, but that the engine the bucket declares did not install,
-  stays `[=]` and cannot be checked, because no app is installed twice;
-  uninstall it first to switch. The line at the bottom says why when the cursor
-  is on it.
+  installed item: `[*]` is checked and has a newer version, `[=]` is unchecked
+  and is left exactly as it is, and `[R]` will be uninstalled.
+- An installed app with no newer version says `(latest)`. Checked, it is `[x]`:
+  the run looks at it again and re-applies its settings, but installs nothing.
+  Unchecked, an app with a newer version says `(update available)`. An app says
+  neither when its installer cannot tell, as for most Store apps. What Scoop
+  calls the latest is as recent as the last `scoop update`.
+- An app that something other than the bucket's installer put there says who did,
+  such as `(from Chocolatey)`. It cannot be checked, because no app is installed
+  twice. **Space** marks it to be moved instead, shown as `[>]`:
+  - Where winget installs the app and the old copy is an ordinary Windows
+    program, the new version is installed over it. The old copy is uninstalled
+    only if the installer put a second one beside it.
+  - Otherwise the old copy is uninstalled first, once the new one is known to be
+    available, and then the new one is installed. Its settings may go. If the
+    install fails, a Scoop or Chocolatey copy is put back.
+  - Only Space on the app itself marks a move, never a group or `a`. Enter names
+    each app that will move, from where, and how, before anything happens.
+  - An app with no box cannot be moved: there is more than one copy, nothing
+    says how to uninstall it, or it is Office, PowerShell, Windows Terminal or
+    something the bucket itself needs. The line at the bottom says which.
 - A group counts an item as done when it is installed or checked (`9/9`). A `✓`
   before a group means that everything in it is installed; its box is `[=]`
   when none of it is checked. `[~]` means that some of it is still missing.
@@ -505,7 +520,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
 - Enter shows what will happen -- new installs, upgrades, what your choices
   need, and what stays as it is -- and `y` installs it. Esc cancels.
 - **R** marks an installed app for removal, shown as a red `[R]`; R again keeps
-  it. Unchecking an app never removes it: that only skips its upgrade.
+  it. Unchecking an app never removes it: that only leaves it as it is.
   - R works on one app at a time, not on a group. An app's companions stay
     installed unless you mark them too.
   - Enter lists the removals first, in red and by name. Nothing is uninstalled

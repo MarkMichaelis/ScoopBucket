@@ -32,7 +32,8 @@ than avoided.
 ## Testing: a green PR check is not verification
 
 The PR gate (`test.yml`) runs only the `Light` Pester tag, plus
-`PackagePickerRemovalReal.Tests.ps1` on a machine of its own. `Heavy` tests do run in
+`PackagePickerRemovalReal`, `OtherInstallReal` and `PackageMoveReal.Tests.ps1`, each on
+a machine of its own. `Heavy` tests do run in
 CI — but in `validate-installs.yml`, which fires on push to `main`, i.e. *after*
 merge, and only over five named test files. So a new manifest's `Heavy` /
 `Install` tests, where `Install-LocalManifest` coverage lives, have no CI coverage

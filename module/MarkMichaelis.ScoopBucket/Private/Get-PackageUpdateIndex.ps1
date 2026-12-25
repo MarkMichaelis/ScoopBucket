@@ -177,7 +177,9 @@ function Get-PackageUpdateIndex {
           - dotnetTool: `dotnet tool list -g` (installed only; Available unknown)
 
         Only the engines named in -Installers are probed. Any probe failure
-        leaves that engine's map empty (callers treat a missing entry as
+        leaves that engine's map empty, or out: scoop and npm list only what
+        is outdated, so an empty map would read as "everything is current"
+        (callers treat a missing entry as
         "unknown" and fall back to optimistic behaviour) -- a flaky probe must
         never abort the sweep.
     #>
@@ -235,16 +237,21 @@ function Get-PackageUpdateIndex {
 
     if ($want.Contains('scoop') -and (Get-Command scoop -ErrorAction SilentlyContinue)) {
         try {
-            $out = & scoop status *>&1
+            # --local: the versions come from the buckets on disk either way.
+            # Without it scoop also fetches every bucket, only to say that one
+            # is out of date, which nothing here reads.
+            $out = & scoop status --local *>&1
             $index['scoop'] = ConvertFrom-ScoopStatus @($out)
-        } catch { Write-Verbose "Get-PackageUpdateIndex/scoop: $($_.Exception.Message)"; $index['scoop'] = @{} }
+        } catch { Write-Verbose "Get-PackageUpdateIndex/scoop: $($_.Exception.Message)" }
     }
 
     if ($want.Contains('npmGlobal') -and (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
         try {
             $out = & npm.cmd outdated -g --json 2>$null
-            $index['npmGlobal'] = ConvertFrom-NpmOutdated ([string]($out -join "`n"))
-        } catch { Write-Verbose "Get-PackageUpdateIndex/npm: $($_.Exception.Message)"; $index['npmGlobal'] = @{} }
+            $outdated = ConvertFrom-NpmOutdated ([string]($out -join "`n"))
+            # Offline, npm answers { "error": ... }: that is no answer.
+            if (-not $outdated.ContainsKey('error')) { $index['npmGlobal'] = $outdated }
+        } catch { Write-Verbose "Get-PackageUpdateIndex/npm: $($_.Exception.Message)" }
     }
 
     if ($want.Contains('dotnetTool') -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {

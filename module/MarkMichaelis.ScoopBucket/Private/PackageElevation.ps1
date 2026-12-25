@@ -332,6 +332,7 @@ function Invoke-ElevatedInstallBatch {
         First          = $Admin.First
         Manifests      = $Admin.Manifests
         Removals       = $Admin.Removals
+        Moves          = $Admin.Moves
         BucketPath     = $BucketPath
         NoUpgrade      = [bool]$NoUpgrade
         SkipCompletion = [bool]$SkipCompletion
@@ -373,6 +374,9 @@ function Invoke-ElevatedInstallBatch {
         foreach ($label in $Admin.Labels) {
             $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not installed: $why."
         }
+        foreach ($label in @($Admin.Moves.Labels | Where-Object { $_ })) {
+            $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not moved: $why."
+        }
         foreach ($label in @($Admin.Removals.Labels | Where-Object { $_ })) {
             $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Operation 'Uninstall' -Message "Not uninstalled: $why."
         }
@@ -385,7 +389,7 @@ function Invoke-InstallSpec {
     <#
     .SYNOPSIS
         The elevated child's side: uninstall what the picker marked (#697),
-        install the admin batch, and save every result row for the parent
+        move what it marked to be moved (#727), install the admin batch, and save every result row for the parent
         window.
     #>
     param(
@@ -415,6 +419,9 @@ function Invoke-InstallSpec {
         foreach ($row in @(Invoke-RemovalBatch -Batch $spec.Removals -SkipCompletion:$common.SkipCompletion)) { $rows.Add($row) }
     }
     . $runManifests @($spec.First)
+    if ($spec.Moves) {
+        foreach ($row in @(Invoke-MoveBatch -Batch $spec.Moves -NoUpgrade:$common.NoUpgrade -SkipCompletion:$common.SkipCompletion)) { $rows.Add($row) }
+    }
     foreach ($e in @($spec.Entries)) {
         try {
             $pkgs = @(Get-BundlePackageObjects -BundlePath $e.BundlePath)

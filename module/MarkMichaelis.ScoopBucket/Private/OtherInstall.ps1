@@ -125,15 +125,23 @@ function Get-OtherInstall {
         if ($paths.Count -lt $clis.Count) { $paths = @() }
     }
 
+    $row = Get-OtherInstallRow -Package $Package -App $App | Select-Object -First 1
+    if ($row) { return "'$($row.Name)' is already on this PC" }
+    if ($paths.Count) { return "$(@($Package.CliCommands)[0]) already runs from $($paths[0])" }
+    $null
+}
+
+function Get-OtherInstallRow {
+    # The installed apps, among -App, that are the package's app by name.
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][object]$Package, [AllowNull()][AllowEmptyCollection()][object[]]$App)
     $wanted = @([regex]::Escape((Get-ComparableAppName -Name $Package.Name))) + @($script:OtherInstallNames[[string]$Package.Name] | Where-Object { $_ })
     $pattern = '^(?:' + ($wanted -join '|') + ')$'
     foreach ($row in $App) {
         if (-not $row -or -not $row.Name) { continue }
         if ([string]$row.Id -match $script:NotTheAppId) { continue }
-        if ((Get-ComparableAppName -Name $row.Name) -match $pattern) { return "'$($row.Name)' is already on this PC" }
+        if ((Get-ComparableAppName -Name $row.Name) -match $pattern) { $row }
     }
-    if ($paths.Count) { return "$(@($Package.CliCommands)[0]) already runs from $($paths[0])" }
-    $null
 }
 
 function Get-InstalledAppRow {
@@ -166,7 +174,9 @@ function Get-UninstallEntryRow {
             @{ Path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; Id = 'ARP\User\X64' })) {
         foreach ($key in @(Get-ChildItem -LiteralPath $root.Path -ErrorAction Ignore)) {
             $name = [string]$key.GetValue('DisplayName')
-            if ($name -and $key.GetValue('SystemComponent') -ne 1) { @{ Name = $name; Id = "$($root.Id)\$($key.PSChildName)" } }
+            if ($name -and $key.GetValue('SystemComponent') -ne 1) {
+                @{ Name = $name; Id = "$($root.Id)\$($key.PSChildName)"; ProductCode = $key.PSChildName; Installed = [string]$key.GetValue('DisplayVersion') }
+            }
         }
     }
 }
@@ -188,6 +198,9 @@ function Find-OtherInstall {
         [AllowNull()][AllowEmptyCollection()][object[]]$App,
         [AllowNull()][hashtable]$EngineRoot
     )
+    # The list is moving this app to the declared engine right now, and looks
+    # after its old copy itself (PackageMove.ps1).
+    if ($script:MovingPackage -and $script:MovingPackage -eq $Package.Name) { return $null }
     if ($Package.Installer -eq 'winget' -and @($App | Where-Object { $_.Id -eq $Package.Id }).Count) { return $null }
     $evidence = Get-OtherInstall -Package $Package -App $App -EngineRoot $EngineRoot
     if (-not $evidence -or (Get-PackagePresence -Package $Package).Present -eq $true) { return $null }

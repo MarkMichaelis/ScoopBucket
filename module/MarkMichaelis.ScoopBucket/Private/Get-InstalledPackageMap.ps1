@@ -20,10 +20,15 @@ function Get-InstalledPackageMap {
         or 'Elsewhere' when it is installed another way (#625).
     .PARAMETER Catalog
         Get-PackageCatalog output.
+    .PARAMETER Detail
+        A hashtable to fill, identity -> @{ UpdateAvailable; Installed;
+        Available; Move }. UpdateAvailable is $true, $false, or $null when
+        nothing can say. Move (Get-PackageMoveSource) is there for an
+        'Elsewhere' app only.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
-    param([Parameter(Mandatory)][object]$Catalog)
+    param([Parameter(Mandatory)][object]$Catalog, [hashtable]$Detail = @{})
 
     $WhatIfPreference = $false   # only reads; see Get-PackagePresence
 
@@ -50,7 +55,7 @@ function Get-InstalledPackageMap {
     $index = @{}
     # winget is always asked: its list is also the inventory of apps
     # installed another way (#625).
-    $bulk = @(@('winget') + @($wanted | Where-Object { $_ -in 'choco', 'dotnetTool' }))
+    $bulk = @(@('winget') + @($wanted | Where-Object { $_ -in 'choco', 'dotnetTool', 'scoop', 'npmGlobal' }))
     if ($bulk) { try { $index = Get-PackageUpdateIndex -Installers $bulk } catch { Write-Verbose "Get-InstalledPackageMap: $($_.Exception.Message)" } }
     $scoopApps = $null
     if ('scoop' -in $wanted -and (Get-Command scoop -ErrorAction SilentlyContinue)) {
@@ -88,6 +93,7 @@ function Get-InstalledPackageMap {
     }
 
     # Installed another way (#625, #699).
+    $chocoRecords = $null
     $apps = @(Get-InstalledAppRow -Index $index)
     $engineRoots = $null
     try { $engineRoots = Get-EngineRootMap } catch { Write-Verbose "Get-InstalledPackageMap: $($_.Exception.Message)" }
@@ -97,6 +103,25 @@ function Get-InstalledPackageMap {
         if (-not (Get-OtherInstall -Package $n.Package -App $apps -EngineRoot $engineRoots)) { continue }
         # The bulk list can miss a Store app that a query for its id finds.
         $map[$id] = if ((Get-PackagePresence -Package $n.Package).Present -eq $true) { $true } else { 'Elsewhere' }
+        if ($map[$id] -is [string]) {
+            if ($null -eq $chocoRecords) { $chocoRecords = Get-ChocoRecordMap -Index $index }
+            $Detail[$id] = @{ Move = Get-PackageMoveSource -Package $n.Package -App $apps -EngineRoot $engineRoots -ChocoRecord $chocoRecords }
+        }
+    }
+
+    # Which installed apps have a newer version.
+    foreach ($id in @($map.Keys)) {
+        if ($map[$id] -isnot [bool] -or -not $map[$id]) { continue }
+        $n = $nodes[$id]
+        # A manifest of this bucket versions its script, not an app.
+        if ($n.Kind -eq 'Manifest' -or $n.Package.CustomInstallScript -or (Get-PickerLinkTarget -Package $n.Package)) { continue }
+        $info = Resolve-PackageVersionInfo -Package $n.Package -Index $index
+        # An update the package's declaration holds back is never applied. For
+        # a Store app winget knows no newer version, so its silence says nothing.
+        $newer = if ($n.Package.HoldUpgrade -or -not $info.Present) { $null }
+                 elseif (-not $info.UpdateAvailable -and [string]$n.Package.Source -eq 'msstore') { $null }
+                 else { $info.UpdateAvailable }
+        $Detail[$id] = @{ UpdateAvailable = $newer; Installed = $info.Installed; Available = $info.Available }
     }
 
     # A custom package with nothing of its own to check that only holds its

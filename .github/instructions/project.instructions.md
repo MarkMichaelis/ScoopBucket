@@ -67,7 +67,8 @@ There is no compile step. The test suite is the build.
 ```
 
 **Gotcha:** the PR gate (`.github/workflows/test.yml`) runs `Light` only, plus
-`PackagePickerRemovalReal.Tests.ps1` on a machine of its own. `Heavy`
+`PackagePickerRemovalReal`, `OtherInstallReal` and `PackageMoveReal.Tests.ps1`, each on
+a machine of its own. `Heavy`
 tests do run in CI, but in `.github/workflows/validate-installs.yml`, which
 triggers on push to `main` and `workflow_dispatch` -- i.e. *after* merge, too
 late to gate a PR. That workflow also names five specific test files rather than
