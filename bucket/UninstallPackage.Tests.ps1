@@ -605,12 +605,16 @@ Import-Module '$($script:moduleManifest -replace "'", "''")' -Force
 if (`$Confirm -eq 'preference') { `$global:ConfirmPreference = 'Low' } elseif (`$Confirm) { `$extra.Confirm = `$Confirm -eq 'yes' }
 Uninstall-Package ConfirmBundle -BucketPath '$($script:bucket)' -SkipCompletion @extra |
     ForEach-Object { "ROW `$(`$_.Name) `$(`$_.Status) `$(`$_.Reason)" }
+"UNREAD `$([Console]::In.ReadLine())"
 "@
         $script:uninstall = {
             param([string]$Confirm, [string[]]$Answers)
             Remove-Item (Join-Path $TestDrive '*.removed')
+            # Windows does not write the questions to redirected output. So the
+            # line after the answers tells how many were asked: one question too
+            # many reads it.
             $pwsh = (Get-Process -Id $PID).Path
-            $output = $Answers | & $pwsh -NoProfile -File $script:child -Confirm $Confirm 2>&1 | Out-String
+            $output = $Answers + 'end of answers' | & $pwsh -NoProfile -File $script:child -Confirm $Confirm 2>&1 | Out-String
             [pscustomobject]@{
                 Output  = $output
                 Rows    = @([regex]::Matches($output, '(?m)^ROW (.*?)\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
@@ -627,7 +631,7 @@ Uninstall-Package ConfirmBundle -BucketPath '$($script:bucket)' -SkipCompletion 
         $r = & $script:uninstall -Confirm $Confirm -Answers 'N', 'Y'
         $r.Rows | Should -Be 'alpha Uninstalled', 'bravo Skipped Not confirmed.' -Because $r.Output
         $r.Removed | Should -Be 'alpha'
-        [regex]::Matches($r.Output, 'Yes to All').Count | Should -Be 2 -Because 'the steps inside an uninstall must not ask again'
+        $r.Output | Should -Match '(?m)^UNREAD end of answers' -Because 'the steps inside an uninstall must not ask again'
     }
 
     It 'does not ask without -Confirm, or with -Confirm:$false' -ForEach @(
@@ -636,6 +640,6 @@ Uninstall-Package ConfirmBundle -BucketPath '$($script:bucket)' -SkipCompletion 
     ) {
         $r = & $script:uninstall -Confirm $Confirm -Answers @()
         $r.Removed | Should -Be 'alpha', 'bravo' -Because $r.Output
-        $r.Output | Should -Not -Match 'Yes to All'
+        $r.Output | Should -Match '(?m)^UNREAD end of answers' -Because 'nothing may be asked'
     }
 }
