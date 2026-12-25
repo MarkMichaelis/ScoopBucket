@@ -4,13 +4,14 @@
 name: Sync Global Rules
 on:
   schedule:
-    - cron: '17 9 * * *'   # daily
+    - cron: '17 9,10 * * *'   # daily: start CI on the update, then land it
   workflow_dispatch:
   push:                    # first run, as soon as this file lands
     branches: [main]
     paths: [.github/workflows/sync-global-rules.yml]
 permissions:
   contents: write
+  actions: write           # start CI on the update, and read its result
   pull-requests: write
 jobs:
   sync:
