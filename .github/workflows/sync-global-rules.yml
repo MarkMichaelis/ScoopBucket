@@ -12,6 +12,7 @@ on:
 permissions:
   contents: write
   actions: write           # start CI on the update, and read its result
+  statuses: write          # report the passed checks that main requires
   pull-requests: write
 jobs:
   sync:
