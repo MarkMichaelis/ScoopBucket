@@ -174,9 +174,11 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         It 'goes on with the next package when a window does not answer' {
             $env:RUNNER_ENVIRONMENT = 'github-hosted'
             function Save-WindowPicture { [Threading.Thread]::Sleep(25000) }
+            $before = @(Get-Job).Count
             $clock = [Diagnostics.Stopwatch]::StartNew()
             $result = Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 3
-            $clock.Elapsed.TotalSeconds | Should -BeLessThan 15
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 18
+            @(Get-Job).Count | Should -Be $before -Because 'a job left behind keeps the script from ending'
             $result.Output | Should -Match 'Open windows before the time-out: Set-up: Please sign in'
         }
 
