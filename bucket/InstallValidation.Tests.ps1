@@ -334,19 +334,21 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             ($plan | Where-Object PackageId -eq 'Tailscale.Tailscale').SkipReason | Should -Match 'service'
         }
 
-        It 'finds an installed package of either scope, and reports a missing one' {
+        It 'finds an installed program and an app package, and reports a missing one' {
             $source = (Get-Content (Join-Path $scripts 'Test-Installs.ps1') -Raw) -replace "`r"
             $source -match '(?ms)^    foreach \(\$r in \$spotCheck\) \{\n.+?^    \}' | Should -BeTrue
             $loop = [scriptblock]::Create($Matches[0])
             $found = @{}
             function Test-Verification { param($Name, $Description, $Test) $found[$Name] = [bool](& $Test) }
-            # winget shows an app package for all users only when asked for the machine.
-            function Test-WingetInstalled { param($PackageId, $Scope) "$PackageId $Scope" -in 'Org.Msix machine', 'Org.User user' }
-            $packages = foreach ($id in 'Msix', 'User', 'Gone') { @{ Name = $id; InstallerType = 'winget'; PackageId = "Org.$id" } }
+            # winget shows an app package for all users only when asked for the
+            # machine, and some programs only when asked for no scope.
+            function cmd { if ("$args" -match 'Org\.Program') { 'Program Org.Program 1.0' } else { 'No installed package found matching input criteria.' } }
+            function Test-WingetInstalled { param($PackageId, $Scope) "$PackageId $Scope" -eq 'Org.Msix machine' }
+            $packages = foreach ($id in 'Msix', 'Program', 'Gone') { @{ Name = $id; InstallerType = 'winget'; PackageId = "Org.$id" } }
             $spotCheck = $packages
             & $loop
             $found['winget-installed:Msix'] | Should -BeTrue
-            $found['winget-installed:User'] | Should -BeTrue
+            $found['winget-installed:Program'] | Should -BeTrue
             $found['winget-installed:Gone'] | Should -BeFalse
         }
     }
