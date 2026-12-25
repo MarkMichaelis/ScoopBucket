@@ -1,4 +1,4 @@
-name: Temporary probe 3
+name: Temporary probe 4
 on:
   push:
     branches: [claude/project-thread-6kchpz]
@@ -19,7 +19,14 @@ jobs:
       - name: Packages on the skip list
         shell: pwsh
         run: |
-          foreach ($id in 'Bitwarden.CLI', 'Notion.Notion', 'Microsoft.Teams', 'Pushbullet.Pushbullet', 'Warp.Warp') {
+          Get-Service mpssvc, bfe, AppXSvc, StateRepository, AppReadiness -ErrorAction Continue | ForEach-Object { "SVC $($_.Name) $($_.Status) $($_.StartType)" }
+          foreach ($n in 'bfe', 'mpsdrv', 'mpssvc') {
+            sc.exe config $n start= demand | Out-Null
+            "SVC start $n $((sc.exe start $n) -join ' ')"
+          }
+          Start-Sleep 5
+          Get-Service mpssvc | ForEach-Object { "SVC $($_.Name) $($_.Status)" }
+          foreach ($id in 'Notion.Notion', 'Microsoft.Teams') {
             $out = winget install --id $id --exact --scope machine --accept-source-agreements --accept-package-agreements --disable-interactivity --silent 2>&1
             $code = $LASTEXITCODE
             $out | Select-Object -Last 5 | ForEach-Object { "OUT $_" }

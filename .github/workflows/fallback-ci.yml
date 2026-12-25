@@ -4,8 +4,8 @@ name: Fallback CI (own Windows container)
 # when GitHub-hosted runners cannot run. When and how to use it: "Local CI
 # Fallback" in .github/instructions/project.instructions.md.
 #
-# It does not cover the tests that need a desktop or winget; the same section
-# lists them.
+# It does not cover the tests that need a desktop or a hosted machine; the same
+# section lists them.
 #
 # There is no pull_request trigger, on purpose: this repository is public, and
 # such a trigger would run a stranger's fork code on the owner's computer.
@@ -86,9 +86,8 @@ jobs:
         shell: pwsh
         run: |
           # The Light suite mocks these commands, and Pester can only mock a
-          # command that exists. Server Core cannot run winget, so a stand-in
-          # that always fails takes its place: a test that calls it for real
-          # must not pass.
+          # command that exists. A stand-in that always fails takes the place
+          # of winget: a Light test that calls it for real must not pass.
           $ErrorActionPreference = 'Stop'
           scoop install gh nodejs-lts dotnet-sdk
           $standIn = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\stand-in"

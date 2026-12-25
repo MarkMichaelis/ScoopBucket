@@ -10,6 +10,7 @@ which is deleted when the job ends.
 | `entrypoint.ps1` | Container entrypoint: `run.cmd`, one job, exit |
 | `RunnerLauncher.psm1` | Helpers: JIT config request, `docker run` arguments, DPAPI token store |
 | `Start-EphemeralRunnerLoop.ps1` | Loop: get a JIT config, `docker run --rm`, repeat |
+| `Install-Winget.ps1` | Run by a job: puts winget on the PATH, because the image has no App Installer |
 | `Install-RunnerHost.ps1` | One-time host setup (elevated, idempotent, never reboots) |
 
 ## How it works
@@ -50,7 +51,8 @@ servercore-ltsc2025`. Point a job at it with
 because workflows on open branches use it. The image is the full Windows Server
 one: winget needs Windows classes that Server Core does not have.
 
-`.github/workflows/fallback-ci.yml` runs the PR checks here when GitHub-hosted
+`.github/workflows/validate-installs.yml` installs every package here after each
+merge. `.github/workflows/fallback-ci.yml` runs the PR checks here when GitHub-hosted
 runners cannot run. See **Local CI Fallback** in
 `.github/instructions/project.instructions.md`.
 

@@ -71,7 +71,9 @@ There is no compile step. The test suite is the build.
 a machine of its own. `Heavy`
 tests do run in CI, but in `.github/workflows/validate-installs.yml`, which
 triggers on push to `main` and `workflow_dispatch` -- i.e. *after* merge, too
-late to gate a PR. That workflow also names five specific test files rather than
+late to gate a PR. It always runs in the Windows container on DAKAR (#730), one
+job after the other. To run it before a merge:
+`gh workflow run validate-installs.yml --ref <branch>`. That workflow also names five specific test files rather than
 running every `Heavy` test, so a new manifest's `Heavy` / `Install` tests -- where
 `Install-LocalManifest` coverage lives -- get no CI coverage at all until they
 are added to it. Run them locally before merging any change to a manifest or its
@@ -116,7 +118,7 @@ Then:
 - The fallback does not cover the package list in a real console
   (`PackagePickerConsole.Tests.ps1`), or the `removal` and `no-second-copy` jobs
   in `ci.yml`. They skip themselves off a GitHub-hosted machine, because they
-  need a desktop or winget. Say in the PR that they did not run. If the PR
+  need a desktop, or install and remove apps. Say in the PR that they did not run. If the PR
   changes the code that lists, installs or removes packages under `module/`, or
   one of those tests: do not merge until hosted CI runs them, because no other
   check covers it.

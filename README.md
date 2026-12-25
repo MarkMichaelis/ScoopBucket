@@ -1339,8 +1339,10 @@ not.
 
 ### Heavy validate-installs — how the work is divided
 
-`validate-installs.yml` runs one job per large bundle and one job, `Others`, for
-all the rest, so that each has a disk and a clock of its own.
+`validate-installs.yml` installs the packages in the Windows container that
+[`scripts/runner/`](scripts/runner/README.md) describes. It runs one job per
+large bundle and one job, `Others`, for all the rest, so that each has a disk and
+a clock of its own.
 `.github/scripts/InstallPlan.ps1` holds the rules:
 
 - **A new bundle needs no change.** It goes into `Others`. To give a bundle a job
@@ -1364,8 +1366,8 @@ To install the packages of one bundle, for example on a test machine:
 ### Heavy validate-installs — local cleanup (`-Cleanup`)
 
 `Test-Installs.ps1` (the Heavy CI driver) installs every package in the
-bucket to prove they work on a clean Windows Server. On hosted runners
-the image is discarded at end-of-job so no cleanup is needed; if you
+bucket to prove they work on a clean Windows Server. In CI the container
+is deleted at end-of-job so no cleanup is needed; if you
 ever run the same script **locally** to debug a CI failure, every
 successful install lingers on your dev box.
 
