@@ -53,13 +53,15 @@ function Update-PathFromRegistry {
 }
 
 function Open-EnvironmentKey {
-    # The registry key that holds the persisted variables of $Scope. The caller closes it.
+    # The registry key that holds the persisted variables of $Scope, or nothing
+    # off Windows. The caller closes it.
     [OutputType([Microsoft.Win32.RegistryKey])]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][ValidateSet('Machine', 'User')][string]$Scope,
         [switch]$Writable
     )
+    if (-not $IsWindows) { return }
     if ($Scope -eq 'Machine') {
         [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $Writable)
     } else {

@@ -37,7 +37,8 @@ function Uninstall-Package {
         Don't touch the profile at all (overrides -KeepCompletion).
 
     .PARAMETER Confirm
-        Ask about each package before anything is removed. A package that is not
+        Ask about each package. The questions for a bundle come before the
+        first package of that bundle is removed. A package that is not
         confirmed is Skipped.
 
     .PARAMETER BucketPath
@@ -59,13 +60,10 @@ function Uninstall-Package {
         [string]$BucketPath
     )
 
-    # The driver asks, once per package. Here -Confirm would only make the steps
-    # that find the package ask (#737).
-    $confirmArgs = @{}
-    if ($PSBoundParameters.ContainsKey('Confirm')) {
-        $confirmArgs['Confirm'] = $PSBoundParameters['Confirm']
-        $ConfirmPreference = 'None'
-    }
+    # The driver asks, once per package. Here -Confirm (or a low
+    # $ConfirmPreference) would only make the steps that find the package ask (#737).
+    $ask = $ConfirmPreference -in 'Low', 'Medium'
+    $ConfirmPreference = 'None'
 
     $bundleArgs = @{}
     if ($BucketPath) { $bundleArgs['BucketPath'] = $BucketPath }
@@ -176,7 +174,7 @@ function Uninstall-Package {
         try {
             Invoke-PackageUninstall -Packages $pkgObjects -Bundle $entry.Bundle `
                 -Name @($entry.Names) -DryRun:$DryRun -KeepCompletion:$KeepCompletion -SkipCompletion:$SkipCompletion `
-                -ErrorAction Continue @confirmArgs
+                -ErrorAction Continue -Confirm:$ask
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {
@@ -195,7 +193,7 @@ function Uninstall-Package {
         try {
             Invoke-PackageUninstall -Packages $pkgObjects -Bundle $b.Bundle `
                 -DryRun:$DryRun -KeepCompletion:$KeepCompletion -SkipCompletion:$SkipCompletion `
-                -ErrorAction Continue @confirmArgs
+                -ErrorAction Continue -Confirm:$ask
         } catch [System.Management.Automation.PipelineStoppedException] {
             throw
         } catch {

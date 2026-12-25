@@ -28,7 +28,8 @@ Describe 'The persisted PATH' -Tag 'Light', 'Module' -Skip:(-not $IsWindows) {
     }
 
     It 'keeps %VARIABLE% entries when Add-MachinePath adds a folder' {
-        & $script:store '%SystemRoot%\system32;C:\Tools'
+        # As the old code left it: the plain kind.
+        $script:key.SetValue('Path', '%SystemRoot%\system32;C:\Tools', 'String')
         Add-MachinePath -Path 'C:\New'
         & $script:stored | Should -BeExactly '%SystemRoot%\system32;C:\Tools;C:\New'
         $script:key.GetValueKind('Path') | Should -Be 'ExpandString' -Because 'Windows expands only this kind'

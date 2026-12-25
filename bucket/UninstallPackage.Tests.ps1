@@ -602,7 +602,7 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'ConfirmBundle'
 param([string]`$Confirm)
 Import-Module '$($script:moduleManifest -replace "'", "''")' -Force
 `$extra = @{}
-if (`$Confirm) { `$extra.Confirm = `$Confirm -eq 'yes' }
+if (`$Confirm -eq 'preference') { `$global:ConfirmPreference = 'Low' } elseif (`$Confirm) { `$extra.Confirm = `$Confirm -eq 'yes' }
 Uninstall-Package ConfirmBundle -BucketPath '$($script:bucket)' -SkipCompletion @extra |
     ForEach-Object { "ROW `$(`$_.Name) `$(`$_.Status) `$(`$_.Reason)" }
 "@
@@ -619,16 +619,22 @@ Uninstall-Package ConfirmBundle -BucketPath '$($script:bucket)' -SkipCompletion 
         }
     }
 
-    It 'asks once for each package, and leaves the one that is declined' {
+    It 'asks once for each package, and leaves the one that is declined (<Confirm>)' -ForEach @(
+        @{ Confirm = 'yes' }
+        @{ Confirm = 'preference' }
+    ) {
         # The last package goes first.
-        $r = & $script:uninstall -Confirm 'yes' -Answers 'N', 'Y'
+        $r = & $script:uninstall -Confirm $Confirm -Answers 'N', 'Y'
         $r.Rows | Should -Be 'alpha Uninstalled', 'bravo Skipped Not confirmed.' -Because $r.Output
         $r.Removed | Should -Be 'alpha'
         [regex]::Matches($r.Output, 'Yes to All').Count | Should -Be 2 -Because 'the steps inside an uninstall must not ask again'
     }
 
-    It 'does not ask without -Confirm' {
-        $r = & $script:uninstall -Confirm '' -Answers @()
+    It 'does not ask without -Confirm, or with -Confirm:$false' -ForEach @(
+        @{ Confirm = '' }
+        @{ Confirm = 'no' }
+    ) {
+        $r = & $script:uninstall -Confirm $Confirm -Answers @()
         $r.Removed | Should -Be 'alpha', 'bravo' -Because $r.Output
         $r.Output | Should -Not -Match 'Yes to All'
     }
