@@ -34,6 +34,8 @@ $script:CISkipPackages = @{
     # winget: machine-scope MSIX that also failed on GitHub's headless machines (#85)
     'Notion.Notion'                 = 'Machine-scope winget install resolves an MSIX (unscoped default is nullsoft/per-user); it needs the Windows Firewall service, which a container does not have (0x800706D9, #730, #465). Do NOT "fix" this with Scope=user -- that silently changes the installed artifact to the per-user nullsoft build; see the Notion Notes in bucket/ClientBasePackages.ps1'
     'Microsoft.Teams'               = 'MSIX-only client (no EXE fallback available via Scope=user); it needs the Windows Firewall service, which a container does not have (0x800706D9, #730, #465)'
+    # winget: installs a service that must run
+    'Tailscale.Tailscale'           = 'Its Windows service does not start in a container, so its installer fails (error 1920, exit 1603, #730)'
     # scoop: its installer is a wizard, started with no arguments
     'MarkMichaelis/McAfeeUninstall' = 'Starts the McAfee removal wizard (MCPR.exe), which opens a window and waits for a person; it has no silent mode (#578)'
 }

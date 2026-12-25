@@ -68,6 +68,8 @@ General, so that no such run starts without the owner.
 - **App packages that need the Windows Firewall service**, such as Notion and
   Microsoft Teams (`0x800706D9`): Windows keeps that service disabled in a
   container. Other app packages for all users do install.
+- **Tailscale**: its Windows service does not start in a container, so its
+  installer fails.
 - **Anything that needs a window or a person**, such as a wizard or a sign-in.
 - **Checks that expect Visual Studio**: GitHub's image has it, this one does not.
 
