@@ -1,7 +1,15 @@
 # rclone filter of the GitFolderBackup package: the first rule that matches wins.
 # rclone runs with --ignore-case.
 
-# Everything in .git comes first: a branch can have the name of a folder that
+# Files that Dropbox refuses to store. Each one would count as an error, and
+# after an error rclone moves no deleted files aside.
+- desktop.ini
+- thumbs.db
+- .ds_store
+- .dropbox
+- .dropbox.attr
+
+# Everything else in .git comes next: a branch can have the name of a folder that
 # is left out below, such as bin/x or venv/x.
 + .git/**
 
