@@ -13,8 +13,7 @@
 # is left out below, such as bin/x or venv/x.
 + .git/**
 
-# Folders that a tool can make again. Not dist or build: some repositories
-# commit those.
+# Folders that a tool can make again. More of them are at the end.
 - node_modules/**
 - bin/**
 - obj/**
@@ -50,3 +49,35 @@
 - client_secret*.json
 - Google.Apis.Auth.OAuth2.Responses.TokenResponse-*
 - *password*.txt
+
+# Build and test output. Committed files are in .git, which the backup keeps.
+# Not build or packages: those names often hold scripts or source. A packages
+# folder loses only what NuGet restored, such as packages/Moq.4.20.70.
+# A web library in lib/<name>/dist is no output of the repository.
++ lib/*/dist/**
+- dist/**
+- publish/**
+- packages/*.[0-9]*.[0-9]*/**
+- .next/**
+- .angular/**
+- .local-chromium/**
+- .playwright-mcp/**
+- playwright-report/**
+- blob-report/**
+- test-results/**
+- test-output/**
+- preview-output/**
+- review-output/**
+- .evidence/**
+- coverage/**
+- coveragereport/**
+- .nyc_output/**
+- .pytest_cache/**
+- BenchmarkDotNet.Artifacts/**
+- StrykerOutput/**
+- *.trx
+- *.coverage
+- coverage.cobertura.xml
+- *.binlog
+- *.pdb
+- *.tsbuildinfo
