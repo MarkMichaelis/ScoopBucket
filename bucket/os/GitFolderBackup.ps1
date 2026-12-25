@@ -130,9 +130,11 @@ function Get-GitFolderBackupArgument {
         '--ignore-case'
         '--skip-links'
         # Dropbox takes the files of all transfers as one batch, so more of them
-        # make many small files faster. It lists one folder per request, so more
-        # checkers make the comparison faster.
-        '--transfers', '16', '--checkers', '16'
+        # make many small files faster.
+        '--transfers', '16'
+        # Measured with 16,000 folders: without this limit Dropbox answered "too
+        # many requests", and each time rclone waited 5 minutes. With it, never.
+        '--tpslimit', '12'
         # Fail instead of asking for a password that nobody can type.
         '--ask-password=false'
         # Ending the task does not end rclone, so rclone must stop by itself

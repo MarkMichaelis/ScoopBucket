@@ -340,7 +340,8 @@ PowerShell 7.5 or Claude Code is missing.
 (`\MarkMichaelis.ScoopBucket\GitFolderBackup`) that uploads `D:\Git`, or
 `C:\Git`, to `Backup/Git/<computer name>` in Dropbox with rclone, one way. It
 protects work that is not pushed yet. It runs at 03:00, or at the next chance
-after a missed start, as you, not elevated and without a window.
+after a missed start, as you, not elevated and without a window. Dropbox limits
+how fast rclone may compare folders: 16,000 folders take about an hour.
 
 rclone uploads straight to Dropbox with its own sign-in, not through the
 Dropbox app. The first command below opens the browser, where you approve

@@ -88,6 +88,11 @@ Describe 'Install-GitFolderBackup' -Tag 'Light' {
         }
     }
 
+    It 'limits the requests a second, so that Dropbox does not make rclone wait' {
+        Install-GitFolderBackup @install
+        Should -Invoke Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { $Action.Arguments -match ' --tpslimit 12 ' }
+    }
+
     It 'stages the filter that the task reads, also on a second run' {
         Install-GitFolderBackup @install
         Install-GitFolderBackup @install
