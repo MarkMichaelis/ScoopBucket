@@ -634,11 +634,12 @@ function Get-AIAgentsRemoteMcpServer {
     }
 }
 
-function Test-McpFromClaudeConnector {
+function Test-McpServerProvided {
     <#
     .SYNOPSIS
-        Does this agent get this server from the Claude account's connector?
-        Then an entry in its config file is the user's own, or an old copy.
+        Does this agent already have this server? Claude gets it from the
+        account's connector, and GitHub is built into GitHub Copilot CLI. Then
+        an entry in its config file is the user's own, or an old copy.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -646,7 +647,8 @@ function Test-McpFromClaudeConnector {
         [Parameter(Mandatory)][string]$AgentLabel,
         [Parameter(Mandatory)][string]$ServerName
     )
-    $AgentLabel -in 'Claude Desktop', 'Claude Code CLI' -and (Get-AIAgentsRemoteMcpServer).ContainsKey($ServerName)
+    ($AgentLabel -in 'Claude Desktop', 'Claude Code CLI' -and (Get-AIAgentsRemoteMcpServer).ContainsKey($ServerName)) -or
+        ($AgentLabel -eq 'GitHub Copilot CLI' -and $ServerName -eq 'github')
 }
 
 function Get-AIAgentsMcpNpmPackage {
@@ -1275,7 +1277,7 @@ function Install-AIAgentsMcpConfiguration {
                 if ($remote.ContainsKey($server.Name)) {
                     Remove-McpLocalCopyFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $server.Name -Package $remote[$server.Name].Package -Shim $remote[$server.Name].Shim
                 }
-                if (Test-McpFromClaudeConnector -AgentLabel $agent.Label -ServerName $server.Name) {
+                if ($claude -contains $agent.Label) {
                     Write-Host "$($agent.Label): $($server.Name) MCP comes from the connector in your Claude account (https://claude.ai/customize/connectors)."
                     continue
                 }
@@ -1329,7 +1331,7 @@ function Test-AIAgentsMcpServer {
     param([Parameter(Mandatory)][string]$Name)
 
     foreach ($agent in Get-AIAgentsMcpJsonAgent) {
-        if (Test-McpFromClaudeConnector -AgentLabel $agent.Label -ServerName $Name) { continue }
+        if (Test-McpServerProvided -AgentLabel $agent.Label -ServerName $Name) { continue }
         if (-not (Test-Path -LiteralPath $agent.Path)) { continue }
         try { $config = Read-McpJsonConfig -Path $agent.Path } catch { continue }
         if ($config['mcpServers'] -is [System.Collections.IDictionary] -and
@@ -1381,7 +1383,7 @@ function Uninstall-AIAgentsMcpServer {
     param([Parameter(Mandatory)][string]$Name)
 
     foreach ($agent in Get-AIAgentsMcpJsonAgent) {
-        if (Test-McpFromClaudeConnector -AgentLabel $agent.Label -ServerName $Name) {
+        if (Test-McpServerProvided -AgentLabel $agent.Label -ServerName $Name) {
             $copy = (Get-AIAgentsRemoteMcpServer)[$Name]
             Remove-McpLocalCopyFromJsonConfig -Path $agent.Path -AgentLabel $agent.Label -ServerName $Name -Package $copy.Package -Shim $copy.Shim
             continue

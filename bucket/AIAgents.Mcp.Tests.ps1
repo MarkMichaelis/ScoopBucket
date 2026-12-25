@@ -950,8 +950,9 @@ args = ["-y", "@upstash/context7-mcp"]
             (& $script:Servers 'Claude Code CLI').Keys | Should -Be 'github'
             Mock Clear-PersistedGitHubToken { }
             Mock Test-MachineGitHubTokenPresent { $false }
+            "{ `"mcpServers`": { `"github`": $Entry } }" | Set-Content $script:Paths['GitHub Copilot CLI']
             Uninstall-AIAgentsMcpServer -Name 'github' 6>$null
-            (& $script:Servers 'Claude Code CLI').Keys | Should -Be 'github'
+            foreach ($agent in 'Claude Code CLI', 'GitHub Copilot CLI') { (& $script:Servers $agent).Keys | Should -Be 'github' }
             Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse
         }
 
