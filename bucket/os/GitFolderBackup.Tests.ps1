@@ -30,6 +30,32 @@ Describe 'Find-GitFolder' -Tag 'Light' {
     }
 }
 
+Describe 'Find-DataFolder' -Tag 'Light' {
+    BeforeAll {
+        $script:dropbox = Join-Path $TestDrive 'Dropbox'
+        $script:dataFolder = Join-Path $TestDrive 'Data'
+        New-Item -ItemType Directory -Path $dropbox, $dataFolder -Force | Out-Null
+        $script:info = Join-Path $TestDrive 'info.json'
+        @{ personal = @{ path = $dropbox } } | ConvertTo-Json | Set-Content -LiteralPath $info
+    }
+
+    It 'uses $env:Data when it is set' {
+        Find-DataFolder -DataVariable $dataFolder -DropboxInfoPath $info | Should -Be $dataFolder
+    }
+
+    It 'uses the Dropbox folder when $env:Data is not set' {
+        Find-DataFolder -DataVariable '' -DropboxInfoPath $info | Should -Be $dropbox
+    }
+
+    It 'returns nothing for a $env:Data folder that does not exist, instead of picking another folder' {
+        Find-DataFolder -DataVariable (Join-Path $TestDrive 'gone') -DropboxInfoPath $info | Should -BeNullOrEmpty
+    }
+
+    It 'returns nothing without $env:Data and Dropbox' {
+        Find-DataFolder -DataVariable '' -DropboxInfoPath (Join-Path $TestDrive 'none.json') | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Install-GitFolderBackup' -Tag 'Light' {
     BeforeEach {
         $script:root = Join-Path $TestDrive ([guid]::NewGuid())
@@ -82,13 +108,20 @@ Describe 'Install-GitFolderBackup' -Tag 'Light' {
         Should -Invoke Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { -not $Settings.Enabled }
     }
 
+    It 'copies to the folder that Find-DataFolder returns' {
+        $install.Remove('DataFolder')
+        Mock Find-DataFolder { 'C:\Found' }
+        Install-GitFolderBackup @install
+        Should -Invoke Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { $Action.Arguments.Contains(' C:\Found\Backup\Git\PC1 ') }
+    }
+
     It 'registers nothing, and says why, when <Missing> is missing' -ForEach @(
         @{ Missing = 'the Data folder'; Message = '*$env:Data*' }
         @{ Missing = 'the Git folder'; Message = '*D:\Git nor C:\Git*' }
         @{ Missing = 'rclone'; Message = '*Install-Package rclone*' }
     ) {
         switch ($Missing) {
-            'the Data folder' { $install.DataFolder = Join-Path $root 'gone' }
+            'the Data folder' { $install.Remove('DataFolder'); Mock Find-DataFolder { } }
             'the Git folder' { Mock Find-GitFolder { } }
             'rclone' { Mock Find-Rclone { } }
         }
@@ -119,13 +152,16 @@ Describe 'The copy' -Tag 'Light' -Skip:(-not $hasRclone) {
         $script:target = Join-Path $TestDrive 'Backup'
         $script:kept = @(
             'repo\.git\HEAD', 'repo\.git\refs\heads\bin\x', 'repo\.git\refs\heads\venv\x', 'repo\.git\worktrees\w\HEAD'
-            'repo\uncommitted.txt', 'repo\.env', 'repo\dist\app.js', 'repo\worktrees\notes.md', 'loose.txt'
+            'repo\uncommitted.txt', 'repo\.env', 'repo\dist\app.js', 'repo\dist\credentials.js', 'repo\TokenParser.cs', 'repo\tokenizer.json', 'repo\worktrees\notes.md', 'loose.txt'
         )
         $script:leftOut = @(
             'repo\node_modules\a\index.js', 'repo\src\Bin\Debug\a.dll', 'repo\obj\a.cache', 'repo\.vs\a.suo'
             'repo\.venv\a.py', 'repo\__pycache__\a.pyc', 'repo\TestResults\a.trx'
             'repo\.worktrees\w\a.txt', 'repo\.claude\worktrees\w\a.txt'
-            'repo\traffic.har', 'repo\.har-captures\raw.ndjson', 'repo\storageState.json', 'repo\my-cookies.json', 'repo\profile\Local State', 'repo\profile\Default\Network\Cookies'
+            'repo\traffic.har', 'repo\.har-captures\raw.ndjson', 'repo\storageState.json', 'repo\my-cookies.json'
+            'repo\.service\token.json', 'repo\tokens.json', 'repo\token.pickle', 'repo\secrets.json', 'repo\GmailCredentials.json', 'repo\client_secret_1.json', 'repo\my.password.txt'
+            'repo\tokens\Google.Apis.Auth.OAuth2.Responses.TokenResponse-user', 'repo\python_env\Lib\site-packages\a.py'
+            'repo\profile\Local State', 'repo\profile\Default\Network\Cookies'
             'repo\firefox\cookies.sqlite', 'repo\firefox\key4.db'
         )
         foreach ($file in $kept + $leftOut) { New-TestFile (Join-Path $source $file) }
