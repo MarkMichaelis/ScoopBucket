@@ -92,7 +92,7 @@ function Get-PackageMoveSource {
         [AllowNull()][hashtable]$ChocoRecord
     )
     $source = [pscustomobject]@{
-        CanMove = $false; Why = ''; From = 'its own installer'; Kind = ''; Id = ''; Name = ''; Version = ''
+        CanMove = $false; Why = ''; From = 'its own installer'; Kind = ''; Id = ''; Entry = ''; Name = ''; Version = ''
         Machine = $true; ChocoId = @(Get-ChocoRecordId -Package $Package -ChocoRecord $ChocoRecord)
     }
 
@@ -129,6 +129,7 @@ function Get-PackageMoveSource {
     } elseif ($owned.Count -eq 0 -and $programs.Count -eq 1) {
         $source.Kind = 'program'
         $source.Id = [string]$programs[0]['ProductCode']
+        $source.Entry = [string]$programs[0]['Id']
         $source.Version = [string]$programs[0]['Installed']
         $source.Machine = [string]$programs[0]['Id'] -notmatch '^ARP\\User\\'
         $source.Name = [string]$programs[0]['Name']
@@ -296,8 +297,9 @@ function Invoke-PackageMove {
     if (-not $package) { return & $fail "bundle '$Bundle' does not declare it" }
 
     # A companion that is checked is installed on its own, in the window it
-    # belongs in, so the move leaves them all out.
-    $Skip = @($Skip) + @($package.Companions | Where-Object { $_ -and $package.DependsOn -notcontains $_ }) | Where-Object { $_ }
+    # belongs in, so the move leaves them all out. The app can be a companion
+    # itself: the list then skips it for the app it comes with, not here.
+    $Skip = @($Skip) + @($package.Companions | Where-Object { $_ -and $package.DependsOn -notcontains $_ }) | Where-Object { $_ -and $_ -ne $Name }
 
     # Looked up again here: this may be the admin process, and time has passed.
     $survey = {
@@ -343,11 +345,12 @@ function Invoke-PackageMove {
             # What the app needs comes first: if that fails, the old copy stays.
             $needs = @($package.DependsOn | Where-Object { $_ -and $Skip -notcontains $_ })
             if ($needs) {
-                $needRows = @(& $install $needs $Skip)
+                # Not the app itself, which can be a companion of what it needs.
+                $needRows = @(& $install $needs (@($Skip) + $Name))
                 $needRows
                 $failed = @($needRows | Where-Object Status -EQ 'Failed')
                 if ($failed) { return & $fail "Not moved: it needs $($failed.Name -join ', '), which did not install. The old copy, from $($source.From), is still there." }
-                $Skip = @($Skip) + $needs + @($needRows.Name)
+                $Skip = @($Skip) + $needs + @($needRows.Name) | Where-Object { $_ -and $_ -ne $Name }
             }
             $stage = "The old copy, from $($source.From), may be gone. Check before you run the list again."
             $why = switch ($source.Kind) {
@@ -412,8 +415,8 @@ function Invoke-PackageMove {
             # share a folder. If they do, or may, its uninstaller could delete
             # the new copy.
             $entries = @((& $survey).Rows)
-            $oldEntry = $entries | Where-Object { [string]$_['ProductCode'] -eq $source.Id } | Select-Object -First 1
-            $newEntries = @($entries | Where-Object { [string]$_['ProductCode'] -ne $source.Id })
+            $oldEntry = $entries | Where-Object { [string]$_['Id'] -eq $source.Entry } | Select-Object -First 1
+            $newEntries = @($entries | Where-Object { [string]$_['Id'] -ne $source.Entry })
             if ($oldEntry -and $newEntries) {
                 $folder = { param($e) ([string]$e['Folder']).Trim('" ').TrimEnd('\') }
                 $folders = @($newEntries | ForEach-Object { & $folder $_ })
@@ -421,6 +424,9 @@ function Invoke-PackageMove {
                 $shared = -not $was -or @($folders | Where-Object { -not $_ -or "$_\".StartsWith("$was\", 'OrdinalIgnoreCase') -or "$was\".StartsWith("$_\", 'OrdinalIgnoreCase') }).Count
                 $why = if ($shared) {
                     'they may share a folder, so removing it could break the new one'
+                } elseif (@($newEntries | Where-Object { [string]$_['ProductCode'] -eq $source.Id }).Count) {
+                    # One key, for all users and for this account.
+                    'both have the same name there, so winget cannot tell them apart'
                 } else { Uninstall-WindowsProgram -Source $source }
                 if ($why) {
                     @($rows | Where-Object Name -NE $Name)
@@ -457,7 +463,7 @@ function Split-MovePlanByElevation {
         $packages = @(Get-BundlePackageObjects -BundlePath $e.BundlePath)
         $companions = @(($packages | Where-Object Name -EQ $e.Name | Select-Object -First 1).Companions)
         # Assigned first: Resolve-PackageOrder emits its list as one object.
-        $needed = try { Resolve-PackageOrder -Packages $packages -Name @($e.Name) -Skip @(@($e.Skip) + $companions | Where-Object { $_ }) } catch { $packages | Where-Object Name -EQ $e.Name }
+        $needed = try { Resolve-PackageOrder -Packages $packages -Name @($e.Name) -Skip @(@($e.Skip) + $companions | Where-Object { $_ -and $_ -ne $e.Name }) } catch { $packages | Where-Object Name -EQ $e.Name }
         if ($e.Machine -or @($needed | Where-Object { $_ -and (Test-PackageNeedsAdmin -Package $_) }).Count) { $admin.Add($e) } else { $user.Add($e) }
     }
     [pscustomobject]@{
