@@ -81,6 +81,11 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             (Get-InstallPlan -Package $office).SkipReason | Should -Match 'license activation'
         }
 
+        It 'skips Lightroom Classic, whose installer waits for an Adobe sign-in' {
+            (Get-InstallPlan -Package $packages | Where-Object PackageId -Like '*AdobeLightroomClassic').SkipReason |
+                Should -Match 'sign-in'
+        }
+
         It 'has no skip entry for a package that no bundle declares' {
             $dead = $script:CISkipPackages.Keys | Where-Object { $_ -notin $packages.Id }
             $dead | Should -BeNullOrEmpty
@@ -144,19 +149,26 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             if ($source -notmatch '(?ms)(function Invoke-WithTimeout\s*\{.+?\n\})') { throw 'Invoke-WithTimeout not found' }
             . ([scriptblock]::Create($Matches[1]))
             function Get-OpenWindow { 'Set-up: Please sign in' }
-            $script:savedActions = $env:GITHUB_ACTIONS
+            function Save-WindowPicture {
+                param($Folder)
+                $null = New-Item -ItemType Directory $Folder -Force
+                Set-Content (Join-Path $Folder 'Set-up.png') 'picture'
+            }
+            $script:savedRunner = $env:RUNNER_ENVIRONMENT; $script:savedTemp = $env:TEMP
         }
-        AfterAll { $env:GITHUB_ACTIONS = $savedActions }
+        BeforeEach { $env:TEMP = Join-Path $TestDrive ([guid]::NewGuid()); $null = New-Item -ItemType Directory $env:TEMP }
+        AfterEach { $env:RUNNER_ENVIRONMENT = $savedRunner; $env:TEMP = $savedTemp }
 
-        It 'names the open windows when a package runs out of time on a runner' {
-            $env:GITHUB_ACTIONS = 'true'
+        It 'names and pictures the open windows when a package runs out of time on a runner' {
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
             $result = Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 3
             $result.TimedOut | Should -BeTrue
             $result.Output   | Should -Match 'Open windows before the time-out: Set-up: Please sign in'
+            Join-Path $env:TEMP 'ScoopBucket\windows\Set-up.png' | Should -Exist
         }
 
         It 'says nothing about windows when the package finishes, and leaves no job behind' {
-            $env:GITHUB_ACTIONS = 'true'
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
             $before = @(Get-Job).Count
             $result = Invoke-WithTimeout -Command 'exit 3' -TimeoutSeconds 60
             $result.ExitCode | Should -Be 3
@@ -164,9 +176,25 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             @(Get-Job).Count | Should -Be $before
         }
 
-        It 'does not read window titles on a workstation' {
-            $env:GITHUB_ACTIONS = $null
+        It 'goes on with the next package when a window does not answer' {
+            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            function Save-WindowPicture { [Threading.Thread]::Sleep(25000) }
+            $before = @(Get-Job).Count
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $result = Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 3
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 18
+            @(Get-Job).Count | Should -Be $before -Because 'a job left behind keeps the script from ending'
+            $result.Output | Should -Match 'Open windows before the time-out: Set-up: Please sign in'
+        }
+
+        It 'uploads the pictures from the folder where the install step saves them' {
+            $workflow | Should -Match '(?m)^\s+\$\{\{ env\.ARTIFACT_DIR \}\}/windows/\*\.png'
+        }
+
+        It 'does not look at the windows on a workstation' {
+            $env:RUNNER_ENVIRONMENT = $null
             (Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 2).Output | Should -Not -Match 'Open windows'
+            Join-Path $env:TEMP 'ScoopBucket\windows' | Should -Not -Exist
         }
     }
 

@@ -244,7 +244,8 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
     }
 
     # Bare manifests of this bucket the owner's outline makes defaults (#563).
-    [Package]@{ Name = 'AdobeLightroomClassic'; Installer = 'scoop'; Id = 'MarkMichaelis/AdobeLightroomClassic' }
+    [Package]@{ Name = 'AdobeLightroomClassic'; Installer = 'scoop'; Id = 'MarkMichaelis/AdobeLightroomClassic'
+        CISkip = 'The installer opens a window that waits for a sign-in to an Adobe account (#578).' }
     [Package]@{ Name = 'Epubor';                Installer = 'scoop'; Id = 'MarkMichaelis/Epubor' }
     [Package]@{ Name = 'SmugMug';               Installer = 'scoop'; Id = 'MarkMichaelis/SmugMug' }
 )
