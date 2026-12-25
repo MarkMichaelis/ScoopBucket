@@ -19,7 +19,9 @@
 # Reasons a package ends up here:
 #   - winget "No applicable installer found" -- only user-scope MSIX/APPX available
 #   - Requires GUI session, license activation, or interactive prompts
-#   - winget resolves a machine-context MSIX -- winget finds AND hash-verifies an
+#   - winget resolves a machine-context MSIX that needs the Windows Firewall
+#     service, which Windows keeps disabled in a container: 0x800706D9 (#730).
+#     On GitHub's hosted machines the reason was another one -- winget finds AND hash-verifies an
 #     applicable installer, but provisioning needs runFullTrust on an interactive
 #     desktop with sideloading, so headless runners return
 #     APPINSTALLER_CLI_ERROR_INSTALL_SYSTEM_NOT_SUPPORTED (-1978334957). See #85, #465.
@@ -29,11 +31,9 @@ $script:CISkipPackages = @{
     'Pushbullet.Pushbullet'         = 'User-scope MSIX only -- no machine installer; no msstore/scoop/choco alternative (#8)'
     # choco: CI-incompatible
     'Office365ProPlus'              = 'Requires GUI session and license activation (exit 17004)'
-    # winget: machine-scope MSIX, same provisioning shape as Claude Desktop (#85) --
-    # runFullTrust requires an interactive desktop with sideloading enabled;
-    # fails headless Server runners with APPINSTALLER_CLI_ERROR_INSTALL_SYSTEM_NOT_SUPPORTED
-    'Notion.Notion'                 = 'Machine-scope winget install resolves an MSIX (unscoped default is nullsoft/per-user); same #85 shape as Claude Desktop on a headless runner (#465). Do NOT "fix" this with Scope=user -- that silently changes the installed artifact to the per-user nullsoft build; see the Notion Notes in bucket/ClientBasePackages.ps1'
-    'Microsoft.Teams'               = 'MSIX-only client (no EXE fallback available via Scope=user); same #85 shape as Claude Desktop on a headless runner (#465)'
+    # winget: machine-scope MSIX that also failed on GitHub's headless machines (#85)
+    'Notion.Notion'                 = 'Machine-scope winget install resolves an MSIX (unscoped default is nullsoft/per-user); it needs the Windows Firewall service, which a container does not have (0x800706D9, #730, #465). Do NOT "fix" this with Scope=user -- that silently changes the installed artifact to the per-user nullsoft build; see the Notion Notes in bucket/ClientBasePackages.ps1'
+    'Microsoft.Teams'               = 'MSIX-only client (no EXE fallback available via Scope=user); it needs the Windows Firewall service, which a container does not have (0x800706D9, #730, #465)'
     # scoop: its installer is a wizard, started with no arguments
     'MarkMichaelis/McAfeeUninstall' = 'Starts the McAfee removal wizard (MCPR.exe), which opens a window and waits for a person; it has no silent mode (#578)'
 }

@@ -83,8 +83,14 @@ Describe 'CLI availability — pinned contract' -Tag 'Heavy','CliAvailability' {
         }
 
         It 'resolves devenv (shim created by Invoke-PostInstallHooks.ps1 via vswhere)' {
-            # The runner image has Visual Studio; no job installs it.
+            # No job installs Visual Studio, and the container has none (#730).
+            # InstallValidation.Tests.ps1 tests the hook without it.
             Skip-UnlessInThisJob -PackageId 'MarkMichaelis/VisualStudio2026Enterprise'
+            $folders = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer",
+                "$env:ProgramFiles\Microsoft Visual Studio\Installer", "$env:ChocolateyInstall\bin"
+            if (-not ($folders | Where-Object { Test-Path -LiteralPath "$_\vswhere.exe" })) {
+                Set-ItResult -Skipped -Because 'this machine has no Visual Studio'
+            }
             $cmd = Get-Command devenv -ErrorAction SilentlyContinue
             $cmd | Should -Not -BeNullOrEmpty
         }
