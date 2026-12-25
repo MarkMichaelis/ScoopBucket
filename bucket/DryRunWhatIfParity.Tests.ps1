@@ -142,3 +142,54 @@ Describe 'Update-Package preview: -WhatIf / -DryRun parity' -Tag 'Light', 'Modul
         Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Update-WingetPackage -Times 1 -Exactly
     }
 }
+
+Describe 'Uninstall-Package preview: -WhatIf / -DryRun parity' -Tag 'Light', 'Module' {
+    BeforeEach {
+        Mock -ModuleName MarkMichaelis.ScoopBucket Uninstall-WingetPackage {
+            if ($WhatIf) { return @{ State = 'Uninstalled'; Reason = '(WhatIf)' } }
+            return @{ State = 'Uninstalled'; Reason = 'REAL-UNINSTALL' }
+        }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Remove-PackageCompletionBlock { }
+        $script:customRan = $false
+    }
+
+    It '<Switch> removes nothing but emits a planned PackageResult row' -ForEach @(
+        @{ Switch = 'WhatIf' }
+        @{ Switch = 'DryRun' }
+    ) {
+        $preview = @{ $Switch = $true }
+        $r = @(Uninstall-Package -Name 'solo' -BucketPath $script:tmpBucket @preview)
+
+        $r.Count  | Should -Be 1
+        $r.Name   | Should -Be 'solo'
+        $r.Reason | Should -Be '(WhatIf)'
+        Should -Not -Invoke -ModuleName MarkMichaelis.ScoopBucket Uninstall-WingetPackage -ParameterFilter { -not $WhatIf }
+    }
+
+    It '<Switch> on a whole bundle removes nothing' -ForEach @(
+        @{ Switch = 'WhatIf' }
+        @{ Switch = 'DryRun' }
+    ) {
+        $preview = @{ $Switch = $true }
+        $r = @(Uninstall-Package -Name 'PreviewBundle' -BucketPath $script:tmpBucket @preview)
+
+        $r.Reason | Should -Be '(WhatIf)'
+        Should -Not -Invoke -ModuleName MarkMichaelis.ScoopBucket Uninstall-WingetPackage -ParameterFilter { -not $WhatIf }
+    }
+
+    It 'Invoke-PackageUninstall -WhatIf runs no custom uninstall script and keeps the completion blocks' {
+        $packages = [Package[]]@(
+            [Package]@{ Name = 'Custom'; Installer = 'custom'; CustomInstallScript = { }; CustomUninstallScript = { $script:customRan = $true } }
+            [Package]@{ Name = 'Cli'; Installer = 'winget'; Id = 'Test.Cli'; CliCommands = @('testcli'); Completion = 'pscompletions'; ExpectedCompletions = @{ testcli = @('a', 'b', 'c') } }
+        )
+        $null = Invoke-PackageUninstall -Packages $packages -Bundle 'PreviewBundle' -WhatIf
+
+        $script:customRan | Should -BeFalse
+        Should -Not -Invoke -ModuleName MarkMichaelis.ScoopBucket Remove-PackageCompletionBlock
+    }
+
+    It 'default (no switch) performs the real uninstall (preview is opt-in)' {
+        $r = @(Uninstall-Package -Name 'solo' -SkipCompletion -BucketPath $script:tmpBucket)
+        $r.Reason | Should -Be 'REAL-UNINSTALL'
+    }
+}

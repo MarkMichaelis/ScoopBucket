@@ -128,6 +128,41 @@ Describe 'AIAgents.Mcp helpers' -Tag 'Light','Bundle' {
             $content | Should -Not -Match '# >>> ScoopBucket'
         }
 
+        It 'keeps a UTF-16 profile readable when it adds and removes the block (#734)' {
+            [IO.File]::WriteAllText($script:ProfilePath, "# caf$([char]0xE9)`r`n", [Text.Encoding]::Unicode)
+            Add-McpProfileSentinel -Path $script:ProfilePath | Should -BeTrue
+            [IO.File]::ReadAllBytes($script:ProfilePath)[0..1] | Should -Be 0xFF, 0xFE
+            [IO.File]::ReadAllText($script:ProfilePath) | Should -Match "^# caf$([char]0xE9)\r\n# >>> ScoopBucket"
+            Remove-McpProfileSentinel -Path $script:ProfilePath | Should -BeTrue
+            [IO.File]::ReadAllBytes($script:ProfilePath)[0..1] | Should -Be 0xFF, 0xFE
+            [IO.File]::ReadAllText($script:ProfilePath).Trim() | Should -BeExactly "# caf$([char]0xE9)"
+        }
+
+        It 'leaves a profile that is not UTF-8 alone, and warns, <Name> (#734)' -ForEach @(
+            @{ Name = 'without a BOM'; Bom = [byte[]]@() }
+            @{ Name = 'with a UTF-8 BOM'; Bom = [byte[]](0xEF, 0xBB, 0xBF) }
+        ) {
+            [byte[]]$before = $Bom + [Text.Encoding]::Latin1.GetBytes("# caf$([char]0xE9)`r`n$(Get-McpProfileSentinelBlock)`r`n")
+            [IO.File]::WriteAllBytes($script:ProfilePath, $before)
+            Remove-McpProfileSentinel -Path $script:ProfilePath -WarningVariable warned -WarningAction SilentlyContinue | Should -BeFalse
+            $warned | Should -Match 'not UTF-8'
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($script:ProfilePath)) | Should -BeExactly ([Convert]::ToHexString($before))
+        }
+
+        It 'warns and carries on when another program keeps it from <Verb> the profile (#734)' -ForEach @(
+            @{ Verb = 'reading'; Access = 'ReadWrite'; Share = 'None'; Message = 'Could not read' }
+            @{ Verb = 'writing'; Access = 'Read'; Share = 'Read'; Message = 'Could not write' }
+        ) {
+            if ($Access -eq 'Read' -and -not $IsWindows) { Set-ItResult -Skipped -Because 'only Windows enforces a lock that allows reading' }
+            [IO.File]::WriteAllText($script:ProfilePath, "# mine`r`n")
+            Add-McpProfileSentinel -Path $script:ProfilePath | Out-Null
+            $lock = [IO.File]::Open($script:ProfilePath, 'Open', $Access, $Share)
+            try {
+                Remove-McpProfileSentinel -Path $script:ProfilePath -WarningVariable warned -WarningAction SilentlyContinue | Should -BeFalse
+            } finally { $lock.Dispose() }
+            $warned | Should -Match $Message
+        }
+
         It 'Remove on a file with only the sentinel deletes the file' {
             Add-McpProfileSentinel -Path $script:ProfilePath | Out-Null
             Remove-McpProfileSentinel -Path $script:ProfilePath | Out-Null

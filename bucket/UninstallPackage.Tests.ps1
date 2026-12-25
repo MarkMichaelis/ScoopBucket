@@ -85,9 +85,8 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
             # `scoop` wrapper; the mutating `scoop uninstall` goes out of
             # process via Invoke-ScoopCommand (#451).
             Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
-                if ($args[0] -eq 'list') { return [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
+                if ($args[0] -eq 'list' -and -not $script:captured) { return [pscustomobject]@{ Name = 'ripgrep'; Version = '13.0.0' } }
                 $global:LASTEXITCODE = 0
-                return ''
             }
             Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
                 $script:captured = $ArgumentList
@@ -104,6 +103,40 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
             # (#464). The bucket prefix is still stripped.
             $script:captured[1] | Should -Be '-g'
             $script:captured[2] | Should -Be 'ripgrep'
+        }
+
+        It 'returns Failed when scoop refuses, with exit code 0, to remove a global app without admin rights (#520)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop { [pscustomobject]@{ Name = '7zip'; Version = '24.0' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
+                $global:LASTEXITCODE = 0
+                'ERROR You need admin rights to uninstall global apps.'
+            }
+            $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' })
+            $r.State  | Should -Be 'Failed'
+            $r.Reason | Should -Match 'admin rights'
+        }
+
+        It 'returns Failed when scoop exits 0 but the app is still installed (#520)' {
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop { [pscustomobject]@{ Name = '7zip'; Version = '24.0' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand {
+                $global:LASTEXITCODE = 0
+                'ERROR The following instances of "7zip" are still running. Close them and try again.'
+            }
+            $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' }) -InformationVariable shown 6>$null
+            @($r)     | Should -HaveCount 1 -Because 'the output of scoop is shown, not returned'
+            "$shown"  | Should -Match 'still running'
+            $r.State  | Should -Be 'Failed'
+            $r.Reason | Should -Match 'still installed'
+        }
+
+        It 'returns Uninstalled when only the copy in the other scope is left' {
+            $script:copies = 2
+            Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
+                1..$script:copies | ForEach-Object { [pscustomobject]@{ Name = '7zip'; Version = '24.0' } }
+            }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ScoopCommand { $script:copies = 1; $global:LASTEXITCODE = 0 }
+            $r = & $script:Engine -Package ([Package]@{ Name = '7-Zip'; Installer = 'scoop'; Id = 'main/7zip' })
+            $r.State | Should -Be 'Uninstalled'
         }
 
         It 'returns NotInstalled when scoop list has no row' {
@@ -185,6 +218,37 @@ Describe 'Uninstall engine dispatchers' -Tag 'Light','Module' {
         }
     }
 
+    Context 'Uninstall engines: the command each one runs' {
+        BeforeEach {
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-ChocolateyAvailable { $true }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Test-WingetPackageInstalled { @{ Installed = $true; Id = 'Test.Id'; Reason = '' } }
+            Mock -ModuleName MarkMichaelis.ScoopBucket Get-Command { [pscustomobject]@{ Name = $Name } } -ParameterFilter { $Name -in 'npm', 'npm.cmd', 'dotnet' }
+            $tool = {
+                $global:LASTEXITCODE = 0
+                if ($args -contains 'list') { 'test-id 1.0.0'; '+-- test-id@1.0.0'; return }
+                $script:toolArgs = @($args)
+                'Removing test-id...'
+                'Done.'
+            }
+            Mock -ModuleName MarkMichaelis.ScoopBucket winget $tool
+            Mock -ModuleName MarkMichaelis.ScoopBucket choco $tool
+            Mock -ModuleName MarkMichaelis.ScoopBucket npm.cmd $tool
+            Mock -ModuleName MarkMichaelis.ScoopBucket dotnet $tool
+        }
+
+        It '<Installer> runs: <Expected>' -ForEach @(
+            @{ Installer = 'winget'; Engine = 'Uninstall-WingetPackage'; Expected = 'uninstall --id Test.Id --exact --silent --accept-source-agreements --scope machine' }
+            @{ Installer = 'choco'; Engine = 'Uninstall-ChocoPackage'; Expected = 'uninstall test-id -y' }
+            @{ Installer = 'npmGlobal'; Engine = 'Uninstall-NpmGlobalPackage'; Expected = 'uninstall -g test-id' }
+            @{ Installer = 'dotnetTool'; Engine = 'Uninstall-DotnetToolPackage'; Expected = 'tool uninstall --global test-id' }
+        ) {
+            $package = [Package]@{ Name = 'Test'; Installer = $Installer; Id = 'test-id' }
+            $r = & (Get-Module MarkMichaelis.ScoopBucket) { param($n, $p) & $n -Package $p } $Engine $package
+            $r.State | Should -Be 'Uninstalled'
+            $script:toolArgs -join ' ' | Should -Be $Expected
+        }
+    }
+
     Context 'Uninstall-DotnetToolPackage' {
         BeforeAll {
             $script:Engine = & (Get-Module MarkMichaelis.ScoopBucket) { Get-Command Uninstall-DotnetToolPackage }
@@ -247,6 +311,26 @@ Describe 'Invoke-PackageUninstall pipeline' -Tag 'Light','Module' {
         $r = Invoke-PackageUninstall -Packages $pkgs -Bundle 'Test' -SkipCompletion
         $script:customRan | Should -BeTrue
         $r[0].Status | Should -Be 'Uninstalled'
+    }
+
+    It 'returns only PackageResult rows when a custom uninstall script writes output' {
+        $pkgs = [Package[]]@(
+            [Package]@{ Name = 'Chatty'; Installer = 'custom'; CustomInstallScript = { }; CustomUninstallScript = { 'removed a file'; 42 } }
+        )
+        $r = @(Invoke-PackageUninstall -Packages $pkgs -Bundle 'Test' -SkipCompletion 6>$null)
+        $r.Count     | Should -Be 1
+        $r[0].Status | Should -Be 'Uninstalled'
+    }
+
+    It 'a custom uninstall script that throws becomes a Failed row, and the next package still goes' {
+        $pkgs = [Package[]]@(
+            [Package]@{ Name = 'Broken'; Installer = 'custom'; CustomInstallScript = { }; CustomUninstallScript = { throw 'locked file' } }
+            [Package]@{ Name = 'Other'; Installer = 'winget'; Id = 'Foo.Other' }
+        )
+        $r = @(Invoke-PackageUninstall -Packages $pkgs -Bundle 'Test' -SkipCompletion -ErrorAction SilentlyContinue)
+        ($r | Where-Object Name -EQ 'Broken').Status | Should -Be 'Failed'
+        ($r | Where-Object Name -EQ 'Broken').Reason | Should -Match 'locked file'
+        ($r | Where-Object Name -EQ 'Other').Status  | Should -Be 'Uninstalled'
     }
 
     It 'records Skipped when Installer=custom has no CustomUninstallScript' {

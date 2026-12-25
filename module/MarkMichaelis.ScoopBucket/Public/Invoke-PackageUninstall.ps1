@@ -41,6 +41,7 @@ function Invoke-PackageUninstall {
 
     .PARAMETER DryRun
         Plan only; engines receive -WhatIf and do not invoke the CLI.
+        The same as -WhatIf.
 
     .PARAMETER KeepCompletion
         Preserve the sentinel completion block in
@@ -61,6 +62,11 @@ function Invoke-PackageUninstall {
         [switch]$SkipCompletion,
         [string]$ProfilePath
     )
+
+    # One preview mechanism, as in Invoke-PackageInstall (#299): -DryRun and
+    # -WhatIf both reach the engines as -WhatIf, so neither removes anything.
+    if ($DryRun) { $WhatIfPreference = $true }
+    $isWhatIf = [bool]$WhatIfPreference
 
     $filtered = if ($Name -and $Name.Count -gt 0) {
         $Packages | Where-Object { $Name -contains $_.Name }
@@ -144,20 +150,21 @@ function Invoke-PackageUninstall {
                     & $addState $pkg 'Skipped' $reason $null
                     continue
                 }
-                if ($DryRun) {
+                if ($isWhatIf) {
                     Write-UpdateStatus -Activity 'Uninstall-Package' "  [DryRun] CustomUninstallScript"
                     $result = @{ State = 'Uninstalled'; Reason = '(DryRun)' }
                 } else {
-                    & $pkg.CustomUninstallScript $pkg
+                    # Its output must not land among the [PackageResult] rows.
+                    & $pkg.CustomUninstallScript $pkg | Out-Host
                     $result = @{ State = 'Uninstalled'; Reason = $null }
                 }
             } else {
                 $result = switch ($pkg.Installer) {
-                    'winget'      { Uninstall-WingetPackage     -Package $pkg -WhatIf:$DryRun }
-                    'scoop'       { Uninstall-ScoopPackage      -Package $pkg -WhatIf:$DryRun }
-                    'choco'       { Uninstall-ChocoPackage      -Package $pkg -WhatIf:$DryRun }
-                    'npmGlobal'   { Uninstall-NpmGlobalPackage  -Package $pkg -WhatIf:$DryRun }
-                    'dotnetTool'  { Uninstall-DotnetToolPackage -Package $pkg -WhatIf:$DryRun }
+                    'winget'      { Uninstall-WingetPackage     -Package $pkg -WhatIf:$isWhatIf }
+                    'scoop'       { Uninstall-ScoopPackage      -Package $pkg -WhatIf:$isWhatIf }
+                    'choco'       { Uninstall-ChocoPackage      -Package $pkg -WhatIf:$isWhatIf }
+                    'npmGlobal'   { Uninstall-NpmGlobalPackage  -Package $pkg -WhatIf:$isWhatIf }
+                    'dotnetTool'  { Uninstall-DotnetToolPackage -Package $pkg -WhatIf:$isWhatIf }
                     default       { throw "Invoke-PackageUninstall: unknown Installer '$($pkg.Installer)' for '$($pkg.Name)'." }
                 }
             }
@@ -180,7 +187,7 @@ function Invoke-PackageUninstall {
             if ($prevInstaller -and $pkg.Installer -ne 'custom' -and $state -ne 'Failed') {
                 Write-UpdateStatus -Activity 'Uninstall-Package' "  [predecessor] $($pkg.Name): also removing the $prevInstaller install"
                 try {
-                    $prevResult = Invoke-PredecessorUninstall -Package $pkg -WhatIf:$DryRun
+                    $prevResult = Invoke-PredecessorUninstall -Package $pkg -WhatIf:$isWhatIf
                 } catch {
                     $prevResult = @{ State = 'Failed'; Reason = "predecessor uninstall threw: $($_.Exception.Message)" }
                 }
@@ -197,7 +204,7 @@ function Invoke-PackageUninstall {
                     # a preview nothing was removed, so say so -- the module's
                     # (DryRun)/(WhatIf) sentinel convention.
                     $state  = 'Uninstalled'
-                    $reason = if ($DryRun) {
+                    $reason = if ($isWhatIf) {
                         "Would also remove the $prevInstaller predecessor ($($pkg.PreviousId)). (DryRun)"
                     } else {
                         "Also removed the $prevInstaller predecessor ($($pkg.PreviousId))."
@@ -218,7 +225,7 @@ function Invoke-PackageUninstall {
         # the caller asked us to keep them. NotInstalled / Failed don't
         # block removal: the block is just text in the profile and
         # there's no reason to keep an orphaned completer registered.
-        if (-not $SkipCompletion -and -not $KeepCompletion -and -not $DryRun -and
+        if (-not $SkipCompletion -and -not $KeepCompletion -and -not $isWhatIf -and
             $pkg.CliCommands.Count -gt 0) {
             foreach ($cli in $pkg.CliCommands) {
                 try {

@@ -233,14 +233,35 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
     [Package]@{
         Name        = 'Readwise Reader'
         Installer   = 'custom'
-        Notes       = 'Sideloaded MSIX; not in winget or Microsoft Store.'
-        UpdateMode  = 'Reinstall'  # re-run the idempotent download-latest MSIX install; VerifyScript gates it.
+        Scope       = 'user'
+        Notes       = 'Per-user installer from readwise.io/read/download; not in winget or Microsoft Store. The MSIX that this package installed before is no longer published (#734).'
+        UpdateMode  = 'Reinstall'  # re-run the idempotent download-latest installer; VerifyScript gates it.
         CustomInstallScript = {
-            $tmp = Join-Path $env:TEMP 'ReadwiseReader.msix'
-            Invoke-WebRequest -Uri 'https://readwise.io/read/download_latest/desktop/windows' -OutFile $tmp
-            try { Add-AppxPackage -Path $tmp } finally { Remove-Item $tmp -ErrorAction Ignore }
+            # A second copy beside the old MSIX would leave two Readers, and
+            # removing an app the user has is not this script's choice.
+            if (Get-AppxPackage -Name '*Readwise*' -ErrorAction SilentlyContinue) {
+                Write-Warning 'Readwise Reader: an older MSIX copy is installed, and Readwise no longer publishes updates for it. Uninstall it in Settings > Apps, then run this again to get the current version.'
+                return
+            }
+            # The silent installer replaces the files of a running Reader.
+            $files = Join-Path $env:LOCALAPPDATA 'Reader\*'
+            if (Get-Process -ErrorAction SilentlyContinue | Where-Object Path -Like $files) {
+                Write-Warning 'Readwise Reader is running, so it was not updated. Close it and run this again.'
+                return
+            }
+            $tmp = Join-Path $env:TEMP 'ReadwiseReader.exe'
+            Invoke-WebRequest -Uri 'https://reader-desktop-releases.readwise.io/Reader.exe' -OutFile $tmp
+            try {
+                $proc = Start-Process -FilePath $tmp -ArgumentList '/S' -Wait -PassThru
+                if ($proc.ExitCode -ne 0) { throw "Readwise Reader installer exited with code $($proc.ExitCode)." }
+            } finally {
+                Remove-Item $tmp -ErrorAction Ignore
+            }
         }
-        VerifyScript = { [bool](Get-AppxPackage -Name '*Readwise*' -ErrorAction SilentlyContinue) }
+        VerifyScript = {
+            (Test-Path (Join-Path $env:LOCALAPPDATA 'Reader\uninstall.exe')) -or
+                [bool](Get-AppxPackage -Name '*Readwise*' -ErrorAction SilentlyContinue)
+        }
     }
 
     # Bare manifests of this bucket the owner's outline makes defaults (#563).

@@ -57,6 +57,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Read-ProfileText: the profile's text and encoding. It refuses a file that a
+# rewrite would damage. The file defines functions only.
+. (Join-Path $PSScriptRoot 'MarkMichaelis.ScoopBucket\Private\ProfileBlock.ps1')
+
 $beginV1Marker  = '# MarkMichaelis.ScoopBucket:Import:BEGIN'
 $beginV4Marker  = '# MarkMichaelis.ScoopBucket:Import:BEGIN v4'
 $endMarker      = '# MarkMichaelis.ScoopBucket:Import:END'
@@ -123,6 +127,8 @@ $endMarker
 if (-not $ProfilePath) {
     throw 'ProfilePath is empty; cannot emit MarkMichaelis.ScoopBucket profile block.'
 }
+# .NET resolves a relative path from the process folder, not from this one.
+$ProfilePath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ProfilePath)
 
 if ($Remove) {
     if ((Test-Path -LiteralPath $moduleDirFile -PathType Leaf) -and
@@ -133,8 +139,9 @@ if ($Remove) {
         Write-Verbose "No profile at $ProfilePath; nothing to remove."
         return
     }
-    $current = Get-Content -Raw -LiteralPath $ProfilePath -ErrorAction SilentlyContinue
-    if ($null -eq $current -or $current -eq '') {
+    $profileText = Read-ProfileText -Path $ProfilePath
+    $current = $profileText.Text
+    if ($current -eq '') {
         Write-Verbose "Profile $ProfilePath is empty; nothing to remove."
         return
     }
@@ -145,7 +152,7 @@ if ($Remove) {
     }
     $updated = [regex]::Replace($current, $removalPattern, "`n")
     if ($PSCmdlet.ShouldProcess($ProfilePath, 'Remove MarkMichaelis.ScoopBucket import block')) {
-        Set-Content -LiteralPath $ProfilePath -Value $updated -Encoding UTF8
+        [System.IO.File]::WriteAllText($ProfilePath, $updated, $profileText.Encoding)
         Write-Verbose "Removed MarkMichaelis.ScoopBucket import block from $ProfilePath."
     }
     return
@@ -174,8 +181,8 @@ if (-not (Test-Path -LiteralPath $ProfilePath)) {
     return
 }
 
-$current = Get-Content -Raw -LiteralPath $ProfilePath -ErrorAction SilentlyContinue
-if ($null -eq $current) { $current = '' }
+$profileText = Read-ProfileText -Path $ProfilePath
+$current = $profileText.Text
 
 # Match any BEGIN marker, v1 (no version suffix) through v4. Use the
 # bare (no-version-suffix) marker as the prefix; a vN line starts
@@ -191,7 +198,7 @@ if ([regex]::IsMatch($current, $existingPattern)) {
     $updated = [regex]::Replace($current, $existingPattern, $evaluator)
     if ($updated -ne $current) {
         if ($PSCmdlet.ShouldProcess($ProfilePath, 'Update MarkMichaelis.ScoopBucket import block to v4')) {
-            Set-Content -LiteralPath $ProfilePath -Value $updated -Encoding UTF8
+            [System.IO.File]::WriteAllText($ProfilePath, $updated, $profileText.Encoding)
             Write-Verbose "Updated MarkMichaelis.ScoopBucket import block in $ProfilePath."
         }
     } else {
@@ -199,7 +206,7 @@ if ([regex]::IsMatch($current, $existingPattern)) {
     }
 } else {
     if ($PSCmdlet.ShouldProcess($ProfilePath, 'Append MarkMichaelis.ScoopBucket import block')) {
-        Add-Content -LiteralPath $ProfilePath -Value $block -Encoding UTF8
+        [System.IO.File]::WriteAllText($ProfilePath, $current + $block + "`r`n", $profileText.Encoding)
         Write-Verbose "Appended MarkMichaelis.ScoopBucket import block to $ProfilePath."
     }
 }

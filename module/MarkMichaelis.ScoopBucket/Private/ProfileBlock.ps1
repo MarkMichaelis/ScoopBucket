@@ -1,3 +1,40 @@
+function Read-ProfileText {
+    <#
+    .SYNOPSIS
+        The text of a PowerShell profile and its encoding, for a caller that
+        writes the whole file back. A missing file is an empty text.
+
+    .DESCRIPTION
+        Throws when the file holds bytes that are not valid in its encoding,
+        such as one that Windows PowerShell saved in the ANSI code page.
+        Without a BOM, the encoding is UTF-8. Reading it as UTF-8
+        anyway turns each accented letter into a replacement character, and
+        writing it back would make that loss permanent.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $encoding = [Text.UTF8Encoding]::new($false)
+    if (-not (Test-Path -LiteralPath $Path)) { return [pscustomobject]@{ Text = ''; Encoding = $encoding } }
+    # A BOM in the file selects its encoding.
+    $reader = [IO.StreamReader]::new($Path, $encoding, $true)
+    try {
+        $null = $reader.Peek()
+        $encoding = $reader.CurrentEncoding
+    } finally { $reader.Dispose() }
+    # Decode strictly here, because the reader does not when it finds a BOM.
+    $strict = [Text.Encoding]::GetEncoding($encoding.CodePage, [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback)
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $start = $encoding.GetPreamble().Length
+    try {
+        $text = $strict.GetString($bytes, $start, $bytes.Length - $start)
+    } catch [Text.DecoderFallbackException] {
+        throw "$Path is not $($encoding.WebName.ToUpperInvariant()) text, so it was left unchanged. Save it as UTF-8 and run this again."
+    }
+    [pscustomobject]@{ Text = $text; Encoding = $encoding }
+}
+
 function Set-ProfileBlock {
     <#
     .SYNOPSIS
@@ -13,7 +50,8 @@ function Set-ProfileBlock {
         and its line endings; a new file gets UTF-8 without a BOM and CRLF.
 
         If the BEGIN and END markers do not pair up (a hand edit), it leaves
-        the profile alone rather than guessing where the block ends.
+        the profile alone rather than guessing where the block ends. A profile
+        that is not UTF-8 or UTF-16 text is left alone too, with an exception.
 
         Returns 'Written', 'Unchanged' or 'Unbalanced'. The caller writes any
         warning, so the caller's -WarningVariable captures it.
@@ -39,16 +77,10 @@ function Set-ProfileBlock {
         [Parameter(Mandatory)][string[]]$Body
     )
 
-    # Read with BOM detection so the rewrite keeps the file's encoding.
-    $content = ''
-    $encoding = [Text.UTF8Encoding]::new($false)
-    if (Test-Path -LiteralPath $ProfilePath) {
-        $reader = [IO.StreamReader]::new($ProfilePath, $encoding, $true)
-        try {
-            $content = $reader.ReadToEnd()
-            $encoding = $reader.CurrentEncoding
-        } finally { $reader.Dispose() }
-    }
+    # The rewrite keeps the file's encoding.
+    $profileText = Read-ProfileText -Path $ProfilePath
+    $content = $profileText.Text
+    $encoding = $profileText.Encoding
 
     $nl = if ($content -match "`r`n" -or $content -notmatch "`n") { "`r`n" } else { "`n" }
 
