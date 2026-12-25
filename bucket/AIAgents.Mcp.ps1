@@ -140,8 +140,9 @@ function Remove-McpProfileSentinel {
     # The whole file is written back, so keep its encoding, and leave a file
     # alone when that would damage it: reading an ANSI profile as UTF-8 loses
     # its accented letters.
-    $reader = [System.IO.StreamReader]::new($Path, [System.Text.UTF8Encoding]::new($false, $true), $true)
+    $reader = $null
     try {
+        $reader = [System.IO.StreamReader]::new($Path, [System.Text.UTF8Encoding]::new($false, $true), $true)
         $content = $reader.ReadToEnd()
         $encoding = $reader.CurrentEncoding
         # The reader is not strict when it finds a BOM, so check again.
@@ -150,7 +151,11 @@ function Remove-McpProfileSentinel {
     } catch [System.Text.DecoderFallbackException] {
         Write-Warning "$Path is not UTF-8 text, so the MCP block was not removed from it. Save it as UTF-8 and run this again."
         return $false
-    } finally { $reader.Dispose() }
+    } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+        # One locked profile must not stop the removal from the others.
+        Write-Warning "Could not read $Path, so the MCP block was not removed from it: $($_.Exception.Message)"
+        return $false
+    } finally { if ($reader) { $reader.Dispose() } }
     if ([string]::IsNullOrEmpty($content)) { return $false }
 
     $startEsc = [regex]::Escape($script:McpProfileSentinelStart)
