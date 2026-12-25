@@ -388,9 +388,40 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         }
 
         It 'uploads the results of every job, also after a failure' {
-            $uploads = [regex]::Matches($workflow, '(?s)if: always\(\)(?:(?!- name:).)*?upload-artifact@v4.*?name: ([^\r\n]+)')
+            $uploads = [regex]::Matches($workflow, '(?s)if: always\(\)(?:(?!- name:).)*?upload-artifact@[0-9a-f]{40} # v4.*?name: ([^\r\n]+)')
             $uploads.Count | Should -Be 2
             foreach ($u in $uploads) { $u.Groups[1].Value | Should -Match 'matrix\.name' }
+        }
+
+        It 'installs in the throwaway container and nowhere else (#730)' {
+            foreach ($name in 'plan', 'validate-installs') {
+                $workflow -match "(?s)\n  ${name}:.+?\n    steps:" | Should -BeTrue
+                $Matches[0] | Should -Match 'runs-on: \[self-hosted, servercore-ltsc2025\]'
+            }
+        }
+
+        It 'gives the container no way to write to the repository, and no fork code (#730)' {
+            $workflow | Should -Not -Match '(?m)^  pull_request(_target)?:'
+            $workflow -match '(?s)\n  plan:.+?(?=\n  # One job files)' | Should -BeTrue
+            $container = $Matches[0]
+            $container | Should -Not -Match ': write|secrets\.|github\.token'
+            $checkouts = [regex]::Matches($container, 'uses: actions/checkout@').Count
+            $checkouts | Should -Be 2
+            [regex]::Matches($container, 'persist-credentials: false').Count | Should -Be $checkouts
+            # A tag can be moved to other code; a commit cannot.
+            foreach ($use in [regex]::Matches($container, 'uses: (\S+)')) { $use.Groups[1].Value | Should -Match '@[0-9a-f]{40}$' }
+        }
+
+        It 'installs also when GitHub refuses to start its own machines (#730)' {
+            $workflow -match '(?s)\n  plan:.+?\n    steps:' | Should -BeTrue
+            $Matches[0] | Should -Match 'if: \$\{\{ !cancelled\(\) \}\}'
+            $workflow -match '(?s)\n  validate-installs:.+?\n    steps:' | Should -BeTrue
+            $Matches[0] | Should -Match "if: \$\{\{ !cancelled\(\) && needs\.plan\.result == 'success' \}\}"
+        }
+
+        It 'lets winget unpack zip files without the Windows shell (#730)' {
+            Get-Content (Join-Path $repoRoot 'scripts\runner\Install-Winget.ps1') -Raw |
+                Should -Match '"archiveExtractionMethod": "tar"'
         }
 
         It 'does not retry a job that filled the disk' {

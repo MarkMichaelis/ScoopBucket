@@ -1,5 +1,10 @@
 name: Validate Package Installs
 
+# Installs every package for real, in the owner's Windows container
+# (scripts/runner/), which is deleted after each job. (#730)
+#
+# There is no pull_request trigger, on purpose: this repository is public, and
+# such a trigger would run a stranger's fork code on the owner's computer.
 on:
   push:
     branches: [main]
@@ -7,6 +12,12 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # The versions on GitHub's windows-latest image, which the checks are known to
+  # pass on. The container has a newer PowerShell, and no Pester 5.
+  PWSH_VERSION: 7.6.11
+  PESTER_VERSION: 5.9.0
 
 jobs:
   verify-versions:
@@ -17,8 +28,6 @@ jobs:
     concurrency:
       group: verify-versions-${{ github.ref }}
       cancel-in-progress: false
-    outputs:
-      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,6 +54,23 @@ jobs:
             Write-Host "::warning::Auto-corrected missing manifest version bump on main: $triggered -> $current. Install the opt-in pre-push hook (git config core.hooksPath .githooks) to have this happen locally."
           }
 
+  # Not in verify-versions, so that the installs also run when GitHub refuses to
+  # start hosted jobs.
+  plan:
+    name: Divide the bundles into jobs
+    needs: verify-versions
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, servercore-ltsc2025]
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
       # One job per large bundle and one for all the others, so that each has a
       # disk and a clock of its own (#578). A new bundle is included by itself.
       - name: Divide the bundles into jobs
@@ -59,16 +85,17 @@ jobs:
 
   validate-installs:
     name: Install & Validate Packages (${{ matrix.name }})
-    needs: verify-versions
-    runs-on: windows-2025
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: [self-hosted, servercore-ltsc2025]
     # Every step has a limit of its own, and they fit in this one. A step that
     # runs out of time fails the job, so it is reported; a job that does is only
     # 'cancelled', and nobody hears of it.
-    timeout-minutes: 180
+    timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.verify-versions.outputs.jobs) }}
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
     # A newer push replaces the installs of an older one. This is per job and not
     # for the workflow, because verify-versions must not stop halfway.
     concurrency:
@@ -78,10 +105,28 @@ jobs:
     steps:
       - name: Checkout repository
         timeout-minutes: 5
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Use the PowerShell and Pester versions of the hosted image
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:RUNNER_TEMP\pwsh.zip"
+          $dir = "$env:RUNNER_TEMP\pwsh"
+          Invoke-WebRequest "https://github.com/PowerShell/PowerShell/releases/download/v$env:PWSH_VERSION/PowerShell-$env:PWSH_VERSION-win-x64.zip" -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Append
+          & "$dir\pwsh.exe" -NoProfile -Command {
+            $ErrorActionPreference = 'Stop'
+            Install-Module Pester -RequiredVersion $env:PESTER_VERSION -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Pester $env:PESTER_VERSION did not install" }
 
       - name: Resolve artifact paths
         timeout-minutes: 5
@@ -97,19 +142,10 @@ jobs:
           "ARTIFACT_DIR=$artifactDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Artifact dir: $artifactDir"
 
-      - name: Accept winget source agreements
-        timeout-minutes: 5
+      - name: Install winget
+        timeout-minutes: 10
         shell: pwsh
-        run: |
-          # winget sources occasionally land in a corrupted/stale state on
-          # fresh runners (exit 0x8A15000F "Data required by the source is
-          # missing" on subsequent installs). Reset + re-add + update gives
-          # us a clean baseline before any install attempt.
-          Write-Host "winget source reset --force"
-          winget source reset --force --disable-interactivity 2>&1 | ForEach-Object { Write-Host $_ }
-          Write-Host "winget source update --accept-source-agreements"
-          winget source update --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { Write-Host $_ }
-          winget source list
+        run: ./scripts/runner/Install-Winget.ps1
 
       - name: Bootstrap Chocolatey
         timeout-minutes: 5
@@ -120,6 +156,7 @@ jobs:
           if (-not (Get-Command choco -ErrorAction Ignore)) {
             Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
           }
+          Join-Path $env:ProgramData 'chocolatey\bin' | Out-File -FilePath $env:GITHUB_PATH -Append
           choco feature enable -n allowGlobalConfirmation
           choco feature enable -n allowEmptyChecksums
 
@@ -167,7 +204,7 @@ jobs:
           # NOTE: -Cleanup is intentionally NOT passed here. Subsequent steps
           # ("Apply post-install hooks", "CLI availability discovery",
           # "CLI availability — pinned contract") all depend on installs
-          # persisting through the job. The runner image is discarded at
+          # persisting through the job. The container is deleted at
           # end-of-job so no state leaks anyway. -Cleanup is a dev-box
           # convenience for running Test-Installs.ps1 locally — see README
           # "Heavy validate-installs — local cleanup" for details.
@@ -291,7 +328,7 @@ jobs:
         if: always()
         continue-on-error: true
         timeout-minutes: 5
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cli-availability-${{ matrix.name }}
           overwrite: true
@@ -301,7 +338,7 @@ jobs:
       - name: Upload results artifact
         if: always()
         timeout-minutes: 5
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: install-validation-results-${{ matrix.name }}
           overwrite: true

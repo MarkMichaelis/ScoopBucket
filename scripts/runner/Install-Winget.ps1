@@ -51,5 +51,12 @@ if ($missing) {
 $env:Path = "$target;$links;$env:Path"
 if ($env:GITHUB_PATH) { $target, $links | Out-File -FilePath $env:GITHUB_PATH -Append }
 
+# By default winget unpacks a zip with the Windows shell, which fails in a
+# container: "Failed to extract the contents of the archive".
+$settings = (& $winget settings export --disable-interactivity | ConvertFrom-Json).userSettingsFile
+if (-not $settings) { throw 'winget does not say where its settings file is.' }
+New-Item -ItemType Directory -Path (Split-Path $settings) -Force | Out-Null
+'{ "installBehavior": { "archiveExtractionMethod": "tar" } }' | Set-Content -LiteralPath $settings
+
 & $winget search --id 7zip.7zip --exact --accept-source-agreements --disable-interactivity
 if ($LASTEXITCODE -ne 0) { throw "winget does not find a package: exit $LASTEXITCODE" }
