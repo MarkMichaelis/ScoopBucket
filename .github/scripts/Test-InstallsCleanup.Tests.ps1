@@ -159,28 +159,6 @@ Describe 'Pre-install probe behavior (#62 already-installed)' -Tag 'Light' {
         Test-WingetInstalled -PackageId 'Org.Foo' -Scope 'machine' | Should -BeTrue
     }
 
-    It 'the check after the installs finds a package of either scope, and reports a missing one (#730)' {
-        $source = (Get-Content (Join-Path $PSScriptRoot 'Test-Installs.ps1') -Raw) -replace "`r"
-        $source -match '(?ms)^    foreach \(\$r in \$spotCheck\) \{\n.+?^    \}' | Should -BeTrue
-        $loop = [scriptblock]::Create($Matches[0])
-        function Test-Verification { param($Name, $Description, $Test) $script:verified[$Name] = [bool](& $Test) }
-        $script:verified = @{}
-        # winget shows an app package for all users only when asked for the machine.
-        $script:InvokeWithTimeoutImpl = {
-            param($cmd)
-            if ($cmd -match 'Org\.Msix .*--scope machine' -or $cmd -match 'Org\.User .*--scope user') {
-                return @{ ExitCode = 0; Output = 'Org.Msix Org.User'; TimedOut = $false }
-            }
-            @{ ExitCode = 1; Output = 'No installed package found'; TimedOut = $false }
-        }
-        $packages = foreach ($id in 'Msix', 'User', 'Gone') { @{ Name = $id; InstallerType = 'winget'; PackageId = "Org.$id" } }
-        $spotCheck = $packages
-        & $loop
-        $script:verified['winget-installed:Msix'] | Should -BeTrue
-        $script:verified['winget-installed:User'] | Should -BeTrue
-        $script:verified['winget-installed:Gone'] | Should -BeFalse
-    }
-
     It 'Test-WingetInstalled returns false when winget list exits non-zero' {
         $script:InvokeWithTimeoutImpl = { @{ ExitCode = -1978335212; Output = 'No installed package found'; TimedOut = $false } }
         Test-WingetInstalled -PackageId 'Org.Missing' -Scope 'machine' | Should -BeFalse

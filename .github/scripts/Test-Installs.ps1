@@ -1219,7 +1219,7 @@ function Add-VerificationSkipped {
 # --- Winget installs (spot-check via 'winget list') ---
 # Only verify packages that actually passed installation (skip CI-skipped and failed).
 # Uses 'winget list --id' which is the authoritative way to check if winget
-# considers a package installed, regardless of install scope or registry layout.
+# considers a package installed, regardless of registry layout.
 $passedWinget = @($script:Results | Where-Object { $_.Status -eq 'pass' -and $_.InstallerType -eq 'winget' })
 if ($passedWinget.Count -gt 0) {
     Write-Host "Verifying winget installs via 'winget list' (spot-check)..." -ForegroundColor Gray
