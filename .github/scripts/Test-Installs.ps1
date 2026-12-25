@@ -327,7 +327,9 @@ function Invoke-WithTimeout {
             $code = "& { $SaveWindowPicture } '$($folder -replace "'", "''")'"
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
             $picture = Start-Process pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -NoNewWindow -PassThru
-            if (-not $picture.WaitForExit(8000)) { $picture.Kill($true) }
+            # In a finally, because the package can end by itself during the wait,
+            # and that stops this job.
+            try { $null = $picture.WaitForExit(8000) } finally { if (-not $picture.HasExited) { $picture.Kill($true) } }
         }
     }
     try {
