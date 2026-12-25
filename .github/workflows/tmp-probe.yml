@@ -11,278 +11,33 @@ env:
   PWSH_VERSION: 7.6.11
   PESTER_VERSION: 5.9.0
 jobs:
-  plan:
+  diagnose:
     runs-on: [self-hosted, servercore-ltsc2025]
-    outputs:
-      jobs: ${{ steps.plan.outputs.jobs }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # One job per large bundle and one for all the others, so that each has a
-      # disk and a clock of its own (#578). A new bundle is included by itself.
-      - name: Divide the bundles into jobs
-        id: plan
-        shell: pwsh
-        run: |
-          . ./.github/scripts/InstallPlan.ps1
-          Import-Module ./module/MarkMichaelis.ScoopBucket/MarkMichaelis.ScoopBucket.psd1
-          $jobs = Get-InstallJobs -Bundle (Get-Package -BucketPath (Resolve-Path ./bucket)).Bundle
-          $jobs | Format-Table -AutoSize | Out-String | Write-Host
-          "jobs=$(ConvertTo-Json @($jobs) -Compress)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-  validate-installs:
-    name: Install & Validate Packages (${{ matrix.name }})
-    needs: plan
-    runs-on: [self-hosted, servercore-ltsc2025]
-    # Every step has a limit of its own, and they fit in this one. A step that
-    # runs out of time fails the job, so it is reported; a job that does is only
-    # 'cancelled', and nobody hears of it.
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
-    # A newer push replaces the installs of an older one. This is per job and not
-    # for the workflow, because verify-versions must not stop halfway.
-
-    steps:
-      - name: Checkout repository
-        timeout-minutes: 5
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          ref: ${{ github.ref }}
-
-      - name: Resolve artifact paths
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          # All CI test artifacts land under $env:TEMP\ScoopBucket\<kind>\
-          # (managed by the module's Save-Artifact helper: rotates 5
-          # newest snapshots and prunes anything older than 1 day).
-          # Export the root so downstream steps can read latest.json and
-          # so upload-artifact can reference an absolute path.
-          $artifactDir = Join-Path $env:TEMP 'ScoopBucket'
-          New-Item -ItemType Directory -Path $artifactDir -Force | Out-Null
-          "ARTIFACT_DIR=$artifactDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Artifact dir: $artifactDir"
-
-      - name: Use the PowerShell and Pester versions of the hosted image
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          $zip = "$env:RUNNER_TEMP\pwsh.zip"
-          $dir = "$env:RUNNER_TEMP\pwsh"
-          Invoke-WebRequest "https://github.com/PowerShell/PowerShell/releases/download/v$env:PWSH_VERSION/PowerShell-$env:PWSH_VERSION-win-x64.zip" -OutFile $zip
-          Expand-Archive -LiteralPath $zip -DestinationPath $dir
-          $dir | Out-File -FilePath $env:GITHUB_PATH -Append
-          & "$dir\pwsh.exe" -NoProfile -Command {
-            $ErrorActionPreference = 'Stop'
-            Install-Module Pester -RequiredVersion $env:PESTER_VERSION -Scope CurrentUser -Force -SkipPublisherCheck
-          }
-          if ($LASTEXITCODE -ne 0) { throw "Pester $env:PESTER_VERSION did not install" }
-
       - name: Install winget
         shell: pwsh
         run: ./scripts/runner/Install-Winget.ps1
-
-      - name: Bootstrap Chocolatey
-        timeout-minutes: 5
+      - name: Diagnose
         shell: pwsh
         run: |
-          Set-ExecutionPolicy Bypass -Scope Process -Force
-          [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
-          if (-not (Get-Command choco -ErrorAction Ignore)) {
-            Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+          $log = "$env:TEMP\WinGet\defaultState"
+          function Try-Install($id, $label) {
+            Remove-Item "$log\*" -Force -ErrorAction Ignore
+            winget install --id $id --scope machine --accept-package-agreements --accept-source-agreements --disable-interactivity --silent --verbose-logs | Out-Null
+            "RESULT $label $id exit $LASTEXITCODE"
+            if ($LASTEXITCODE) { Get-ChildItem $log -Filter *.log | Get-Content | Select-Object -Last 45 | ForEach-Object { "LOG $_" } }
           }
-          choco feature enable -n allowGlobalConfirmation
-          choco feature enable -n allowEmptyChecksums
-
-      - name: Bootstrap Scoop
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          Set-ExecutionPolicy Bypass -Scope Process -Force
-          if (-not (Get-Command scoop -ErrorAction Ignore)) {
-            $env:SCOOP = "$env:ProgramData\scoop"
-            [Environment]::SetEnvironmentVariable('SCOOP', $env:SCOOP, 'Machine')
-            Invoke-Expression "& {$(Invoke-RestMethod https://get.scoop.sh -MaximumRetryCount 6 -RetryIntervalSec 15)} -RunAsAdmin"
-          }
-          # Ensure scoop shims are on PATH for this and all subsequent steps
-          $scoopShims = Join-Path $env:ProgramData 'scoop\shims'
-          if ($env:Path -notlike "*$scoopShims*") {
-            $env:Path = "$scoopShims;$env:Path"
-          }
-          # Persist for subsequent steps via GITHUB_PATH
-          if ($env:GITHUB_PATH) {
-            $scoopShims | Out-File -FilePath $env:GITHUB_PATH -Append
-          }
-          # Verify scoop is now available
-          Write-Host "Scoop location: $(Get-Command scoop -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)"
-          scoop --version
-
-      - name: Install Git & add Scoop buckets
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          if (-not (Get-Command git -ErrorAction Ignore)) {
-            choco install git -y --params "/GitOnlyOnPath /NoAutoCrlf /NoShellHereIntegration"
-            $env:Path = "$env:Path;$env:ProgramFiles\Git\cmd\"
-          }
-          scoop bucket add MarkMichaelis https://github.com/MarkMichaelis/ScoopBucket
-          scoop bucket add extras
-
-      - name: Run install validation
-        id: test
-        # The script stops by itself well before this; see InstallPlan.ps1.
-        timeout-minutes: 85
-        shell: pwsh
-        run: |
-          Set-ExecutionPolicy Bypass -Scope Process -Force
-          # NOTE: -Cleanup is intentionally NOT passed here. Subsequent steps
-          # ("Apply post-install hooks", "CLI availability discovery",
-          # "CLI availability — pinned contract") all depend on installs
-          # persisting through the job. The runner image is discarded at
-          # end-of-job so no state leaks anyway. -Cleanup is a dev-box
-          # convenience for running Test-Installs.ps1 locally — see README
-          # "Heavy validate-installs — local cleanup" for details.
-          Start-Transcript -Path (Join-Path $env:ARTIFACT_DIR 'install-log.txt')
-          try {
-            & "${{ github.workspace }}\.github\scripts\Test-Installs.ps1" -Bundle ('${{ matrix.bundles }}' -split ',')
-          } finally {
-            Stop-Transcript
-          }
-
-      - name: Apply post-install hooks (PATH/shim sidecars)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          & "${{ github.workspace }}\.github\scripts\Invoke-PostInstallHooks.ps1"
-
-      - name: CLI availability discovery (#45 Phase 2, non-failing)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 10
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          # The test runs Get-PackageCommands.ps1, which writes its results to
-          # $env:TEMP\ScoopBucket\cli-availability\latest.json.
-          Invoke-Pester -Path "${{ github.workspace }}\bucket\PackageCommands.Tests.ps1" -Tag Heavy -Output Detailed -PassThru | Out-Null
-
-      - name: CLI availability — write step summary
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $jsonPath = Join-Path $env:ARTIFACT_DIR 'cli-availability\latest.json'
-          if (-not (Test-Path $jsonPath)) {
-            "## CLI availability discovery`n`n_No results produced._" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            return
-          }
-          $rows = Get-Content $jsonPath -Raw | ConvertFrom-Json
-          if ($null -eq $rows) { $rows = @() }
-          $considered = @($rows | Where-Object { $_.ExpectedCli })
-          $available  = @($considered | Where-Object { $_.Available })
-          $missing    = @($considered | Where-Object { -not $_.Available })
-          $sb = [System.Text.StringBuilder]::new()
-          [void]$sb.AppendLine("## CLI availability discovery (#45 Phase 2)")
-          [void]$sb.AppendLine("")
-          [void]$sb.AppendLine("- Total package entries: **$($rows.Count)**")
-          [void]$sb.AppendLine("- With expected CLI: **$($considered.Count)**")
-          [void]$sb.AppendLine("- Available on PATH: **$($available.Count)**")
-          [void]$sb.AppendLine("- Missing: **$($missing.Count)**")
-          [void]$sb.AppendLine("")
-          if ($missing.Count -gt 0) {
-            [void]$sb.AppendLine("### Missing CLIs")
-            [void]$sb.AppendLine("")
-            [void]$sb.AppendLine("| Source | Package | Expected CLI | OnDiskPath | HelpFlag |")
-            [void]$sb.AppendLine("|---|---|---|---|---|")
-            foreach ($m in $missing) {
-              $onDisk   = if ($m.PSObject.Properties['OnDiskPath']) { $m.OnDiskPath } else { '' }
-              $helpFlag = if ($m.PSObject.Properties['HelpFlag'])   { $m.HelpFlag   } else { '' }
-              [void]$sb.AppendLine("| $($m.Source) | $($m.PackageId) | ``$($m.ExpectedCli)`` | $onDisk | $helpFlag |")
-            }
-          }
-          $sb.ToString() | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-
-      - name: CLI availability — pinned contract (enforcing)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $result = Invoke-Pester -Path "${{ github.workspace }}\bucket\CliAvailabilityPinned.Tests.ps1" -Tag Heavy -Output Detailed -PassThru
-          if ($result.FailedCount -gt 0) {
-            Write-Host "::error::Pinned CLI contract regressed: $($result.FailedCount) of $($result.TotalCount) checks failed."
-            exit 1
-          }
-          Write-Host "Pinned CLI contract held: $($result.PassedCount)/$($result.TotalCount) checks passed."
-
-      - name: CLI completion — per-bundle native registration (pinned)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $result = Invoke-Pester -Path "${{ github.workspace }}\bucket\CompletionPinned.Tests.ps1" -Tag Heavy,CompletionPinned -Output Detailed -PassThru
-          if ($result.FailedCount -gt 0) {
-            Write-Host "::error::Per-bundle completion contract regressed: $($result.FailedCount) of $($result.TotalCount) checks failed."
-            exit 1
-          }
-          Write-Host "Per-bundle completion contract intact: $($result.PassedCount)/$($result.TotalCount) checks passed."
-
-      - name: CLI completion — bundle entry-point + idempotency
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $result = Invoke-Pester -Path "${{ github.workspace }}\bucket\CompletionIdempotency.Tests.ps1" -Tag Heavy,Idempotency -Output Detailed -PassThru
-          if ($result.FailedCount -gt 0) {
-            Write-Host "::error::CLI completion bundle tests failed: $($result.FailedCount) of $($result.TotalCount)."
-            exit 1
-          }
-          Write-Host "CLI completion bundle tests passed: $($result.PassedCount)/$($result.TotalCount)."
-
-      - name: CLI completion — native command output (behavioural)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $result = Invoke-Pester -Path "${{ github.workspace }}\bucket\CliCompletionOutput.Tests.ps1" -Tag Heavy,CompletionOutput -Output Detailed -PassThru
-          if ($result.FailedCount -gt 0) {
-            Write-Host "::error::CLI completion native-output tests failed: $($result.FailedCount) of $($result.TotalCount)."
-            exit 1
-          }
-          Write-Host "CLI completion native-output tests: $($result.PassedCount) passed, $($result.SkippedCount) skipped, $($result.TotalCount) total."
-
-      - name: Upload CLI availability artifact
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-availability-${{ matrix.name }}
-          overwrite: true
-          path: ${{ env.ARTIFACT_DIR }}/cli-availability/latest.json
-          retention-days: 30
-
-      - name: Upload results artifact
-        if: always()
-        timeout-minutes: 5
-        uses: actions/upload-artifact@v4
-        with:
-          name: install-validation-results-${{ matrix.name }}
-          overwrite: true
-          path: |
-            ${{ env.ARTIFACT_DIR }}/test-results/latest.json
-            ${{ env.ARTIFACT_DIR }}/install-log.txt
-          retention-days: 30
-
+          Get-Service DoSvc -ErrorAction Ignore | Format-Table | Out-String
+          Try-Install jqlang.jq default
+          $settings = "$env:LOCALAPPDATA\Microsoft\WinGet\Settings\defaultState\settings.json"
+          New-Item -ItemType Directory (Split-Path $settings) -Force | Out-Null
+          '{ "network": { "downloader": "wininet" } }' | Set-Content $settings
+          Try-Install jqlang.jq wininet
+          Try-Install 7zip.7zip wininet
+          Try-Install Notepad++.Notepad++ wininet
+          Try-Install OpenJS.NodeJS.LTS wininet
+          Try-Install Google.Chrome wininet
+          Get-Command jq -ErrorAction Ignore | Out-String
+          exit 0
