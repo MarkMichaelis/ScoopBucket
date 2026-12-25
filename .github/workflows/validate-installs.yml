@@ -61,7 +61,10 @@ jobs:
     name: Install & Validate Packages (${{ matrix.name }})
     needs: verify-versions
     runs-on: windows-2025
-    timeout-minutes: 110
+    # Every step has a limit of its own, and they fit in this one. A step that
+    # runs out of time fails the job, so it is reported; a job that does is only
+    # 'cancelled', and nobody hears of it.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -74,12 +77,14 @@ jobs:
 
     steps:
       - name: Checkout repository
+        timeout-minutes: 5
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           ref: ${{ github.ref }}
 
       - name: Resolve artifact paths
+        timeout-minutes: 5
         shell: pwsh
         run: |
           # All CI test artifacts land under $env:TEMP\ScoopBucket\<kind>\
@@ -93,6 +98,7 @@ jobs:
           Write-Host "Artifact dir: $artifactDir"
 
       - name: Accept winget source agreements
+        timeout-minutes: 5
         shell: pwsh
         run: |
           # winget sources occasionally land in a corrupted/stale state on
@@ -106,6 +112,7 @@ jobs:
           winget source list
 
       - name: Bootstrap Chocolatey
+        timeout-minutes: 5
         shell: pwsh
         run: |
           Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -117,6 +124,7 @@ jobs:
           choco feature enable -n allowEmptyChecksums
 
       - name: Bootstrap Scoop
+        timeout-minutes: 5
         shell: pwsh
         run: |
           Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -139,6 +147,7 @@ jobs:
           scoop --version
 
       - name: Install Git & add Scoop buckets
+        timeout-minutes: 5
         shell: pwsh
         run: |
           if (-not (Get-Command git -ErrorAction Ignore)) {
@@ -172,6 +181,7 @@ jobs:
       - name: Apply post-install hooks (PATH/shim sidecars)
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -191,6 +201,7 @@ jobs:
       - name: CLI availability — write step summary
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $jsonPath = Join-Path $env:ARTIFACT_DIR 'cli-availability\latest.json'
@@ -226,6 +237,7 @@ jobs:
 
       - name: CLI availability — pinned contract (enforcing)
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -238,6 +250,7 @@ jobs:
 
       - name: CLI completion — per-bundle native registration (pinned)
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -250,6 +263,7 @@ jobs:
 
       - name: CLI completion — bundle entry-point + idempotency
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -262,6 +276,7 @@ jobs:
 
       - name: CLI completion — native command output (behavioural)
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -275,6 +290,7 @@ jobs:
       - name: Upload CLI availability artifact
         if: always()
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
           name: cli-availability-${{ matrix.name }}
@@ -284,6 +300,7 @@ jobs:
 
       - name: Upload results artifact
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
           name: install-validation-results-${{ matrix.name }}
