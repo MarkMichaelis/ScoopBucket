@@ -81,6 +81,11 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             (Get-InstallPlan -Package $office).SkipReason | Should -Match 'license activation'
         }
 
+        It 'skips Lightroom Classic, whose installer waits for an Adobe sign-in' {
+            (Get-InstallPlan -Package $packages | Where-Object PackageId -Like '*AdobeLightroomClassic').SkipReason |
+                Should -Match 'sign-in'
+        }
+
         It 'has no skip entry for a package that no bundle declares' {
             $dead = $script:CISkipPackages.Keys | Where-Object { $_ -notin $packages.Id }
             $dead | Should -BeNullOrEmpty
