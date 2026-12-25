@@ -102,3 +102,32 @@ Describe 'Update-LocalManifestInstallMetadata: which addresses it restores' -Tag
         )
     }
 }
+
+Describe 'Install-BucketApp' -Tag 'Light', 'Module' {
+    BeforeEach {
+        $script:savedRepo = $env:SCOOPBUCKET_LOCAL_REPO
+        $null = New-Item (Join-Path $TestDrive 'bucket') -ItemType Directory -Force
+        # The function joins with a backslash, so on Linux that is one file name.
+        Set-Content -LiteralPath (Join-Path $TestDrive 'bucket\Working.json') -Value '{}'
+        Mock -ModuleName MarkMichaelis.ScoopBucket Install-LocalManifest { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { }
+    }
+    AfterEach { $env:SCOOPBUCKET_LOCAL_REPO = $script:savedRepo }
+
+    It 'installs the working copy when there is one, so a local test never installs the published version' {
+        $env:SCOOPBUCKET_LOCAL_REPO = $TestDrive
+        Install-BucketApp -Name 'Working'
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-LocalManifest -Exactly 1 -ParameterFilter { $ManifestName -eq 'Working' }
+        Should -Not -Invoke -ModuleName MarkMichaelis.ScoopBucket scoop
+    }
+
+    It 'installs from the published bucket <When>' -ForEach @(
+        @{ When = 'outside a local test'; UseRepo = $false; Name = 'Working' }
+        @{ When = 'when the working copy lacks the app'; UseRepo = $true; Name = 'Missing' }
+    ) {
+        $env:SCOOPBUCKET_LOCAL_REPO = if ($UseRepo) { $TestDrive } else { $null }
+        Install-BucketApp -Name $Name
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket scoop -Exactly 1 -ParameterFilter { "$args" -eq "install MarkMichaelis/$Name" }
+        Should -Not -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-LocalManifest
+    }
+}
