@@ -465,7 +465,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
   installed item: `[*]` is checked and has a newer version, `[=]` is unchecked
   and is left exactly as it is, and `[R]` will be uninstalled.
 - An installed app with no newer version says `(latest)`. Checked, it is `[x]`:
-  the run looks at it again and re-applies its settings, but installs nothing.
+  the run looks at it again and re-applies its settings.
   Unchecked, an app with a newer version says `(update available)`. An app says
   neither when its installer cannot tell, as for most Store apps. What Scoop
   calls the latest is as recent as the last `scoop update`.
@@ -474,7 +474,7 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
   twice. **Space** marks it to be moved instead, shown as `[>]`:
   - Where winget installs the app and the old copy is an ordinary Windows
     program, the new version is installed over it. The old copy is uninstalled
-    only if the installer put a second one beside it.
+    only if the installer put a second one beside it, in another folder.
   - Otherwise the old copy is uninstalled first, once the new one is known to be
     available, and then the new one is installed. Its settings may go. If the
     install fails, a Scoop or Chocolatey copy is put back.

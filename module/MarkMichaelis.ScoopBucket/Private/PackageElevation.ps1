@@ -375,7 +375,7 @@ function Invoke-ElevatedInstallBatch {
             $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not installed: $why."
         }
         foreach ($label in @($Admin.Moves.Labels | Where-Object { $_ })) {
-            $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message "Not moved: $why."
+            $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Message $(if ($exit -eq 1223) { "Not moved: $why." } else { "The move did not finish: $why Check whether $label is still there." })
         }
         foreach ($label in @($Admin.Removals.Labels | Where-Object { $_ })) {
             $rows += New-BundleDispatchFailure -Bundle '(elevated)' -Name $label -Operation 'Uninstall' -Message "Not uninstalled: $why."

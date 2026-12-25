@@ -170,6 +170,8 @@ function Get-PackageUpdateIndex {
         keyed by lower-cased package Id (bare app name for scoop) ->
         @{ Installed; Available; UpdateAvailable }.
 
+          - Unsure : engines, and '<engine>|<app>', whose silence about a newer
+            version means nothing (offline, a held app)
           - winget : `winget list` (Available column populated when outdated)
           - choco  : `choco list -r` (installed) + `choco outdated -r` (available)
           - scoop  : `scoop status` (only outdated apps)
@@ -189,6 +191,8 @@ function Get-PackageUpdateIndex {
 
     $WhatIfPreference = $false   # only reads; see Get-PackagePresence
     $index = @{}
+    $unsure = @{}
+    $index['Unsure'] = $unsure
     $want = [System.Collections.Generic.HashSet[string]]::new(
         [string[]]@($Installers), [System.StringComparer]::OrdinalIgnoreCase)
 
@@ -211,6 +215,8 @@ function Get-PackageUpdateIndex {
                 try { if ($null -ne $prevWidth -and $prevWidth -lt 512) { [Console]::BufferWidth = $prevWidth } } catch { }
             }
             $index['winget'] = ConvertFrom-WingetVersionTable @($out | ForEach-Object { [string]$_ })
+            # Offline, winget still lists the apps, with no newer versions.
+            if ($out -match 'Failed (when|in) .*source') { $unsure['winget'] = $true }
         } catch { Write-Verbose "Get-PackageUpdateIndex/winget: $($_.Exception.Message)"; $index['winget'] = @{} }
     }
 
@@ -227,8 +233,13 @@ function Get-PackageUpdateIndex {
                 if ($cid) { $cmap[$cid.ToLowerInvariant()] = @{ Installed = $p[1].Trim(); Available = '' } }
             }
             $outdatedOut = & choco outdated --limit-output --no-progress 2>$null
+            # 0: nothing is outdated; 2: something is.
+            if ($LASTEXITCODE -notin $null, 0, 2) { $unsure['choco'] = $true }
             $omap = ConvertFrom-ChocoOutdated @($outdatedOut | ForEach-Object { [string]$_ })
             foreach ($k in $omap.Keys) {
+                # A current package is not listed at all. One with two equal
+                # versions was not found, as when its source is offline.
+                if ($omap[$k].Installed -eq $omap[$k].Available) { $unsure["choco|$k"] = $true }
                 $cmap[$k] = @{ Installed = $omap[$k].Installed; Available = $omap[$k].Available }
             }
             $index['choco'] = $cmap
@@ -242,6 +253,10 @@ function Get-PackageUpdateIndex {
             # is out of date, which nothing here reads.
             $out = & scoop status --local *>&1
             $index['scoop'] = ConvertFrom-ScoopStatus @($out)
+            # Listed for something else: held, a failed install, no manifest.
+            foreach ($row in @($out)) {
+                if ($row.Name -and $row.PSObject.Properties['Latest Version'] -and -not $index['scoop'].ContainsKey($row.Name.ToLowerInvariant())) { $unsure["scoop|$($row.Name)"] = $true }
+            }
         } catch { Write-Verbose "Get-PackageUpdateIndex/scoop: $($_.Exception.Message)" }
     }
 

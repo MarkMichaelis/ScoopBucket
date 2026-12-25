@@ -20,6 +20,7 @@
 $script:PackagesNeverMoved = @{
     'Microsoft 365 Apps for Enterprise' = 'Moving Office means reinstalling all of it, so this list does not.'
     'PowerShellCore'                    = 'This list runs in PowerShell, so it cannot replace it.'
+    'PowerShellCorePreview'             = 'This list may run in it, so it cannot replace it.'
     'Windows Terminal'                  = 'This window may be Windows Terminal, so this list does not replace it.'
 }
 
@@ -196,15 +197,19 @@ function Uninstall-WindowsProgram {
         winget's id, through winget. Returns '' or why it failed.
     .DESCRIPTION
         winget can uninstall programs that it did not install. A program is
-        named by the key of its uninstall entry, never by its name, and only
-        when winget lists exactly one app for it.
+        named by the key of its uninstall entry, never by its name; winget
+        refuses a key that fits several. `winget list` does not know
+        --product-code, so there is nothing to ask first. A Store app is named
+        by winget's id, and only when that lists exactly one app.
     #>
     [OutputType([string])]
     param([Parameter(Mandatory)][object]$Source)
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return 'winget is not here to uninstall it' }
     $selector = @($(if ($Source.Kind -eq 'program') { '--product-code' } else { '--id' }), $Source.Id)
-    $listed = ConvertFrom-WingetVersionTable @(& winget list @selector --exact --accept-source-agreements 2>$null | ForEach-Object { [string]$_ })
-    if ($listed.Count -ne 1) { return 'winget does not list it as one app' }
+    if ($Source.Kind -ne 'program') {
+        $listed = ConvertFrom-WingetVersionTable @(& winget list @selector --exact --accept-source-agreements 2>$null | ForEach-Object { [string]$_ })
+        if ($listed.Count -ne 1) { return 'winget does not list it as one app' }
+    }
     Write-Host "  winget uninstall $($selector -join ' ') --exact --silent"
     & winget uninstall @selector --exact --silent --accept-source-agreements --disable-interactivity | Out-Host
     # 3010 and 1641: done, after a restart.
@@ -252,18 +257,20 @@ function Restore-MovedPackage {
     # Put the old copy back after a failed replacement. Returns the sentence
     # for the Failed row.
     [OutputType([string])]
-    param([Parameter(Mandatory)][object]$Package, [Parameter(Mandatory)][object]$Source)
+    # -Test says whether the copy is there: an installer's word is not enough.
+    param([Parameter(Mandatory)][object]$Package, [Parameter(Mandatory)][object]$Source, [Parameter(Mandatory)][scriptblock]$Test)
     $installer, $id = if ($Source.Kind -eq 'scoop') { 'scoop', $Source.Id }
-                      elseif ($Source.ChocoId) { 'choco', $Source.ChocoId[0] }
+                      elseif ($Source.From -eq 'Chocolatey') { 'choco', $Source.ChocoId[0] }
                       else { '', '' }
     if (-not $installer) { return "The old copy, from $($Source.From), is gone. Run the list again to install $($Package.Name)." }
     try {
         # A record Chocolatey kept would make the install do nothing.
-        if ($installer -eq 'choco') { & choco uninstall $id -y -n --skip-autouninstaller | Out-Host }
+        if ($installer -eq 'choco') { foreach ($record in $Source.ChocoId) { & choco uninstall $record -y -n --skip-autouninstaller | Out-Host } }
         $previous = [Package]@{ Name = $Package.Name; Installer = $installer; Id = $id; Scope = $(if ($Source.Machine) { 'global' } else { 'user' }) }
         $result = if ($installer -eq 'scoop') { Install-ScoopPackage -Package $previous } else { Install-ChocoPackage -Package $previous }
-        if ($result.State -in 'Installed', 'AlreadyInstalled') { return "The $(Get-EngineDisplayName $installer) copy was put back." }
-        $why = $result.Reason
+        Update-PathFromRegistry
+        if (& $Test) { return "The $(Get-EngineDisplayName $installer) copy was put back." }
+        $why = if ($result.Reason) { $result.Reason } else { 'it was not found afterwards' }
     } catch { $why = $_.Exception.Message }
     "The old copy is gone, and putting it back failed: $(([string]$why).TrimEnd('.')). Run the list again to install $($Package.Name)."
 }
@@ -304,6 +311,18 @@ function Invoke-PackageMove {
             Source   = Get-PackageMoveSource -Package $package -App $apps -EngineRoot $roots -ChocoRecord (Get-ChocoRecordMap)
         }
     }
+    $install = {
+        param([string[]]$Names, [string[]]$Without)
+        try {
+            Invoke-PackageInstall -Packages $Packages -Bundle $Bundle -Name $Names -Skip $Without -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion -ErrorAction SilentlyContinue |
+                ForEach-Object { if ($_ -and $_.GetType().Name -eq 'PackageResult') { $_ } else { $_ | Out-Host } }
+        } catch [System.Management.Automation.PipelineStoppedException] {
+            throw
+        } catch {
+            foreach ($n in $Names) { New-BundleDispatchFailure -Bundle $Bundle -Name $n -Message $_.Exception.Message }
+        }
+    }
+    $stage = 'The old copy was not uninstalled.'
     try {
         $before = & $survey
         $source = $before.Source
@@ -321,6 +340,16 @@ function Invoke-PackageMove {
         if ($why) { return & $fail "Not moved: $why. The old copy, from $($source.From), is still there." }
 
         if (-not $over) {
+            # What the app needs comes first: if that fails, the old copy stays.
+            $needs = @($package.DependsOn | Where-Object { $_ -and $Skip -notcontains $_ })
+            if ($needs) {
+                $needRows = @(& $install $needs $Skip)
+                $needRows
+                $failed = @($needRows | Where-Object Status -EQ 'Failed')
+                if ($failed) { return & $fail "Not moved: it needs $($failed.Name -join ', '), which did not install. The old copy, from $($source.From), is still there." }
+                $Skip = @($Skip) + $needs + @($needRows.Name)
+            }
+            $stage = "The old copy, from $($source.From), may be gone. Check before you run the list again."
             $why = switch ($source.Kind) {
                 'scoop' {
                     $r = Uninstall-ScoopPackage -Package ([Package]@{ Name = $Name; Installer = 'scoop'; Id = $source.Id; Scope = $(if ($source.Machine) { 'global' } else { 'user' }) })
@@ -337,12 +366,15 @@ function Invoke-PackageMove {
             }
             Update-PathFromRegistry
             # Trust what is there, not the uninstaller's word: some return
-            # before they are done.
+            # before they are done. After one that reported a failure, a copy
+            # is gone only when it is missing from two looks in a row.
             $gone = $false
+            $clean = 0
             foreach ($wait in 0, 5, 10, 20) {
                 if ($wait) { Start-Sleep -Seconds $wait }
-                $gone = -not (& $survey).Evidence
-                if ($gone -or $why) { break }
+                $clean = if ((& $survey).Evidence) { 0 } else { $clean + 1 }
+                $gone = $clean -ge $(if ($why) { 2 } else { 1 })
+                if ($gone -or ($why -and $clean -eq 0)) { break }
             }
             if (-not $gone) {
                 return & $fail "Not moved: the old copy, from $($source.From), is still there$(if ($why) { " ($(([string]$why).TrimEnd('.')))" }). Nothing was installed."
@@ -350,28 +382,23 @@ function Invoke-PackageMove {
         }
 
         $script:MovingPackage = $Name
-        $rows = @(try {
-            Invoke-PackageInstall -Packages $Packages -Bundle $Bundle -Name $Name -Skip $Skip -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion -ErrorAction SilentlyContinue |
-                ForEach-Object { if ($_ -and $_.GetType().Name -eq 'PackageResult') { $_ } else { $_ | Out-Host } }
-        } catch [System.Management.Automation.PipelineStoppedException] {
-            throw
-        } catch {
-            & $fail $_.Exception.Message
-        } finally {
-            $script:MovingPackage = $null
-        })
+        $rows = @(try { & $install @($Name) $Skip } finally { $script:MovingPackage = $null })
         $row = $rows | Where-Object Name -EQ $Name | Select-Object -First 1
         if (-not $row) { $row = & $fail 'its installer reported nothing'; $rows += $row }
         $present = (Get-PackagePresence -Package $package).Present
-        if ($row.Status -ne 'Failed' -and $present -eq $false) {
-            $row = & $fail "$to does not list it after the install"
-            $rows = @($rows | Where-Object Name -NE $Name) + $row
-        }
-        if ($row.Status -eq 'Failed') {
-            $row.Reason = "$(([string]$row.Reason).TrimEnd('.')). $(if ($present -eq $true) { 'The new copy is there.' }
-                elseif ($over) { "The old copy, from $($source.From), was not removed." }
-                else { Restore-MovedPackage -Package $package -Source $source })"
-            return $rows
+        if ($row.Status -eq 'Failed' -or $present -eq $false) {
+            # The old copy comes back only when the new one is certainly not
+            # there: its installer said that it failed, and no copy is found.
+            $reason = if ($row.Status -ne 'Failed') {
+                "$to reported that it installed $Name, but does not list it$(if ($over) { '' } else { ". The old copy, from $($source.From), is gone" }). Look for $Name in the Start menu before you install it again."
+            } else {
+                "$(([string]$row.Reason).TrimEnd('.')). $(if ($present -eq $true) { 'The new copy is there.' }
+                    elseif ($over) { "The old copy, from $($source.From), was not removed." }
+                    elseif ($present -ne $false -or (& $survey).Evidence) { 'A copy of it may be there all the same, so the old one was not put back.' }
+                    else { Restore-MovedPackage -Package $package -Source $source -Test { [bool](& $survey).Evidence } })"
+            }
+            @($rows | Where-Object Name -NE $Name)
+            return & $fail $reason
         }
 
         # The app changed hands, whatever the installer called it.
@@ -381,13 +408,23 @@ function Invoke-PackageMove {
         $notes.Add("Moved from $($source.From)$(if ($source.Version) { " ($($source.Version))" }).")
         if ($over) {
             # A second entry means that the installer did not update the old
-            # copy: that one goes now.
-            $entries = @((& $survey).Rows | ForEach-Object { [string]$_['ProductCode'] } | Select-Object -Unique)
-            if ($entries.Count -gt 1 -and $entries -contains $source.Id) {
-                $why = Uninstall-WindowsProgram -Source $source
+            # copy: that one goes now, if it is certain that the two do not
+            # share a folder. If they do, or may, its uninstaller could delete
+            # the new copy.
+            $entries = @((& $survey).Rows)
+            $oldEntry = $entries | Where-Object { [string]$_['ProductCode'] -eq $source.Id } | Select-Object -First 1
+            $newEntries = @($entries | Where-Object { [string]$_['ProductCode'] -ne $source.Id })
+            if ($oldEntry -and $newEntries) {
+                $folder = { param($e) ([string]$e['Folder']).Trim('" ').TrimEnd('\') }
+                $folders = @($newEntries | ForEach-Object { & $folder $_ })
+                $was = & $folder $oldEntry
+                $shared = -not $was -or @($folders | Where-Object { -not $_ -or "$_\".StartsWith("$was\", 'OrdinalIgnoreCase') -or "$was\".StartsWith("$_\", 'OrdinalIgnoreCase') }).Count
+                $why = if ($shared) {
+                    'they may share a folder, so removing it could break the new one'
+                } else { Uninstall-WindowsProgram -Source $source }
                 if ($why) {
-                    $row = & $fail "The $to copy is installed, but the old one is still there too: $why. Uninstall '$($source.Name)' in Windows Settings."
-                    return @($rows | Where-Object Name -NE $Name) + $row
+                    @($rows | Where-Object Name -NE $Name)
+                    return & $fail "The $to copy is installed, but Windows still lists the old one too: $(([string]$why).TrimEnd('.')). If $Name works, uninstall the older '$($source.Name)' in Windows Settings."
                 }
             }
         }
@@ -398,7 +435,7 @@ function Invoke-PackageMove {
     } catch [System.Management.Automation.PipelineStoppedException] {
         throw
     } catch {
-        return & $fail "The move stopped: $($_.Exception.Message)"
+        return & $fail "The move stopped: $(([string]$_.Exception.Message).TrimEnd('.')). $stage"
     } finally {
         $script:MovingPackage = $null
     }
@@ -408,7 +445,8 @@ function Split-MovePlanByElevation {
     <#
     .SYNOPSIS
         Split the list's moves into an admin batch and a user batch: a move
-        needs admin when the new install does, or removing the old copy does.
+        needs admin when the new install or something it depends on does, or
+        removing the old copy does.
     #>
     [OutputType([pscustomobject])]
     param([object[]]$Entry = @())
@@ -416,8 +454,11 @@ function Split-MovePlanByElevation {
     $user = [System.Collections.Generic.List[object]]::new()
     $entries = @($Entry | Where-Object { $_ })
     foreach ($e in $entries) {
-        $package = Get-BundlePackageObjects -BundlePath $e.BundlePath | Where-Object Name -EQ $e.Name | Select-Object -First 1
-        if ($e.Machine -or ($package -and (Test-PackageNeedsAdmin -Package $package))) { $admin.Add($e) } else { $user.Add($e) }
+        $packages = @(Get-BundlePackageObjects -BundlePath $e.BundlePath)
+        $companions = @(($packages | Where-Object Name -EQ $e.Name | Select-Object -First 1).Companions)
+        # Assigned first: Resolve-PackageOrder emits its list as one object.
+        $needed = try { Resolve-PackageOrder -Packages $packages -Name @($e.Name) -Skip @(@($e.Skip) + $companions | Where-Object { $_ }) } catch { $packages | Where-Object Name -EQ $e.Name }
+        if ($e.Machine -or @($needed | Where-Object { $_ -and (Test-PackageNeedsAdmin -Package $_) }).Count) { $admin.Add($e) } else { $user.Add($e) }
     }
     [pscustomobject]@{
         Admin = [pscustomobject]@{ Entries = $admin.ToArray(); Labels = @($admin | ForEach-Object { $_.Name }) }

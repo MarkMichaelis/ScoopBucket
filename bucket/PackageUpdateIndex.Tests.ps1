@@ -229,6 +229,25 @@ Describe 'An engine that cannot answer is not one with nothing to update (#727)'
         (InModule { Get-PackageUpdateIndex -Installers 'scoop' }).ContainsKey('scoop') | Should -BeFalse
     }
 
+    It 'does not call a held or broken scoop app current' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop {
+            [pscustomobject]@{ Name = 'held'; 'Installed Version' = '1'; 'Latest Version' = '2'; Info = 'Held package' }
+            [pscustomobject]@{ Name = 'broken'; 'Installed Version' = '1'; 'Latest Version' = ''; Info = 'Install failed' }
+            [pscustomobject]@{ Name = 'old'; 'Installed Version' = '1'; 'Latest Version' = '2'; Info = '' }
+        }
+        $unsure = (InModule { Get-PackageUpdateIndex -Installers 'scoop' }).Unsure
+        $unsure.Keys | Sort-Object | Should -Be 'scoop|broken', 'scoop|held'
+    }
+
+    It 'does not call a package current that choco could not look up' {
+        $made = if (-not (Get-Command choco -ErrorAction Ignore)) { function global:choco { } $true }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ChocoLocalOnlyArgument { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket choco { $global:LASTEXITCODE = 0; if ($args[0] -eq 'list') { 'a|1'; 'b|1' } else { 'a|1|1|false' } }
+        $unsure = (InModule { Get-PackageUpdateIndex -Installers 'choco' }).Unsure
+        if ($made) { Remove-Item function:global:choco }
+        $unsure.Keys | Should -Be 'choco|a'
+    }
+
     It 'leaves npm out when it answers with an error, and keeps an empty answer' {
         Mock -ModuleName MarkMichaelis.ScoopBucket npm.cmd { '{ "error": { "code": "ENOTFOUND" } }' }
         (InModule { Get-PackageUpdateIndex -Installers 'npmGlobal' }).ContainsKey('npmGlobal') | Should -BeFalse
