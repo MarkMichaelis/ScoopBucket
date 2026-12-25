@@ -314,12 +314,14 @@ function Invoke-WithTimeout {
     )
     # A time-out alone does not say what the installer waited for. Look at the
     # open windows just before the time is up, because the kill closes them. Only
-    # on a runner: on a workstation the titles are the user's own.
+    # on a runner: on a workstation the windows are the user's own.
     $watch = if ($env:GITHUB_ACTIONS -eq 'true') {
-        Start-ThreadJob -ArgumentList ([Math]::Max(1, $TimeoutSeconds - 10)), ${function:Get-OpenWindow}.ToString() -ScriptBlock {
-            param($Seconds, $GetOpenWindow)
+        Start-ThreadJob -ArgumentList ([Math]::Max(1, $TimeoutSeconds - 10)),
+            ${function:Get-OpenWindow}.ToString(), ${function:Save-WindowPicture}.ToString() -ScriptBlock {
+            param($Seconds, $GetOpenWindow, $SaveWindowPicture)
             Start-Sleep -Seconds $Seconds
             & ([scriptblock]::Create($GetOpenWindow))
+            & ([scriptblock]::Create($SaveWindowPicture)) (Join-Path $env:TEMP 'ScoopBucket\windows')
         }
     }
     try {
@@ -342,6 +344,42 @@ function Get-OpenWindow {
     <# .SYNOPSIS Lists the open windows as "process: title". #>
     Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } |
         ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }
+}
+
+function Save-WindowPicture {
+    <#
+    .SYNOPSIS
+        Saves a picture of each open window, also of one behind another window.
+    .DESCRIPTION
+        A title does not say whether an installer waits for a sign-in, a click or a
+        download (#578). The terminal is left out: it belongs to the runner, and
+        the pictures are public.
+    #>
+    param([Parameter(Mandatory)][string]$Folder)
+    Add-Type -AssemblyName System.Drawing
+    Add-Type -Namespace Win32 -Name WindowPicture -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
+[DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr window);
+'@
+    $null = New-Item -ItemType Directory -Path $Folder -Force
+    foreach ($process in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -ne 'WindowsTerminal' }) {
+        # A window that no longer answers would keep PrintWindow waiting.
+        if ([Win32.WindowPicture]::IsHungAppWindow($process.MainWindowHandle)) { continue }
+        $rect = [Win32.WindowPicture+Rect]::new()
+        $null = [Win32.WindowPicture]::GetWindowRect($process.MainWindowHandle, [ref]$rect)
+        $width = $rect.Right - $rect.Left; $height = $rect.Bottom - $rect.Top
+        if ($width -le 0 -or $height -le 0) { continue }
+        $bitmap = [Drawing.Bitmap]::new($width, $height)
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $target = $graphics.GetHdc()
+        # 2 = also what the graphics card draws, such as a web page in the window.
+        $null = [Win32.WindowPicture]::PrintWindow($process.MainWindowHandle, $target, 2)
+        $graphics.ReleaseHdc($target); $graphics.Dispose()
+        $bitmap.Save((Join-Path $Folder "$(Get-Date -Format HHmmss)-$($process.ProcessName)-$($process.Id).png"))
+        $bitmap.Dispose()
+    }
 }
 
 function Test-IsTransientWingetFailure {
