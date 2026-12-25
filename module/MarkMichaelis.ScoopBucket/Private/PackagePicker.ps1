@@ -5,11 +5,20 @@
 # tested without a console.
 #
 # Boxes. An installed item never looks like a new install:
-#   [ ]  not installed, not checked          [x]  will be installed
-#   [*]  installed, will be upgraded         [=]  installed, left as it is
+#   [ ]  not installed, not checked          [x]  checked: will be installed, or
+#   [*]  installed, will be upgraded              is installed and looked at again
+#   [=]  installed, left as it is            [>]  will move to the bucket's installer
 #   [!]  not checked, but something checked needs it (DependsOn/Companions)
 #   [~]  a group with some of its items installed or checked
 #   [R]  installed, will be uninstalled (#697)
+#   no box: installed another way, and this list cannot change it
+#
+# [*] means that a newer version is known (#727). An installed app with none
+# says (latest); one that an engine cannot answer for says nothing.
+#
+# An app that something else installed (#625) is never checked. Space marks it
+# to be moved to the installer the bucket declares (#727, PackageMove.ps1).
+# Like R, that is one app at a time: no group step or shortcut key does it.
 #
 # A group counts an item as done when it is installed or checked (#695): all
 # done is [x], or [=] when every item is installed and none is checked.
@@ -189,6 +198,8 @@ function New-PickerState {
     param(
         [Parameter(Mandatory)][object]$Catalog,
         [hashtable]$Installed = @{},
+        # Get-InstalledPackageMap's -Detail: newer versions and possible moves.
+        [hashtable]$Detail = @{},
         [bool]$Rerun = $false
     )
 
@@ -293,12 +304,14 @@ function New-PickerState {
         CompanionOf = $companionOf
         ChocoId     = $chocoId
         Installed   = $Installed
+        Detail      = $Detail
         Leaves      = $leaves
         Defaults    = $defaults
         Owner       = $owner
         Selected    = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
         Required    = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
         Removed     = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
+        Moved       = [System.Collections.Generic.HashSet[string]]::new($ignoreCase)
         # Why the last key did not do what it says, shown until the next key.
         Message     = ''
         Expanded    = [System.Collections.Generic.HashSet[string]]::new()
@@ -346,16 +359,44 @@ function Test-PickerInstalledElsewhere {
     $State.Installed.ContainsKey($Identity) -and $State.Installed[$Identity] -is [string] -and $State.Installed[$Identity] -eq 'Elsewhere'
 }
 
+function Get-PickerUpdate {
+    # Whether an installed app has a newer version: $true, $false, or $null
+    # when nothing can say (#727).
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    if ((Test-PickerInstalled -State $State -Identity $Identity) -and $State.Detail[$Identity]) { $State.Detail[$Identity].UpdateAvailable }
+}
+
+function Get-PickerMove {
+    # Where an app installed another way came from, and whether the list can
+    # move it (Get-PackageMoveSource), or $null.
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    if ((Test-PickerInstalledElsewhere -State $State -Identity $Identity) -and $State.Detail[$Identity]) { $State.Detail[$Identity].Move }
+}
+
 function Get-PickerElsewhereReason {
-    # Why the list cannot update or remove an app that is on this PC, but that
-    # the engine the bucket declares did not install (#705). For the lines at the
-    # bottom: the messages for Space and R have one line, so they leave it out.
+    # What the list can do about an app that the engine the bucket declares did
+    # not install (#705, #727). For the lines at the bottom.
     [OutputType([string])]
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
     $leaf = $State.Leaves[$Identity]
-    $engine = if ($leaf.Kind -eq 'Manifest') { 'scoop' } else { [string]$leaf.Package.Installer }
-    $by = switch ($engine) { 'scoop' { 'Scoop' } 'choco' { 'Chocolatey' } 'winget' { 'winget' } 'npmGlobal' { 'npm' } 'dotnetTool' { 'dotnet' } default { 'this list' } }
-    "Not installed by $by, so this list cannot update or remove it."
+    $by = Get-EngineDisplayName $(if ($leaf.Kind -eq 'Manifest') { 'scoop' } else { [string]$leaf.Package.Installer })
+    $move = Get-PickerMove -State $State -Identity $Identity
+    if (-not $move) { return "Not installed by $by, so this list cannot update or remove it." }
+    $from = "Installed by $($move.From), not by $by."
+    if (-not $move.CanMove) { return "$from $($move.Why)" }
+    if ($State.Moved.Contains($Identity)) { return "$from It will move to $by." }
+    "$from Space moves it to $by, which then keeps it up to date."
+}
+
+function Get-PickerMoveNote {
+    # What the review says under an app that will move.
+    [OutputType([string])]
+    param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
+    $package = $State.Leaves[$Identity].Package
+    $move = Get-PickerMove -State $State -Identity $Identity
+    $by = Get-EngineDisplayName $package.Installer
+    if (Test-MoveOverTheTop -Package $package -Source $move) { "From $($move.From) to ${by}: installed over the copy that is here." }
+    else { "From $($move.From) to ${by}: the old copy is uninstalled first; its settings may go." }
 }
 
 function Test-PickerLocked {
@@ -368,10 +409,10 @@ function Test-PickerLocked {
 
 function Get-PickerAlways {
     # The Required items this run handles: every one of them (#559), unless the
-    # owner only uninstalls. Then one that is installed is left as it is:
+    # owner only uninstalls or moves apps. Then one that is installed is left as it is:
     # removing an app must not update Git (#697).
     param([Parameter(Mandatory)][object]$State)
-    $onlyRemoves = $State.Removed.Count -gt 0 -and $State.Selected.Count -eq 0
+    $onlyRemoves = $State.Removed.Count + $State.Moved.Count -gt 0 -and $State.Selected.Count -eq 0
     foreach ($id in $State.Always) {
         if (-not ($onlyRemoves -and (Test-PickerInstalled -State $State -Identity $id))) { $id }
     }
@@ -391,7 +432,7 @@ function Update-PickerRequired {
     foreach ($id in $always) { if (-not $State.Selected.Contains($id)) { [void]$State.Required.Add($id) } }
     foreach ($name in $State.Catalog.Order) {
         $info = $State.Catalog.Bundles[$name]
-        $names = @(foreach ($id in @($State.Selected) + $always) {
+        $names = @(foreach ($id in @($State.Selected) + @($State.Moved) + $always) {
                 $o = $State.Owner[$id]
                 if ($o -and $o.Bundle -eq $name) { $o.Name }
             })
@@ -410,7 +451,7 @@ function Update-PickerRequired {
     foreach ($id in @($State.Required)) { if (Test-PickerInstalledElsewhere -State $State -Identity $id) { [void]$State.Required.Remove($id) } }
     # Every choco package needs Chocolatey.
     if ($State.ChocoId -and -not $State.Selected.Contains($State.ChocoId)) {
-        foreach ($id in @($State.Selected) + @($State.Required)) {
+        foreach ($id in @($State.Selected) + @($State.Moved) + @($State.Required)) {
             $leaf = $State.Leaves[$id]
             if ($leaf -and $leaf.Kind -eq 'Package' -and $leaf.Package.Installer -eq 'choco') { [void]$State.Required.Add($State.ChocoId); break }
         }
@@ -439,7 +480,7 @@ function Test-PickerNeeded {
     while ($queue.Count -gt 0) {
         $id = $queue.Dequeue()
         if (-not $seen.Add($id)) { continue }
-        if ($State.Required.Contains($id) -or ($id -ne $Identity -and $State.Selected.Contains($id))) { return $true }
+        if ($State.Required.Contains($id) -or ($id -ne $Identity -and ($State.Selected.Contains($id) -or $State.Moved.Contains($id)))) { return $true }
         foreach ($by in (Get-PickerManifestDependents -State $State -Identity $id)) { $queue.Enqueue($by) }
     }
     $false
@@ -503,7 +544,7 @@ function Switch-PickerRemoval {
     if (Test-PickerNeeded -State $State -Identity $id) {
         foreach ($b in $before) { [void]$State.Selected.Add($b) }
         Update-PickerRequired -State $State
-        $by = @(Get-PickerDependents -State $State -Identity $id | Where-Object { $State.Selected.Contains($_) } | ForEach-Object { $State.Leaves[$_].Name })
+        $by = @(Get-PickerDependents -State $State -Identity $id | Where-Object { $State.Selected.Contains($_) -or $State.Moved.Contains($_) } | ForEach-Object { $State.Leaves[$_].Name })
         $State.Message = "Uncheck $(if ($by) { $by -join ', ' } else { 'what needs it' }) first: it needs $($Node.Name)."
         return
     }
@@ -538,7 +579,7 @@ function Get-PickerSkippedCompanions {
         $byName = @{}
         foreach ($p in $info.Packages) { if (-not $byName.ContainsKey($p.Name)) { $byName[$p.Name] = $p } }
         $queue = [System.Collections.Generic.Queue[string]]::new()
-        foreach ($id in @($State.Selected) + @($State.Always)) {
+        foreach ($id in @($State.Selected) + @($State.Moved) + @($State.Always)) {
             $o = $State.Owner[$id]
             if ($o -and $o.Bundle -eq $Bundle) { $queue.Enqueue($o.Name) }
         }
@@ -609,6 +650,7 @@ function Set-PickerSelection {
     )
     $State.Selected.Clear()
     $State.Removed.Clear()   # d, a and n start over (#697)
+    $State.Moved.Clear()
     foreach ($id in $State.Leaves.Keys) {
         $on = switch ($Mode) {
             # Never an item that needs the missing Data folder (#649).
@@ -730,7 +772,8 @@ function Get-PickerGroupStep {
 function Switch-PickerNode {
     <#
     .SYNOPSIS
-        Space on an item toggles it. Space on a group steps through:
+        Space on an item toggles it; on an app that something else installed,
+        it marks the app to be moved (#727). Space on a group steps through:
           1. add everything not installed (installed items keep their box)
           2. everything, upgrading what is installed too
           3. only what is installed (pick new installs one by one)
@@ -743,7 +786,11 @@ function Switch-PickerNode {
         # A locked item (#649) cannot be checked, so Space on it does nothing.
         if (Test-PickerLocked -State $State -Identity $Node.Identity) { return }
         if (Test-PickerInstalledElsewhere -State $State -Identity $Node.Identity) {
-            $State.Message = "$($Node.Name) is here already; to switch, uninstall it."
+            $move = Get-PickerMove -State $State -Identity $Node.Identity
+            if (-not $move) { $State.Message = "$($Node.Name) is here already; to switch, uninstall it."; return }
+            if (-not $move.CanMove) { $State.Message = "$($Node.Name): $($move.Why)"; return }
+            if (-not $State.Moved.Remove($Node.Identity)) { [void]$State.Moved.Add($Node.Identity) }
+            Update-PickerRequired -State $State
             return
         }
         $on = -not $State.Selected.Contains($Node.Identity)
@@ -790,6 +837,8 @@ function Get-PickerBoxColor {
         '[!]' { 'Yellow' }
         '[~]' { 'White' }
         '[R]' { 'Red' }
+        '[>]' { 'Blue' }
+        '   ' { 'DarkGray' }
         default { 'Gray' }
     }
 }
@@ -802,7 +851,7 @@ function Get-PickerGroupCount {
     $total = 0; $checked = 0; $installed = 0; $done = 0
     foreach ($leaf in (Get-PickerLeaves -Node $Node)) {
         $id = $leaf.Identity
-        $isChecked = $State.Selected.Contains($id) -or $State.Required.Contains($id)
+        $isChecked = $State.Selected.Contains($id) -or $State.Required.Contains($id) -or $State.Moved.Contains($id)
         $isInstalled = (Test-PickerInstalled -State $State -Identity $id) -or (Test-PickerInstalledElsewhere -State $State -Identity $id)
         $total++
         if ($isChecked) { $checked++ }
@@ -826,9 +875,15 @@ function Get-PickerBox {
     if ($State.Removed.Contains($id)) { return '[R]' }
     $wanted = $State.Selected.Contains($id) -or $State.Required.Contains($id)
     if (Test-PickerInstalled -State $State -Identity $id) {
-        if ($wanted) { return '[*]' } else { return '[=]' }
+        if (-not $wanted) { return '[=]' }
+        if (Get-PickerUpdate -State $State -Identity $id) { return '[*]' } else { return '[x]' }
     }
-    if (-not $wanted -and (Test-PickerInstalledElsewhere -State $State -Identity $id)) { return '[=]' }
+    if (-not $wanted -and (Test-PickerInstalledElsewhere -State $State -Identity $id)) {
+        if ($State.Moved.Contains($id)) { return '[>]' }
+        $move = Get-PickerMove -State $State -Identity $id
+        # No box: there is nothing to check (#727).
+        if ($move -and -not $move.CanMove) { return '   ' } else { return '[=]' }
+    }
     if ($State.Selected.Contains($id)) { return '[x]' }
     if ($State.Required.Contains($id)) { return '[!]' }
     '[ ]'
@@ -871,7 +926,7 @@ function Get-PickerPlan {
         bundle that declares it, so same-named packages in different bundles
         never mix), bare manifest names, and the lists the review shows.
         What to uninstall (#697) is apart from all of it: RemoveByBundle and
-        RemoveManifests.
+        RemoveManifests. So is what to move (#727): Moves, one entry per app.
     #>
     param([Parameter(Mandatory)][object]$State)
     $byBundle = @{}
@@ -907,12 +962,15 @@ function Get-PickerPlan {
     $label = { param($id) Get-PickerItemName -State $State -Identity $id }
     $newIds = [System.Collections.Generic.List[string]]::new()
     $upgradeIds = [System.Collections.Generic.List[string]]::new()
+    $currentIds = [System.Collections.Generic.List[string]]::new()   # installed, and no newer version known
     $keptIds = [System.Collections.Generic.List[string]]::new()
     foreach ($id in @($State.Leaves.Keys | Sort-Object)) {
         $installed = Test-PickerInstalled -State $State -Identity $id
         if ($State.Selected.Contains($id)) {
-            if ($installed) { $upgradeIds.Add($id) } else { $newIds.Add($id) }
-        } elseif ($State.Removed.Contains($id)) {
+            if (-not $installed) { $newIds.Add($id) }
+            elseif (Get-PickerUpdate -State $State -Identity $id) { $upgradeIds.Add($id) }
+            else { $currentIds.Add($id) }
+        } elseif ($State.Removed.Contains($id) -or $State.Moved.Contains($id)) {
             continue
         } elseif (($installed -or (Test-PickerInstalledElsewhere -State $State -Identity $id)) -and -not $State.Required.Contains($id)) {
             $keptIds.Add($id)
@@ -925,21 +983,34 @@ function Get-PickerPlan {
                 Names = @($_.Group | ForEach-Object { $State.Owner[$_].Name })
             }
         })
+    $moveIds = @($State.Moved | Sort-Object)
+    $moves = @(foreach ($id in $moveIds) {
+            $o = $State.Owner[$id]
+            [pscustomobject]@{
+                BundlePath = $o.BundlePath; Bundle = $o.Bundle; Name = $o.Name
+                Skip = @(Get-PickerSkippedCompanions -State $State -Bundle $o.Bundle)
+                Machine = (Get-PickerMove -State $State -Identity $id).Machine
+            }
+        })
     $names = { param($ids) @($ids | ForEach-Object { & $label $_ } | Sort-Object) }
     [pscustomobject]@{
         RemoveByBundle  = $removeByBundle
         RemoveManifests = @($removeIds | Where-Object { -not $State.Owner[$_] } | ForEach-Object { $State.Leaves[$_].Name })
         RemoveIds       = $removeIds
+        Moves       = $moves
+        MoveIds     = $moveIds
         ByBundle    = $byBundle
         First       = $first.ToArray()
         Manifests   = $manifests.ToArray()
         New         = & $names $newIds
         Upgrade     = & $names $upgradeIds
+        Current     = & $names $currentIds
         Required    = & $names $State.Required
         Kept        = & $names $keptIds
         # The same lists by identity, for the review's tree (#628).
         NewIds      = $newIds.ToArray()
         UpgradeIds  = $upgradeIds.ToArray()
+        CurrentIds  = $currentIds.ToArray()
         RequiredIds = @($State.Required)
         KeptIds     = $keptIds.ToArray()
     }
@@ -1021,14 +1092,18 @@ function Format-PickerScreen {
         $sections = @(
             # First, so a removal is on the screen without scrolling (#697).
             @{ Title = 'WILL BE UNINSTALLED'; Items = $plan.RemoveIds; Color = 'Red'; Warn = $true }
+            @{ Title = "WILL MOVE to the installer this bucket uses"; Items = $plan.MoveIds; Color = 'Blue'; Move = $true }
             @{ Title = 'New installs'; Items = $plan.NewIds; Color = 'Green' }
-            @{ Title = 'Upgrades (installed, checked)'; Items = $plan.UpgradeIds; Color = 'Cyan' }
+            @{ Title = 'Upgrades (a newer version is available)'; Items = $plan.UpgradeIds; Color = 'Cyan' }
             @{ Title = 'Needed by what you checked'; Items = $plan.RequiredIds; Color = 'Yellow' }
+            @{ Title = 'Checked again (installed, no newer version known)'; Items = $plan.CurrentIds; Color = 'Green' }
             @{ Title = 'Left as they are (installed, unchecked)'; Items = $plan.KeptIds; Color = 'DarkGray' }
         )
         $count = Get-PickerReviewCount -Plan $plan
         $removals = @($plan.RemoveIds).Count
-        if ($count + $removals -eq 0) {
+        $moves = @($plan.MoveIds).Count
+        $current = @($plan.CurrentIds).Count
+        if ($count + $removals + $moves + $current -eq 0) {
             $body.Add(@('  Nothing is checked, so nothing will be installed.', 'Yellow'))
         }
         foreach ($s in $sections) {
@@ -1038,6 +1113,7 @@ function Format-PickerScreen {
             # are drawn above it, dimmed.
             foreach ($t in (Get-PickerReviewTree -State $State -Identity $s.Items)) {
                 $body.Add(@(('    ' + '  ' * $t.Depth + $t.Text), $(if ($t.IsItem) { $s.Color } else { 'DarkGray' })))
+                if ($s.Move -and $t.IsItem) { $body.Add(@(('      ' + '  ' * $t.Depth + (Get-PickerMoveNote -State $State -Identity $t.Identity)), 'Yellow')) }
                 if ($s.Warn -and $t.IsItem) {
                     foreach ($note in (Get-PickerRemovalNotes -State $State -Identity $t.Identity)) { $body.Add(@(('      ' + '  ' * $t.Depth + "! $note"), 'Yellow')) }
                 }
@@ -1050,8 +1126,13 @@ function Format-PickerScreen {
         $items = { param([int]$n) "$n item$(if ($n -ne 1) { 's' })" }
         $actions = @(
             if ($count -gt 0) { "install or update $(& $items $count)" }
+            if ($moves -gt 0) { "MOVE $(& $items $moves)" }
             if ($removals -gt 0) { "UNINSTALL $(& $items $removals)" })
+        # What changes nothing by itself is named only when it is all there is.
+        if (-not $actions -and $current -gt 0) { $actions = @("check $(& $items $current) again") }
         $prompt = if ($actions) { "Press Enter to $($actions -join ' and ') -- Esc goes back" } else { 'Nothing to install -- press Esc to go back' }
+        # The last line of the screen says how to go back, too.
+        if ($prompt.Length -ge $Width) { $prompt = $prompt -replace ' -- Esc goes back$', '' }
         & $add " $prompt" $(if ($removals -gt 0) { 'Red' } else { 'White' }) $true
         for ($i = $State.ReviewTop; $i -lt [Math]::Min($body.Count, $State.ReviewTop + $room); $i++) { & $add $body[$i][0] $body[$i][1] }
         while ($lines.Count -lt $room + 1) { & $add '' }
@@ -1061,7 +1142,7 @@ function Format-PickerScreen {
         if ($below -gt 0) { $footer += "$below below" }
         # Short enough for 80 columns with both counts (#628).
         $scroll = if ($footer) { '  (' + ($footer -join ', ') + ' -- wheel or Up/Down)' } else { '' }
-        & $add " $(if ($removals -gt 0) { 'Enter confirms  ' } elseif ($count -gt 0) { 'Enter installs  ' })Esc goes back$scroll" 'White'
+        & $add " $(if ($removals + $moves -gt 0 -or ($count -eq 0 -and $current -gt 0)) { 'Enter confirms  ' } elseif ($count -gt 0) { 'Enter installs  ' })Esc goes back$scroll" 'White'
     } else {
         # Both lines fit an 80-column console. The bottom line describes the
         # row under the cursor; ? hides it, showing '? details  Esc cancel'.
@@ -1080,10 +1161,10 @@ function Format-PickerScreen {
         # The legend: every box, drawn in the color its rows use.
         $check = [char]0x2713
         $legend = @(foreach ($entry in @(
-                # Short words and single spaces: [R] made it too long for 80
-                # columns. The R in [R] is also its key (#697).
-                @('[x]', 'add'), @('[*]', 'update'), @('[=]', 'keep'), @('[R]', 'remove'),
-                @('[!]', 'needed'), @('[~]', 'some'), @('[ ]', 'skip'))) {
+                # Short words and single spaces, for 80 columns; the empty box
+                # needs no words. The R in [R] is also its key (#697).
+                @('[x]', 'on'), @('[*]', 'update'), @('[>]', 'move'), @('[=]', 'keep'), @('[R]', 'remove'),
+                @('[!]', 'needed'), @('[~]', 'some'))) {
             [pscustomobject]@{ Text = "$($entry[0]) $($entry[1]) "; Color = Get-PickerBoxColor -Box $entry[0] }
         }) + [pscustomobject]@{ Text = "$check installed"; Color = 'Gray' }
         $legendText = -join @($legend | ForEach-Object { $_.Text })
@@ -1119,6 +1200,11 @@ function Format-PickerScreen {
                 if ($row.Node.Kind -eq 'Manifest') { $suffix += '  (manifest)' }
                 $another = Test-PickerInstalledElsewhere -State $State -Identity $row.Node.Identity
                 $isInstalled = $another -or (Test-PickerInstalled -State $State -Identity $row.Node.Identity)
+                $move = Get-PickerMove -State $State -Identity $row.Node.Identity
+                $update = Get-PickerUpdate -State $State -Identity $row.Node.Identity
+                if ($move) { $suffix += "  (from $($move.From))" }
+                elseif ($update -eq $false) { $suffix += '  (latest)' }
+                elseif ($update -and $box -eq '[=]') { $suffix += '  (update available)' }
                 # Every row of an app shares one checkbox, so each says where
                 # the others are (#705).
                 $alsoIn = @($State.AlsoIn[$row.Path])
@@ -1168,12 +1254,16 @@ function Format-PickerScreen {
                 $hint = "     Space: $next"
             } elseif ($rows.Count -gt 0) {
                 $node = $rows[$State.Cursor].Node
+                $move = Get-PickerMove -State $State -Identity $node.Identity
                 if ($State.Removed.Contains($node.Identity)) { $hint = '     R: keep it' }
+                elseif ($State.Moved.Contains($node.Identity)) { $hint = '     Space: leave it as it is' }
+                elseif ($move -and $move.CanMove) { $hint = "     Space: move it to $(Get-EngineDisplayName $node.Package.Installer)" }
                 elseif (-not (Get-PickerRemovalBlock -State $State -Node $node)) { $hint = '     R: uninstall' }
             }
             $removing = if (@($plan.RemoveIds).Count -gt 0) { "   $(@($plan.RemoveIds).Count) to remove" } else { '' }
-            & $add ("{0} new   {1} upgrades   {2} needed{3}{4}" -f `
-                    @($plan.New).Count, @($plan.Upgrade).Count, @($plan.Required).Count, $removing, $hint) 'White'
+            $moving = if (@($plan.MoveIds).Count -gt 0) { "   $(@($plan.MoveIds).Count) to move" } else { '' }
+            & $add ("{0} new   {1} upgrades   {2} needed{3}{4}{5}" -f `
+                    @($plan.New).Count, @($plan.Upgrade).Count, @($plan.Required).Count, $moving, $removing, $hint) 'White'
         }
         $detail = '? details  Esc cancel'
         if ($State.ShowDetails -and $rows.Count -gt 0) {
@@ -1188,6 +1278,7 @@ function Format-PickerScreen {
                 # First, so that a long description is what gets cut (#705).
                 $about = @(
                     if (Test-PickerInstalledElsewhere -State $State -Identity $n.Identity) { Get-PickerElsewhereReason -State $State -Identity $n.Identity }
+                    if (Get-PickerUpdate -State $State -Identity $n.Identity) { "Update: $($State.Detail[$n.Identity].Installed) -> $($State.Detail[$n.Identity].Available)." }
                     if ($cutNote) { $cutNote })
                 $detail = (@($about) + $detail) -join ' '
             }
@@ -1222,7 +1313,7 @@ function Invoke-PickerKey {
         # Enter, the key that opened the review, confirms it (#628); y still
         # does. An Enter in the first moments is the opening Enter held or
         # pressed twice, not a decision, so it is ignored. With nothing to
-        # install or remove there is nothing to confirm.
+        # install, move or remove there is nothing to confirm.
         # A held Enter repeats about every 30 ms after a delay of up to
         # 1 s (the Windows setting), so each ignored Enter restarts the wait: Enter confirms only
         # once it has been let go.
@@ -1232,7 +1323,7 @@ function Invoke-PickerKey {
             return 'Continue'
         }
         if (($isEnter -or $Key.KeyChar -in 'y', 'Y') -and
-            ($State.Removed.Count -gt 0 -or (Get-PickerReviewCount -Plan (Get-PickerPlan -State $State)) -gt 0)) { return 'Confirm' }
+            ($State.Removed.Count + $State.Moved.Count + $State.Selected.Count + $State.Required.Count -gt 0)) { return 'Confirm' }
         switch ($Key.Key) {
             ([ConsoleKey]::UpArrow)   { $State.ReviewTop -= 1 }
             ([ConsoleKey]::DownArrow) { $State.ReviewTop += 1 }
@@ -1450,10 +1541,11 @@ function Show-PackagePicker {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$Catalog,
-        [hashtable]$Installed = @{}
+        [hashtable]$Installed = @{},
+        [hashtable]$Detail = @{}
     )
     $marker = Get-PickerInstalledMarkerPath
-    $state = New-PickerState -Catalog $Catalog -Installed $Installed -Rerun ([bool]$marker -and (Test-Path -LiteralPath $marker))
+    $state = New-PickerState -Catalog $Catalog -Installed $Installed -Detail $Detail -Rerun ([bool]$marker -and (Test-Path -LiteralPath $marker))
     $cursorWasVisible = $true
     try { $cursorWasVisible = [Console]::CursorVisible; [Console]::CursorVisible = $false } catch { }
     $alternate = $false

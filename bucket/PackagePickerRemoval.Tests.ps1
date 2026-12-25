@@ -114,7 +114,7 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
     It 'takes the mark off when Space checks the app' {
         $null = Send-Key $script:state R 'r' -On 'suite'
         $null = Send-Key $script:state Spacebar -On 'suite'
-        Get-Box $script:state 'suite' | Should -Be '[*]'
+        Get-Box $script:state 'suite' | Should -Be '[x]'
         (Get-Plan $script:state).RemoveIds | Should -BeNullOrEmpty
     }
 
@@ -165,8 +165,8 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
         $null = Send-Key $script:state Spacebar -On 'runtime'
         $null = Send-Key $script:state R 'r' -On 'runtime'
         $script:state.Message | Should -Match 'Uncheck tool first'
-        Get-Box $script:state 'runtime' | Should -Be '[*]'
-        Get-Box $script:state 'tool' | Should -Be '[*]'
+        Get-Box $script:state 'runtime' | Should -Be '[x]'
+        Get-Box $script:state 'tool' | Should -Be '[x]'
     }
 
     It 'takes the mark off, and says so, when something checked later needs the app' {
@@ -196,7 +196,7 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
 
     It 'unchecks the companions of a marked app but does not remove them' {
         $null = Send-Key $script:state Spacebar -On 'suite'
-        Get-Box $script:state 'addin' | Should -Be '[*]'
+        Get-Box $script:state 'addin' | Should -Be '[x]'
         $null = Send-Key $script:state R 'r' -On 'suite'
         Get-Box $script:state 'suite' | Should -BeExactly '[R]'
         Get-Box $script:state 'addin' | Should -Be '[=]'
@@ -212,7 +212,7 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
     }
 
     It 'leaves the installed required app alone when the run only uninstalls' {
-        Get-Box $script:state 'git' | Should -Be '[*]'
+        Get-Box $script:state 'git' | Should -Be '[x]'
         $null = Send-Key $script:state R 'r' -On 'suite'
         Get-Box $script:state 'git' | Should -Be '[=]'
         $plan = Get-Plan $script:state
@@ -227,7 +227,7 @@ Describe 'R marks an installed app for removal (#697)' -Tag 'Light', 'Module' {
     ) {
         $null = Send-Key $script:state R 'r' -On 'suite'
         $null = Send-Key $script:state ([ConsoleKey]$Key) $Char -On $On
-        Get-Box $script:state 'git' | Should -Be '[*]'
+        Get-Box $script:state 'git' | Should -Be '[x]'
         (Get-Plan $script:state).ByBundle.Values.Names | Should -Contain 'git'
     }
 

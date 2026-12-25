@@ -183,7 +183,7 @@ Describe 'The picker''s tree is built from the bucket (#543)' -Tag 'Light', 'Mod
 
 Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
     BeforeEach {
-        $script:state = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog $script:installed
+        $script:state = & $script:M { param($c, $i, $d) New-PickerState -Catalog $c -Installed $i -Detail $d } $script:catalog $script:installed @{ 'winget|Test.A2' = @{ UpdateAvailable = $true; Installed = '1.0'; Available = '1.1' } }
         $script:box = { param($name) & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $script:state (Find-Node -Nodes $script:catalog.Roots -Name $name) }
     }
 
@@ -266,7 +266,7 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
     }
 
     It 'cycles a group: add what is not installed, then everything, then only what is installed, then back' {
-        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.A2' = $true; 'winget|Test.Shared' = $true } } $script:catalog
+        $state = & $script:M { param($c) New-PickerState -Catalog $c -Installed @{ 'winget|Test.A2' = $true; 'winget|Test.Shared' = $true } -Detail @{ 'winget|Test.Shared' = @{ UpdateAvailable = $true } } } $script:catalog
         $boxOf = { param($name) & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $state (Find-Node -Nodes $script:catalog.Roots -Name $name) }
         $toggle = { param($node) & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $node }
         $rootB = $script:catalog.Roots | Where-Object Name -eq 'Root B'
@@ -382,7 +382,7 @@ Describe 'What the picker checks (#543)' -Tag 'Light', 'Module' {
 
 Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
     BeforeEach {
-        $script:state = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog $script:installed
+        $script:state = & $script:M { param($c, $i, $d) New-PickerState -Catalog $c -Installed $i -Detail $d } $script:catalog $script:installed @{ 'winget|Test.A2' = @{ UpdateAvailable = $true; Installed = '1.0'; Available = '1.1' } }
         $script:press = { param($k) & $script:M { param($s, $key) Invoke-PickerKey -State $s -Key $key } $script:state $k }
         $script:screen = { (& $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $script:state).Text }
         # Puts the cursor on the row named $Name.
@@ -437,25 +437,25 @@ Describe 'The picker''s screen and keys (#543)' -Tag 'Light', 'Module' {
 
     It 'explains every box in a legend' {
         $legend = (& $script:screen) -join "`n"
-        foreach ($box in '\[x\]', '\[\*\]', '\[=\]', '\[!\]', '\[~\]', '\[ \]', '\[R\]') { $legend | Should -Match "$box [a-z]" }
+        foreach ($box in '\[x\]', '\[\*\]', '\[>\]', '\[=\]', '\[!\]', '\[~\]', '\[R\]') { $legend | Should -Match "$box [a-z]" }
     }
 
     It 'colors each legend entry like the rows it explains' {
         $lines = & $script:M { param($s) Format-PickerScreen -State $s -Width 100 -Height 30 } $script:state
         $legend = @($lines | Where-Object { $_.Text -match '\[=\] ' -and $_.Segments })[0]
         $legend | Should -Not -BeNullOrEmpty
-        foreach ($box in '[x]', '[*]', '[=]', '[!]', '[~]', '[ ]', '[R]') {
+        foreach ($box in '[x]', '[*]', '[>]', '[=]', '[!]', '[~]', '[R]') {
             $segment = @($legend.Segments | Where-Object { $_.Text.StartsWith($box) })[0]
             $segment.Color | Should -Be (& $script:M { param($b) Get-PickerBoxColor -Box $b } $box) -Because "$box in the legend"
         }
-        @('[x]', '[*]', '[=]', '[!]' | ForEach-Object { & $script:M { param($b) Get-PickerBoxColor -Box $b } $_ } | Sort-Object -Unique).Count | Should -Be 4
+        @('[x]', '[*]', '[>]', '[=]', '[!]' | ForEach-Object { & $script:M { param($b) Get-PickerBoxColor -Box $b } $_ } | Sort-Object -Unique).Count | Should -Be 5
     }
 
     It 'fits the keys and the legend in an 80-column console' {
         # 79: the picker leaves the last column free.
         $lines = (& $script:M { param($s) Format-PickerScreen -State $s -Width 79 -Height 30 } $script:state).Text
         $lines[0] | Should -Not -Match '~\s*$' -Because 'a cut line ends in ~'
-        $lines[1] | Should -Match '\[ \] skip'
+        $lines[1] | Should -Match '\[~\] some'
         $lines[1] | Should -Match "$([char]0x2713) installed" -Because 'the whole legend fits'
     }
 
@@ -848,7 +848,7 @@ Describe 'Items set up for the bucket''s owner (#628)' -Tag 'Light', 'Module' {
 
 Describe 'Picker edge cases from review (#543)' -Tag 'Light', 'Module' {
     BeforeEach {
-        $script:state = & $script:M { param($c, $i) New-PickerState -Catalog $c -Installed $i } $script:catalog $script:installed
+        $script:state = & $script:M { param($c, $i, $d) New-PickerState -Catalog $c -Installed $i -Detail $d } $script:catalog $script:installed @{ 'winget|Test.A2' = @{ UpdateAvailable = $true; Installed = '1.0'; Available = '1.1' } }
         $script:press = { param($k) & $script:M { param($s, $key) Invoke-PickerKey -State $s -Key $key } $script:state $k }
         $script:box = { param($name) & $script:M { param($s, $n) Get-PickerBox -State $s -Node $n } $script:state (Find-Node -Nodes $script:catalog.Roots -Name $name) }
         $script:toggle = { param($name) & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $script:state (Find-Node -Nodes $script:catalog.Roots -Name $name) }

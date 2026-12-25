@@ -216,3 +216,23 @@ Describe 'Resolve-PackageVersionInfo' -Tag 'Light', 'Module' {
         $info.UpdateAvailable | Should -BeNullOrEmpty
     }
 }
+
+Describe 'An engine that cannot answer is not one with nothing to update (#727)' -Tag 'Light', 'Module' {
+    BeforeAll {
+        $script:made = @('scoop', 'npm.cmd' | Where-Object { -not (Get-Command $_ -ErrorAction Ignore) })
+        foreach ($name in $script:made) { Set-Item "function:global:$name" { } }
+    }
+    AfterAll { foreach ($name in $script:made) { Remove-Item "function:global:$name" -ErrorAction Ignore } }
+
+    It 'leaves scoop out when scoop status fails' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { throw 'broken' }
+        (InModule { Get-PackageUpdateIndex -Installers 'scoop' }).ContainsKey('scoop') | Should -BeFalse
+    }
+
+    It 'leaves npm out when it answers with an error, and keeps an empty answer' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket npm.cmd { '{ "error": { "code": "ENOTFOUND" } }' }
+        (InModule { Get-PackageUpdateIndex -Installers 'npmGlobal' }).ContainsKey('npmGlobal') | Should -BeFalse
+        Mock -ModuleName MarkMichaelis.ScoopBucket npm.cmd { '{}' }
+        (InModule { Get-PackageUpdateIndex -Installers 'npmGlobal' }).ContainsKey('npmGlobal') | Should -BeTrue
+    }
+}

@@ -172,6 +172,7 @@ function Install-Package {
     $firstManifests = @()
     $starSeen      = $false
     $removalSplit  = $null
+    $moveSplit     = $null
 
     foreach ($needed in $Name) {
         # '*' converges the machine (#454); expanded below, once every explicit
@@ -239,7 +240,9 @@ function Install-Package {
     if ($usePicker) {
         $catalog = Get-PackageCatalog -BucketPath $effectiveBucket -Bundle $bundles
         Write-Host 'Checking what is installed...'
-        $plan = Show-PackagePicker -Catalog $catalog -Installed (Get-InstalledPackageMap -Catalog $catalog)
+        $detail = @{}
+        $installedMap = Get-InstalledPackageMap -Catalog $catalog -Detail $detail
+        $plan = Show-PackagePicker -Catalog $catalog -Installed $installedMap -Detail $detail
         if (-not $plan) {
             Write-Host 'Install-Package: cancelled; nothing was installed.'
             return
@@ -249,7 +252,9 @@ function Install-Package {
         if ($removeEntries.Count + $removeManifests.Count -gt 0) {
             $removalSplit = Split-RemovalPlanByElevation -Entry $removeEntries -Manifest $removeManifests
         }
-        if (@($plan.ByBundle.Keys).Count -eq 0 -and @($plan.Manifests).Count -eq 0 -and -not $removalSplit) {
+        $moves = @($plan.Moves | Where-Object { $_ })
+        if ($moves.Count -gt 0) { $moveSplit = Split-MovePlanByElevation -Entry $moves }
+        if (@($plan.ByBundle.Keys).Count -eq 0 -and @($plan.Manifests).Count -eq 0 -and -not $removalSplit -and -not $moveSplit) {
             Write-Host 'Install-Package: nothing is checked; nothing was installed.'
             return
         }
@@ -329,12 +334,29 @@ function Install-Package {
         }
     }
 
+    # --- What the picker marked to be moved (#727) -------------------------
+    # After the removals and the manifests everything needs (Chocolatey), and
+    # before the installs: another package may depend on a moved one.
+    $move = {
+        param($Batch)
+        foreach ($row in @(Invoke-MoveBatch -Batch $Batch -DryRun:$isWhatIf -NoUpgrade:$NoUpgrade -SkipCompletion:$SkipCompletion)) {
+            $results.Add($row)
+            if ($row.Status -ne 'Failed') { continue }
+            $pkgErrors.Add($row.Error)
+            if (-not $callerErrorAction) { $ErrorActionPreference = 'Continue' }
+            $PSCmdlet.WriteError($row.Error)
+        }
+    }
+
     # --- Elevate only the admin steps (#630) --------------------------------
     # An elevated window installs everything in place, as before. A normal
     # window splits the plan: admin packages first, in one elevated child (one
     # Windows prompt), then the rest here. Completion still imports for every
     # package that was installed, in either batch.
     $completionByBundle = @($byBundle.Values)
+    $movedForCompletion = @(foreach ($m in @(@($moveSplit.Admin.Entries) + @($moveSplit.User.Entries) | Where-Object { $_ })) {
+            [pscustomobject]@{ BundlePath = $m.BundlePath; Bundle = $m.Bundle; Names = @($m.Name) }
+        })
     $completionFullBundles = $fullBundles.ToArray()
     $elevation = Get-ElevationContext
     if (-not $elevation.Elevated) {
@@ -382,12 +404,13 @@ function Install-Package {
             Write-Warning "Install-Package: could not work out which packages need admin ($($_.Exception.Message)); installing without elevation, so admin installs may fail."
         }
 
-        $adminLabels = @(@($split.Admin.Labels) + @($removalSplit.Admin.Labels | Where-Object { $_ } | ForEach-Object { "$_ (uninstall)" }) | Where-Object { $_ })
+        $adminLabels = @(@($split.Admin.Labels) + @($removalSplit.Admin.Labels | Where-Object { $_ } | ForEach-Object { "$_ (uninstall)" }) +
+            @($moveSplit.Admin.Labels | Where-Object { $_ } | ForEach-Object { "$_ (move)" }) | Where-Object { $_ })
         if ($split -and $adminLabels.Count -gt 0) {
             if ($isWhatIf) {
                 Write-Host "Install-Package: these need admin, so a real run from this window elevates them first (one Windows prompt): $($adminLabels -join ', ')"
             } else {
-                $choice = Read-ElevationChoice -Context $elevation -Label $adminLabels -Total ($split.Total + [int]$removalSplit.Total)
+                $choice = Read-ElevationChoice -Context $elevation -Label $adminLabels -Total ($split.Total + [int]$removalSplit.Total + [int]$moveSplit.Total)
                 if ($choice -eq 'Cancel') {
                     Write-Host 'Install-Package: cancelled; nothing was installed.'
                     return
@@ -402,6 +425,18 @@ function Install-Package {
                         }
                     }
                     $removalSplit = $null
+                }
+                if ($moveSplit) {
+                    if ($choice -eq 'Elevate') {
+                        $split.Admin | Add-Member -NotePropertyName Moves -NotePropertyValue $moveSplit.Admin
+                    } else {
+                        foreach ($label in $moveSplit.Admin.Labels) {
+                            $results.Add([PackageResult]@{ Operation = 'Install'; Status = 'Skipped'; Name = $label; Reason = 'needs admin; not moved, skipped at the prompt' })
+                        }
+                        $movedForCompletion = @($movedForCompletion | Where-Object { $moveSplit.Admin.Labels -notcontains $_.Names[0] })
+                    }
+                    # The admin part is dealt with; the rest runs in this window.
+                    $moveSplit.Admin = $null
                 }
                 $notInstalled = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                 if ($choice -eq 'Elevate') {
@@ -695,6 +730,11 @@ function Install-Package {
     }
     . $dispatchManifests @($manifestNames | Where-Object { $firstManifests -contains $_ })
 
+    if ($moveSplit) {
+        if ($moveSplit.Admin) { . $move $moveSplit.Admin }
+        . $move $moveSplit.User
+    }
+
     # --- Dispatch (a): Package.Name flow with -Name filter -----------------
     # In-process: reconstruct real [Package] objects from the bundle and call
     # the driver directly (same model Update-Package uses), so results flow
@@ -776,7 +816,7 @@ function Install-Package {
         # Import-PackageCompletion only reads property names off the
         # objects, so PSCustomObject works fine downstream.
         $packagesToImport = New-Object System.Collections.Generic.List[object]
-        foreach ($entry in $completionByBundle) {
+        foreach ($entry in @($completionByBundle) + @($movedForCompletion)) {
             foreach ($b in $bundles) {
                 if ($b.BundlePath -ne $entry.BundlePath) { continue }
                 foreach ($p in $b.Packages) {
