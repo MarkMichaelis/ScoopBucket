@@ -27,8 +27,6 @@
 $script:CISkipPackages = @{
     # winget: user-scope-only MSIX apps (no machine-scope MSI/EXE installer)
     'Pushbullet.Pushbullet'         = 'User-scope MSIX only -- no machine installer; no msstore/scoop/choco alternative (#8)'
-    # winget: GUI app requiring VCRedist + an interactive/desktop session
-    'Warp.Warp'                     = 'GUI terminal; pulls a VCRedist dependency and expects a desktop session -- installer returns -1/0xFFFFFFFF on the headless Server runner (persistently flaky). Revisit if upstream ships a headless-clean installer (#322)'
     # choco: CI-incompatible
     'Office365ProPlus'              = 'Requires GUI session and license activation (exit 17004)'
     # winget: machine-scope MSIX, same provisioning shape as Claude Desktop (#85) --

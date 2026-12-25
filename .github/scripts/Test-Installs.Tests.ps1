@@ -899,9 +899,8 @@ Describe 'CISkipPackages recurring-failure skip list' {
         }
     }
 
-    It 'classifies the flaky Warp GUI install (Warp.Warp) as untested, not fail' {
-        $script:SkipList.ContainsKey('Warp.Warp') | Should -BeTrue
-        $script:SkipList['Warp.Warp'] | Should -Not -BeNullOrEmpty
+    It 'installs Warp, which works in the container (#730)' {
+        $script:SkipList.ContainsKey('Warp.Warp') | Should -BeFalse
     }
 
     It 'does not skip-list the removed Todoist CLI (Sachaos.Todoist delisted from winget, #326)' {
