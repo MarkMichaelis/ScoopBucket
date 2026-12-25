@@ -168,7 +168,12 @@ function Remove-McpProfileSentinel {
     if ([string]::IsNullOrWhiteSpace($newContent)) {
         Remove-Item -Path $Path -Force -ErrorAction SilentlyContinue
     } else {
-        [System.IO.File]::WriteAllText($Path, $newContent.TrimEnd() + "`r`n", $encoding)
+        try {
+            [System.IO.File]::WriteAllText($Path, $newContent.TrimEnd() + "`r`n", $encoding)
+        } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+            Write-Warning "Could not write $Path, so the MCP block was not removed from it: $($_.Exception.Message)"
+            return $false
+        }
     }
     return $true
 }
