@@ -1,16 +1,19 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Register (or remove) a daily scheduled task that copies the Git folder to
-    $env:Data\Backup\Git\<computer name>. Without $env:Data, the Dropbox folder
-    of this computer takes its place.
+    Register (or remove) a daily scheduled task that uploads the Git folder to
+    Backup/Git/<computer name> in Dropbox.
 
 .DESCRIPTION
     Protects work that is not pushed yet: uncommitted files, stashes and local
     branches (#741).
 
+    rclone uploads straight to Dropbox, through its own sign-in: the rclone
+    remote "dropbox". The Dropbox app takes no part, so the backup needs no
+    synced folder and no space on this computer (#749).
+
     The task runs `rclone sync --backup-dir`, one way. A file that was deleted
-    or changed in the Git folder moves to Backup\Git\<computer name>-replaced,
+    or changed in the Git folder moves to Backup/Git/<computer name>-replaced,
     which keeps the newest such version of each file. A plain `rclone copy`
     would leave deleted files in place, and old files in .git make a restored
     repository wrong: an old branch file wins over packed-refs.
@@ -74,25 +77,6 @@ function Find-GitFolder {
     }
 }
 
-function Find-DataFolder {
-    <#
-    .SYNOPSIS
-        The synced folder: $env:Data, else the personal Dropbox folder that
-        the Dropbox app recorded, or nothing when neither exists (#747).
-    #>
-    [OutputType([string])]
-    param(
-        [string]$DataVariable = $env:Data,
-        [string]$DropboxInfoPath = (Join-Path $env:LOCALAPPDATA 'Dropbox\info.json')
-    )
-    # A wrong $env:Data is an error to report, not a reason to pick another folder.
-    $folder = $DataVariable
-    if (-not $folder -and (Test-Path -LiteralPath $DropboxInfoPath)) {
-        $folder = (Get-Content -LiteralPath $DropboxInfoPath -Raw | ConvertFrom-Json).personal.path
-    }
-    if ($folder -and (Test-Path -LiteralPath $folder -PathType Container)) { $folder }
-}
-
 function Find-Rclone {
     <#
     .SYNOPSIS
@@ -105,6 +89,24 @@ function Find-Rclone {
         if (Test-Path -LiteralPath $path) { return $path }
     }
     (Get-Command -Name rclone -CommandType Application -ErrorAction Ignore | Select-Object -First 1).Source
+}
+
+function Assert-DropboxRemote {
+    <#
+    .SYNOPSIS
+        Throw, naming the command that signs in, unless rclone can reach
+        Dropbox. Never waits for input.
+    #>
+    param([Parameter(Mandatory)][string]$RclonePath)
+    $output = & $RclonePath about 'dropbox:' --ask-password=false --retries 1 --low-level-retries 1 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw @"
+Git folder backup: rclone cannot reach Dropbox: $($output | Select-Object -Last 1)
+If rclone is not signed in to Dropbox on this computer yet, run the next command, approve rclone in the browser, then install this again:
+rclone config create dropbox dropbox --no-output
+If the sign-in no longer works, run: rclone config reconnect dropbox:
+"@
+    }
 }
 
 function Get-GitFolderBackupArgument {
@@ -127,6 +129,12 @@ function Get-GitFolderBackupArgument {
         '--exclude-if-present', 'cookies.sqlite'
         '--ignore-case'
         '--skip-links'
+        # Dropbox takes the files of all transfers as one batch, so more of them
+        # make many small files faster. It lists one folder per request, so more
+        # checkers make the comparison faster.
+        '--transfers', '16', '--checkers', '16'
+        # Fail instead of asking for a password that nobody can type.
+        '--ask-password=false'
         # Ending the task does not end rclone, so rclone must stop by itself
         # before the task's time limit. The next run copies the rest.
         '--max-duration', '11h'
@@ -161,7 +169,7 @@ function New-GitFolderBackupTaskDefinition {
         Settings    = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
             -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 12)
         Principal   = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-        Description = 'Copies the Git folder to the Data folder every day. Managed by the GitFolderBackup package of MarkMichaelis.ScoopBucket.'
+        Description = 'Uploads the Git folder to Dropbox every day. Managed by the GitFolderBackup package of MarkMichaelis.ScoopBucket.'
     }
 }
 
@@ -175,23 +183,20 @@ function Install-GitFolderBackup {
         [Parameter(Mandatory)][string]$TaskName,
         [Parameter(Mandatory)][string]$TaskPath,
         [Parameter(Mandatory)][string]$InstallRoot,
-        [string]$DataFolder = (Find-DataFolder),
         [string]$ComputerName = $env:COMPUTERNAME
     )
 
-    if (-not $DataFolder) {
-        throw 'Git folder backup: there is no folder to copy to: $env:Data names a missing folder, or it is not set and no Dropbox folder was found. Set $env:Data to the synced folder, then install this again.'
-    }
     $source = Find-GitFolder
     if (-not $source) { throw 'Git folder backup: neither D:\Git nor C:\Git holds a Git repository, so there is nothing to back up.' }
     $rclone = Find-Rclone
     if (-not $rclone) { throw "Git folder backup: rclone is not installed. Run 'Install-Package rclone', then install this again." }
+    Assert-DropboxRemote -RclonePath $rclone
 
     New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
     $filter = Join-Path $InstallRoot 'GitFolderBackup.filter.txt'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'GitFolderBackup.filter.txt') -Destination $filter -Force
 
-    $destination = Join-Path $DataFolder 'Backup' 'Git' $ComputerName
+    $destination = "dropbox:Backup/Git/$ComputerName"
     $log = Join-Path $InstallRoot 'GitFolderBackup.log'
     $definition = New-GitFolderBackupTaskDefinition -RclonePath $rclone -RcloneArgument (
         Get-GitFolderBackupArgument -Source $source -Destination $destination -FilterPath $filter -LogPath $log)
@@ -200,7 +205,7 @@ function Install-GitFolderBackup {
     # Registering again would turn a task back on that the user disabled.
     if ($existing -and [string]$existing.State -eq 'Disabled') { $definition.Settings.Enabled = $false }
     Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Force @definition | Out-Null
-    Write-Host "Registered the task '$TaskPath$TaskName': copies $source to $destination every day at 03:00. Log: $log"
+    Write-Host "Registered the task '$TaskPath$TaskName': uploads $source to $destination every day at 03:00. Log: $log"
 }
 
 function Uninstall-GitFolderBackup {

@@ -30,50 +30,44 @@ Describe 'Find-GitFolder' -Tag 'Light' {
     }
 }
 
-Describe 'Find-DataFolder' -Tag 'Light' {
+Describe 'Assert-DropboxRemote' -Tag 'Light' {
     BeforeAll {
-        $script:dropbox = Join-Path $TestDrive 'Dropbox'
-        $script:dataFolder = Join-Path $TestDrive 'Data'
-        New-Item -ItemType Directory -Path $dropbox, $dataFolder -Force | Out-Null
-        $script:info = Join-Path $TestDrive 'info.json'
-        @{ personal = @{ path = $dropbox } } | ConvertTo-Json | Set-Content -LiteralPath $info
+        function New-FakeRclone([int]$ExitCode) {
+            $path = Join-Path $TestDrive "rclone$ExitCode.cmd"
+            Set-Content -LiteralPath $path -Value '@echo off', ">`"%~dpn0.txt`" echo %*", 'echo last line 1>&2', "exit /b $ExitCode"
+            $path
+        }
     }
 
-    It 'uses $env:Data when it is set' {
-        Find-DataFolder -DataVariable $dataFolder -DropboxInfoPath $info | Should -Be $dataFolder
+    It 'accepts a Dropbox sign-in that works, and never asks for a password' {
+        $rclone = New-FakeRclone 0
+        { Assert-DropboxRemote -RclonePath $rclone } | Should -Not -Throw
+        Get-Content -LiteralPath ($rclone -replace 'cmd$', 'txt') | Should -BeLike 'about dropbox: *--ask-password=false*'
     }
 
-    It 'uses the Dropbox folder when $env:Data is not set' {
-        Find-DataFolder -DataVariable '' -DropboxInfoPath $info | Should -Be $dropbox
-    }
-
-    It 'returns nothing for a $env:Data folder that does not exist, instead of picking another folder' {
-        Find-DataFolder -DataVariable (Join-Path $TestDrive 'gone') -DropboxInfoPath $info | Should -BeNullOrEmpty
-    }
-
-    It 'returns nothing without $env:Data and Dropbox' {
-        Find-DataFolder -DataVariable '' -DropboxInfoPath (Join-Path $TestDrive 'none.json') | Should -BeNullOrEmpty
+    It 'names the error and the command that signs in when Dropbox cannot be reached' {
+        $rclone = New-FakeRclone 1
+        { Assert-DropboxRemote -RclonePath $rclone } | Should -Throw -ExpectedMessage '*last line*rclone config create dropbox dropbox --no-output*'
     }
 }
 
 Describe 'Install-GitFolderBackup' -Tag 'Light' {
     BeforeEach {
         $script:root = Join-Path $TestDrive ([guid]::NewGuid())
-        $script:data = Join-Path $root 'My Data'
-        New-Item -ItemType Directory -Path $data -Force | Out-Null
-        $script:install = @{ TaskName = 'T1'; TaskPath = '\P1\'; InstallRoot = (Join-Path $root 'install'); DataFolder = $data; ComputerName = 'PC1' }
+        $script:install = @{ TaskName = 'T1'; TaskPath = '\P1\'; InstallRoot = (Join-Path $root 'install'); ComputerName = 'PC1' }
         Mock Find-GitFolder { 'D:\Git' }
         Mock Find-Rclone { 'C:\Program Files\WinGet\Links\rclone.exe' }
+        Mock Assert-DropboxRemote { }
         Mock Get-ScheduledTask { }
         Mock Register-ScheduledTask { }
     }
 
-    It 'registers a copy from the Git folder to the folder of this computer in Backup\Git' {
+    It 'registers an upload from the Git folder to the folder of this computer in Dropbox' {
         Install-GitFolderBackup @install
         Should -Invoke Register-ScheduledTask -Times 1 -Exactly -ParameterFilter {
             $TaskName -eq 'T1' -and $TaskPath -eq '\P1\' -and $Force -and
             $Action.Execute -eq (Join-Path $env:SystemRoot 'System32\conhost.exe') -and
-            $Action.Arguments.StartsWith("--headless `"C:\Program Files\WinGet\Links\rclone.exe`" sync D:\Git `"$data\Backup\Git\PC1`" ")
+            $Action.Arguments.StartsWith("--headless `"C:\Program Files\WinGet\Links\rclone.exe`" sync D:\Git dropbox:Backup/Git/PC1 --backup-dir dropbox:Backup/Git/PC1-replaced ")
         }
     }
 
@@ -108,20 +102,13 @@ Describe 'Install-GitFolderBackup' -Tag 'Light' {
         Should -Invoke Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { -not $Settings.Enabled }
     }
 
-    It 'copies to the folder that Find-DataFolder returns' {
-        $install.Remove('DataFolder')
-        Mock Find-DataFolder { 'C:\Found' }
-        Install-GitFolderBackup @install
-        Should -Invoke Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { $Action.Arguments.Contains(' C:\Found\Backup\Git\PC1 ') }
-    }
-
     It 'registers nothing, and says why, when <Missing> is missing' -ForEach @(
-        @{ Missing = 'the Data folder'; Message = '*$env:Data*' }
+        @{ Missing = 'the Dropbox sign-in'; Message = '*sign in*' }
         @{ Missing = 'the Git folder'; Message = '*D:\Git nor C:\Git*' }
         @{ Missing = 'rclone'; Message = '*Install-Package rclone*' }
     ) {
         switch ($Missing) {
-            'the Data folder' { $install.Remove('DataFolder'); Mock Find-DataFolder { } }
+            'the Dropbox sign-in' { Mock Assert-DropboxRemote { throw 'sign in' } }
             'the Git folder' { Mock Find-GitFolder { } }
             'rclone' { Mock Find-Rclone { } }
         }
@@ -158,6 +145,7 @@ Describe 'The copy' -Tag 'Light' -Skip:(-not $hasRclone) {
             'repo\node_modules\a\index.js', 'repo\src\Bin\Debug\a.dll', 'repo\obj\a.cache', 'repo\.vs\a.suo'
             'repo\.venv\a.py', 'repo\__pycache__\a.pyc', 'repo\TestResults\a.trx'
             'repo\.worktrees\w\a.txt', 'repo\.claude\worktrees\w\a.txt'
+            'repo\desktop.ini', 'repo\.git\Thumbs.db', 'repo\.DS_Store'
             'repo\traffic.har', 'repo\.har-captures\raw.ndjson', 'repo\storageState.json', 'repo\my-cookies.json'
             'repo\.service\token.json', 'repo\tokens.json', 'repo\token.pickle', 'repo\secrets.json', 'repo\GmailCredentials.json', 'repo\client_secret_1.json', 'repo\my.password.txt'
             'repo\tokens\Google.Apis.Auth.OAuth2.Responses.TokenResponse-user', 'repo\python_env\Lib\site-packages\a.py'

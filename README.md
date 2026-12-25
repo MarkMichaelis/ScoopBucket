@@ -337,13 +337,21 @@ PowerShell 7.5 or Claude Code is missing.
 #### Back up the Git folder every day (opt-in)
 
 `GitFolderBackup` registers a daily scheduled task
-(`\MarkMichaelis.ScoopBucket\GitFolderBackup`) that copies `D:\Git`, or
-`C:\Git`, to `$env:Data\Backup\Git\<computer name>` with rclone. It
+(`\MarkMichaelis.ScoopBucket\GitFolderBackup`) that uploads `D:\Git`, or
+`C:\Git`, to `Backup/Git/<computer name>` in Dropbox with rclone, one way. It
 protects work that is not pushed yet. It runs at 03:00, or at the next chance
-after a missed start, as you, not elevated and without a window. Without
-`$env:Data`, it uses the Dropbox folder of the PC.
+after a missed start, as you, not elevated and without a window.
+
+rclone uploads straight to Dropbox with its own sign-in, not through the
+Dropbox app. The first command below opens the browser, where you approve
+rclone; do it once on each PC. rclone keeps that sign-in, which can reach your
+whole Dropbox, in `%APPDATA%\rclone\rclone.conf`. If the Dropbox app runs on
+the PC too, turn off `Backup\Git` in its Selective Sync, or the app downloads
+the backups of all your PCs. Do not delete a synced `Backup\Git` folder in
+Explorer: the app then deletes the backup in Dropbox too.
 
 ```powershell
+rclone config create dropbox dropbox --no-output    # sign in, once
 scoop install MarkMichaelis/GitFolderBackup
 Start-ScheduledTask -TaskPath \MarkMichaelis.ScoopBucket\ -TaskName GitFolderBackup    # copy now
 Get-Content "$env:LOCALAPPDATA\MarkMichaelis.ScoopBucket\GitFolderBackup\GitFolderBackup.log" -Tail 20
@@ -352,9 +360,11 @@ Get-Content "$env:LOCALAPPDATA\MarkMichaelis.ScoopBucket\GitFolderBackup\GitFold
 A file that was deleted or changed in the Git folder moves to
 `<computer name>-replaced` beside the backup, which keeps the newest such
 version of each file. Nothing cleans that folder, and each `git gc` adds old
-Git data to it: delete it when it gets too large. When a file cannot be read,
+Git data to it: delete it when it gets too large. When a file cannot be read or uploaded,
 that run copies the rest but moves no deleted files; the next clean run does.
-The `.git` folder of each repository is copied completely. These are left out:
+The `.git` folder of each repository is copied, without empty folders: if Git
+does not accept a restored repository, create an empty `.git\refs` folder in it.
+These are left out:
 
 - folders that a tool can make again: `node_modules`, `bin`, `obj`, `.vs`,
   `TestResults` and Python environments;
@@ -364,7 +374,8 @@ The `.git` folder of each repository is copied completely. These are left out:
   `.har-captures`), saved cookies, tokens and passwords (such as `auth.json`; see
   `GitFolderBackup.filter.txt`), and browser profiles, which are all folders
   with a `Local State` or `cookies.sqlite` file. So do not keep a profile in
-  the root of a repository: that leaves out the whole repository.
+  the root of a repository: that leaves out the whole repository;
+- files that Dropbox refuses, such as `desktop.ini` and `Thumbs.db`.
 
 A new version can leave out more. Files that are already in the backup then
 stay there; delete them by hand.
