@@ -264,3 +264,104 @@ Describe 'Refresh helpers (#684)' -Tag 'Light', 'Module' {
         } finally { $file.IsReadOnly = $false }
     }
 }
+
+Describe 'A Scoop clone that another admin account owns (#725)' -Tag 'Light', 'Module' {
+    BeforeEach {
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:clone = Join-Path $script:root 'buckets' 'Mine'
+        $src = Join-Path $script:root 'src'
+        $id = '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'
+        New-Item -ItemType Directory -Path (Split-Path $script:clone) -Force | Out-Null
+        git init -q $src
+        git -C $src @id commit -q --allow-empty -m one
+        git clone -q $src $script:clone
+        git -C $src @id commit -q --allow-empty -m two
+        $script:newest = git -C $src rev-parse HEAD
+
+        # Like the real one: it pulls the bucket, and exits 0 when git refuses.
+        $script:scoop = Join-Path $script:root 'scoop.ps1'
+        Set-Content -LiteralPath $script:scoop -Value "if (`$args[0] -eq 'update') { git -C '$($script:clone)' pull -q 2>`$null }; exit 0"
+
+        $script:saved = $env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_SYSTEM, $env:GIT_TEST_ASSUME_DIFFERENT_OWNER
+        $env:GIT_CONFIG_GLOBAL = Join-Path $script:root 'gitconfig'
+        # GitHub's Windows runners trust every folder in the system file.
+        $env:GIT_CONFIG_SYSTEM = Join-Path $script:root 'gitconfig-system'
+        New-Item -ItemType File -Path $env:GIT_CONFIG_SYSTEM | Out-Null
+        # The source belongs to someone else too, but only the clone is under test.
+        git config --global safe.directory "$($src -replace '\\', '/')/.git"
+        $env:GIT_TEST_ASSUME_DIFFERENT_OWNER = '1'   # git's own test switch
+
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopRoot { $script:root }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopEntryScript { $script:scoop }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Write-UpdateStatus { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Set-ScoopQuietUpdate { }
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { & $script:scoop @args }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-ElevatedProcess {
+            $null = & (Get-Process -Id $PID).Path -NoProfile -EncodedCommand $EncodedCommand
+            $LASTEXITCODE
+        }
+        $script:trusted = { @(git config --global --get-all safe.directory).Count - 1 }
+        $script:head = { git -c 'safe.directory=*' -C $script:clone rev-parse HEAD }
+    }
+    AfterEach { $env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_SYSTEM, $env:GIT_TEST_ASSUME_DIFFERENT_OWNER = $script:saved }
+
+    It 'is updated, and trusted only once (elevated: <Elevated>)' -ForEach @(@{ Elevated = $false }, @{ Elevated = $true }) {
+        & $script:scoop update
+        & $script:head | Should -Not -Be $script:newest -Because 'git refuses the clone before the fix'
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Elevated = $Elevated } {
+            $context = [pscustomobject]@{ Elevated = $false; SudoPath = 'sudo.exe'; SudoMode = 3; PwshPath = 'pwsh' }
+            1..2 | ForEach-Object {
+                $r = if ($Elevated) { Invoke-ElevatedBucketRefresh -Context $context } else { Update-ScoopBucket }
+                $r.State | Should -Be 'Refreshed'
+            }
+        }
+        & $script:head | Should -Be $script:newest
+        & $script:trusted | Should -Be 1
+    }
+
+    It 'is not trusted when a standard user owns <What>' -ForEach @(
+        @{ What = 'the clone'; Leaf = 'Mine' }
+        @{ What = 'its .git folder'; Leaf = '.git' }
+        @{ What = 'a hook in it'; Leaf = 'post-merge' }
+    ) {
+        $hooks = Join-Path $script:clone '.git' 'hooks'
+        New-Item -ItemType Directory -Path $hooks -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $hooks 'post-merge') -Force | Out-Null
+        $script:leaf = $Leaf
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Acl {
+            $sid = if ((Split-Path -Leaf $LiteralPath) -eq $script:leaf) { 'S-1-5-21-1-2-3-1001' } else { 'S-1-5-32-544' }
+            [pscustomobject]@{ Sid = [Security.Principal.SecurityIdentifier]$sid } | Add-Member -PassThru ScriptMethod GetOwner { $this.Sid }
+        }
+        InModuleScope MarkMichaelis.ScoopBucket { $null = Update-ScoopBucket }
+        & $script:trusted | Should -Be 0
+        & $script:head | Should -Not -Be $script:newest
+    }
+
+    It 'does not turn git''s refusal into a failed update' {
+        Mock -ModuleName MarkMichaelis.ScoopBucket scoop { }
+        InModuleScope MarkMichaelis.ScoopBucket { (Update-ScoopBucket).State } | Should -Be 'Refreshed'
+    }
+
+    It 'is left alone when git accepts it' {
+        $env:GIT_TEST_ASSUME_DIFFERENT_OWNER = $null
+        InModuleScope MarkMichaelis.ScoopBucket { $null = Update-ScoopBucket }
+        & $script:trusted | Should -Be 0
+        & $script:head | Should -Be $script:newest
+    }
+
+    It 'accepts every administrator of the PC as the owner, and nobody else' {
+        $name = ([Security.Principal.SecurityIdentifier]'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+        $member = @(([ADSI]"WinNT://./$name,group").Invoke('Members'))[0]
+        $script:owner = [Security.Principal.SecurityIdentifier]::new([byte[]]$member.GetType().InvokeMember('objectSid', 'GetProperty', $null, $member, $null), 0)
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-Acl {
+            [pscustomobject]@{} | Add-Member -PassThru ScriptMethod GetOwner { $script:owner }
+        }
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ clone = $script:clone } {
+            Test-ScoopCloneOwnerIsAdmin -Path $clone | Should -BeTrue
+        }
+        $script:owner = [Security.Principal.SecurityIdentifier]'S-1-5-21-1-2-3-1001'
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ clone = $script:clone } {
+            Test-ScoopCloneOwnerIsAdmin -Path $clone | Should -BeFalse
+        }
+    }
+}

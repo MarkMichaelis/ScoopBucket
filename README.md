@@ -240,6 +240,15 @@ It then continues with the definitions it has.
   warns instead.
 - `-SkipBucketRefresh` and `-DryRun` neither refresh nor warn.
 
+Git refuses a bucket folder that another account owns, and `scoop update` then
+skips it but reports success. When both accounts are administrators of the PC,
+the refresh adds the folder to the `safe.directory` setting of the account that
+runs it (#725), so a later `scoop update` typed by hand works too. The refresh
+does not add a folder that a standard user owns, or that holds a Git hook from
+one, because the hook would run as admin. It checks only when it adds the
+folder, and it knows only the accounts that are listed in the Administrators
+group themselves. Otherwise `Update-Package` warns, as above.
+
 #### Make the module available on any machine (opt-in)
 
 The bare `Install-Package <name>` wrapper only wins the name clash with
