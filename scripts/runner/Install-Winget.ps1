@@ -1,14 +1,12 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-    Puts a working winget on the PATH of the Server Core container.
+    Puts winget on the PATH of the runner's Windows Server container.
 .DESCRIPTION
-    App Installer cannot be installed there, because Server Core cannot deploy
-    app packages. The winget.exe inside it runs from a plain folder, when the
-    DLLs of the packages that it depends on lie beside it. (#730)
-
-    What does not work this way: packages in the MSIX format, and the Microsoft
-    Store source, which is removed because it makes every other search fail.
+    The image has no App Installer. The winget.exe inside that package runs from
+    a plain folder, when the DLLs of the packages that it depends on lie beside
+    it. It needs the full Windows Server image: on Server Core it finds packages
+    but cannot install one. (#730)
 #>
 [CmdletBinding()]
 param()
@@ -53,9 +51,5 @@ if ($missing) {
 $env:Path = "$target;$links;$env:Path"
 if ($env:GITHUB_PATH) { $target, $links | Out-File -FilePath $env:GITHUB_PATH -Append }
 
-if ((& $winget source list --disable-interactivity) -match '^msstore\s') {
-    & $winget source remove --name msstore --disable-interactivity
-    if ($LASTEXITCODE -ne 0) { throw "winget could not remove the msstore source: exit $LASTEXITCODE" }
-}
 & $winget search --id 7zip.7zip --exact --accept-source-agreements --disable-interactivity
 if ($LASTEXITCODE -ne 0) { throw "winget does not find a package: exit $LASTEXITCODE" }
