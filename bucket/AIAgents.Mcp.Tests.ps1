@@ -938,21 +938,22 @@ args = ["-y", "@upstash/context7-mcp"]
             (& $script:Servers 'Claude Desktop').Count | Should -Be 0
         }
 
-        It 'keeps an entry in Claude that someone else wrote: <Entry>' -ForEach @(
+        It 'keeps an entry in Claude or Copilot CLI that someone else wrote: <Entry>' -ForEach @(
             @{ Entry = '{ "type": "http", "url": "https://api.githubcopilot.com/mcp/" }' }
             @{ Entry = '{ "command": "docker", "args": ["run", "-i", "mcp/server-github"] }' }
             @{ Entry = '{ "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github", "--extra"] }' }
             @{ Entry = '{ "command": "C:\\npm\\mcp-server-github.cmd", "args": [], "env": { "GITHUB_HOST": "https://ghe.example" } }' }
         ) {
-            "{ `"mcpServers`": { `"github`": $Entry } }" | Set-Content $script:Paths['Claude Code CLI']
+            $agents = 'Claude Code CLI', 'GitHub Copilot CLI'
+            foreach ($agent in $agents) { "{ `"mcpServers`": { `"github`": $Entry } }" | Set-Content $script:Paths[$agent] }
             Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse -Because 'the bucket did not set it up'
             & $script:Apply
-            (& $script:Servers 'Claude Code CLI').Keys | Should -Be 'github'
+            foreach ($agent in $agents) { (& $script:Servers $agent).Keys | Should -Contain 'github' }
             Mock Clear-PersistedGitHubToken { }
             Mock Test-MachineGitHubTokenPresent { $false }
-            "{ `"mcpServers`": { `"github`": $Entry } }" | Set-Content $script:Paths['GitHub Copilot CLI']
             Uninstall-AIAgentsMcpServer -Name 'github' 6>$null
-            foreach ($agent in 'Claude Code CLI', 'GitHub Copilot CLI') { (& $script:Servers $agent).Keys | Should -Be 'github' }
+            Reset-AIAgentsMcpConfiguration 6>$null
+            foreach ($agent in $agents) { (& $script:Servers $agent).Keys | Should -Contain 'github' }
             Test-AIAgentsMcpServer -Name 'github' | Should -BeFalse
         }
 
@@ -963,6 +964,17 @@ args = ["-y", "@upstash/context7-mcp"]
             }
             & $script:Apply
             foreach ($agent in 'Claude Code CLI', 'GitHub Copilot CLI') { (& $script:Servers $agent).Keys | Should -Not -Contain 'github' }
+        }
+
+        It 'removes the old copies on a reset too' {
+            Mock Clear-PersistedGitHubToken { }
+            Mock Test-MachineGitHubTokenPresent { $false }
+            $agents = 'Claude Code CLI', 'GitHub Copilot CLI'
+            foreach ($agent in $agents) {
+                '{ "mcpServers": { "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"] } } }' | Set-Content $script:Paths[$agent]
+            }
+            Reset-AIAgentsMcpConfiguration 6>$null
+            foreach ($agent in $agents) { (& $script:Servers $agent).Count | Should -Be 0 }
         }
 
         It 'does not create a Claude config file for these two' {
