@@ -120,6 +120,8 @@ function Get-InstalledPackageMap {
         # a Store app winget knows no newer version, so its silence says nothing.
         $newer = if ($n.Package.HoldUpgrade -or -not $info.Present) { $null }
                  elseif (-not $info.UpdateAvailable -and [string]$n.Package.Source -eq 'msstore') { $null }
+                 elseif (-not $info.UpdateAvailable -and $index['Unsure'] -and
+                     ($index['Unsure'][[string]$n.Package.Installer] -or $index['Unsure']["$($n.Package.Installer)|$(($n.Package.Id -split '/')[-1])"])) { $null }
                  else { $info.UpdateAvailable }
         $Detail[$id] = @{ UpdateAvailable = $newer; Installed = $info.Installed; Available = $info.Available }
     }

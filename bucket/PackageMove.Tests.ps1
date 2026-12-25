@@ -96,7 +96,7 @@ Describe 'Where an app the bucket''s installer does not have came from (#727)' -
 Describe 'Moving an app (#727)' -Tag 'Light', 'Module' {
     BeforeEach {
         # The PC: which copies are here. Each mocked engine changes it.
-        $global:moveTest = @{ Old = $true; New = $false; Log = [System.Collections.Generic.List[string]]::new(); InstallFails = $false; UninstallFails = $false; Beside = $false; Target = ''; Seen = $null }
+        $global:moveTest = @{ Old = $true; New = $false; Log = [System.Collections.Generic.List[string]]::new(); InstallFails = $false; UninstallFails = $false; Beside = $false; Folder = 'C:\New'; Target = ''; Seen = $null }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-CommandSourcePath { $null }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-EngineRootMap { @{} }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackageUpdateIndex { @{ winget = @{} } }
@@ -106,8 +106,8 @@ Describe 'Moving an app (#727)' -Tag 'Light', 'Module' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Test-MoveTargetAvailable { $global:moveTest.Target }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-UninstallEntryRow {
             foreach ($name in 'Foxit PDF Reader', 'Zoom') {
-                if ($global:moveTest.Old) { @{ Name = $name; Id = "ARP\Machine\X64\old-$name"; ProductCode = "old-$name"; Installed = '1.0' } }
-                if ($global:moveTest.Beside) { @{ Name = $name; Id = "ARP\Machine\X64\new-$name"; ProductCode = "new-$name"; Installed = '2.0' } }
+                if ($global:moveTest.Old) { @{ Name = $name; Id = "ARP\Machine\X64\old-$name"; ProductCode = "old-$name"; Installed = '1.0'; Folder = 'C:\App\' } }
+                if ($global:moveTest.Beside) { @{ Name = $name; Id = "ARP\Machine\X64\new-$name"; ProductCode = "new-$name"; Installed = '2.0'; Folder = $global:moveTest.Folder } }
             }
         }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence { @{ Present = $global:moveTest.New; Reason = '' } }
@@ -149,6 +149,51 @@ Describe 'Moving an app (#727)' -Tag 'Light', 'Module' {
         $global:moveTest.Log | Should -Be 'install Foxit PDF Reader', 'uninstall old-Foxit PDF Reader'
     }
 
+    It 'leaves both entries, and says so, when they may share a folder (<Folder>)' -ForEach @{ Folder = 'c:\app' }, @{ Folder = 'C:\App\bin' }, @{ Folder = '' } {
+        $global:moveTest.Folder = $Folder
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-PackageInstall {
+            $global:moveTest.New = $true; $global:moveTest.Beside = $true
+            [PackageResult]@{ Operation = 'Install'; Status = 'Installed'; Name = $Name[0] }
+        }
+        $row = & $script:move $script:Foxit
+        $row.Status | Should -Be 'Failed'
+        $row.Reason | Should -Match 'may share a folder'
+        $global:moveTest.Old | Should -BeTrue
+    }
+
+    It 'does not put the old copy back when the new one may be there (<Status>, <Present>)' -ForEach @(
+        @{ Status = 'Installed'; Present = $false; Says = 'reported that it installed Zoom, but does not list it' }
+        @{ Status = 'Failed'; Present = $null; Says = 'the old one was not put back' }
+    ) {
+        $global:moveTest.Row = $Status; $global:moveTest.New = $false
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ChocoRecordMap { @{ zoom = @{ Installed = '1.0' } } }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Install-ChocoPackage { throw 'a second copy' }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence { @{ Present = $global:moveTest.New } }
+        $global:moveTest.After = $Present
+        Mock -ModuleName MarkMichaelis.ScoopBucket Invoke-PackageInstall {
+            $global:moveTest.New = $global:moveTest.After
+            [PackageResult]@{ Operation = 'Install'; Status = $global:moveTest.Row; Name = $Name[0]; Reason = 'x' }
+        }
+        $row = & $script:move $script:Zoom
+        $row.Status | Should -Be 'Failed'
+        $row.Reason | Should -Match $Says
+        Should -Invoke -ModuleName MarkMichaelis.ScoopBucket Install-ChocoPackage -Times 0 -Exactly
+    }
+
+    It 'installs what the app needs before it uninstalls the old copy, and stops when that fails (<Fails>)' -ForEach @{ Fails = $false }, @{ Fails = $true } {
+        $global:moveTest.InstallFails = $Fails
+        $zoom = [Package]@{ Name = 'Zoom'; Installer = 'scoop'; Id = 'extras/zoom'; DependsOn = @('runtime') }
+        $runtime = [Package]@{ Name = 'runtime'; Installer = 'winget'; Id = 'T.Runtime' }
+        $rows = @(& $script:M { param($p) Invoke-PackageMove -Packages $p -Bundle 'B' -Name 'Zoom' } @($zoom, $runtime))
+        if ($Fails) {
+            $global:moveTest.Log | Should -Be 'install runtime'
+            $rows[-1].Reason | Should -Match 'needs runtime, which did not install'
+        } else {
+            $global:moveTest.Log | Should -Be 'install runtime', 'uninstall old-Zoom', 'install Zoom'
+            $rows.Name | Should -Be 'runtime', 'Zoom'
+        }
+    }
+
     It 'leaves the old copy when installing over it fails' {
         $global:moveTest.InstallFails = $true
         $row = & $script:move $script:Foxit
@@ -182,11 +227,20 @@ Describe 'Moving an app (#727)' -Tag 'Light', 'Module' {
         $global:moveTest.InstallFails = $true
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-ChocoRecordMap { @{ zoom = @{ Installed = '1.0' } } }
         Mock -ModuleName MarkMichaelis.ScoopBucket choco { }
-        Mock -ModuleName MarkMichaelis.ScoopBucket Install-ChocoPackage { $global:moveTest.Log.Add("restore $($Package.Id)"); @{ State = 'Installed' } }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Install-ChocoPackage { $global:moveTest.Log.Add("restore $($Package.Id)"); $global:moveTest.Old = $true; @{ State = 'Installed' } }
         $row = & $script:move $script:Zoom
         $row.Status | Should -Be 'Failed'
         $row.Reason | Should -Match 'The Chocolatey copy was put back'
         $global:moveTest.Log | Should -Be 'uninstall old-Zoom', 'install Zoom', 'restore zoom'
+    }
+
+    It 'does not claim that the old copy is back when it is not' {
+        $global:moveTest.InstallFails = $true
+        Mock -ModuleName MarkMichaelis.ScoopBucket Get-ChocoRecordMap { @{ zoom = @{ Installed = '1.0' }; 'zoom.install' = @{ Installed = '1.0' } } }
+        Mock -ModuleName MarkMichaelis.ScoopBucket choco { $global:moveTest.Log.Add("choco $($args[1])") }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Install-ChocoPackage { @{ State = 'Installed' } }
+        (& $script:move $script:Zoom).Reason | Should -Match 'putting it back failed: it was not found afterwards'
+        $global:moveTest.Log | Should -Contain 'choco zoom.install' -Because 'a record left behind would make the install do nothing'
     }
 
     It 'says so when nothing could put the old copy back' {
@@ -235,24 +289,26 @@ Describe 'Uninstalling the old copy through winget (#727)' -Tag 'Light', 'Module
         Mock -ModuleName MarkMichaelis.ScoopBucket winget {
             $global:LASTEXITCODE = 0
             $global:wingetCalls.Add("$args")
+            # As winget v1.30 does.
+            if ($args[0] -eq 'list' -and $args -contains '--product-code') { $global:LASTEXITCODE = -1978335230; return "Argument name was not recognized for the current command: '--product-code'" }
             if ($args[0] -eq 'list') {
                 'Name  Id              Version'
                 '-----------------------------'
                 for ($i = 0; $i -lt $global:wingetRows; $i++) { "Zoom  Zoom.Zoom$i      1.0" }
             }
         }
-        $script:run = { & $script:M { Uninstall-WindowsProgram -Source ([pscustomobject]@{ Kind = 'program'; Id = '{Z}' }) } }
+        $script:run = { param($Kind) & $script:M { param($k) Uninstall-WindowsProgram -Source ([pscustomobject]@{ Kind = $k; Id = '{Z}' }) } $Kind }
     }
     AfterAll { Remove-Variable wingetCalls, wingetRows -Scope Global -ErrorAction Ignore }
 
     It 'names the program by its product code, silently' {
-        & $script:run | Should -Be ''
+        & $script:run 'program' | Should -Be ''
         $global:wingetCalls[-1] | Should -Match '^uninstall --product-code \{Z\} --exact --silent'
     }
 
-    It 'uninstalls nothing when winget lists <_> apps for it' -ForEach 0, 2 {
+    It 'uninstalls no Store app when winget lists <_> apps for it' -ForEach 0, 2 {
         $global:wingetRows = $_
-        & $script:run | Should -Match 'does not list it as one app'
+        & $script:run 'store' | Should -Match 'does not list it as one app'
         $global:wingetCalls | Where-Object { $_ -like 'uninstall*' } | Should -BeNullOrEmpty
     }
 }
@@ -325,8 +381,14 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'Main'
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-ChocoRecordMap { @{} }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackagePresence { @{ Present = $false } }
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-PackageUpdateIndex {
-            @{ winget = @{ 't.old' = @{ Name = 'x'; Id = 'T.Old'; Installed = '1.0'; Available = '1.1' }; 't.current' = @{ Name = 'y'; Id = 'T.Current'; Installed = '2.0'; Available = '' } } }
+            @{ Unsure = $global:unsure; winget = @{ 't.old' = @{ Name = 'x'; Id = 'T.Old'; Installed = '1.0'; Available = '1.1' }; 't.current' = @{ Name = 'y'; Id = 'T.Current'; Installed = '2.0'; Available = '' } } }
         }
+        $global:unsure = @{ winget = $true }
+        $detail = @{}
+        $null = & $script:M { param($c, $d) Get-InstalledPackageMap -Catalog $c -Detail $d } $script:catalog $detail
+        $detail['winget|T.Old'].UpdateAvailable | Should -BeTrue
+        $detail['winget|T.Current'].UpdateAvailable | Should -BeNullOrEmpty -Because 'an engine that is offline cannot call it the latest'
+        Remove-Variable unsure -Scope Global
         $detail = @{}
         $map = & $script:M { param($c, $d) Get-InstalledPackageMap -Catalog $c -Detail $d } $script:catalog $detail
         $map['winget|T.Old'] | Should -BeTrue
@@ -353,6 +415,24 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'Main'
         $script:state.Moved.Count | Should -Be 0
     }
 
+    It 'fits 80 columns with everything marked, whatever it says' {
+        $script:state.Detail['scoop|extras/foreign'].Move.From = 'its own installer'
+        $null = Send-Key Spacebar -On 'foreign'
+        $null = Send-Key R -Char 'r' -On 'silent'
+        foreach ($on in 'Main', 'foreign', 'silent', 'old') {
+            $null = Send-Key Home -On $on
+            $rows = & $script:M { param($s) Get-PickerRows -State $s } $script:state
+            $script:state.Cursor = [array]::IndexOf(@($rows.Node.Name), $on)
+            @(Get-Screen | Where-Object { $_ -match ' new   ' })[0] | Should -Not -Match '~\s*$' -Because $on
+        }
+        $notes = & $script:M { param($s) $m = $s.Detail['scoop|extras/foreign'].Move; foreach ($i in 'winget', 'scoop') { $s.Leaves['scoop|extras/foreign'].Package.Installer = $i; Get-PickerMoveNote -State $s -Identity 'scoop|extras/foreign' } } $script:state
+        & $script:M { param($s) $s.Leaves['scoop|extras/foreign'].Package.Installer = 'scoop' } $script:state
+        $script:state.Detail['scoop|extras/foreign'].Move.From = 'Chocolatey'
+        $notes | Should -HaveCount 4
+        # 6 + 2 per level: room for an item five levels down.
+        $notes | ForEach-Object { $_.Length | Should -BeLessThan 63 }
+    }
+
     It 'marks an app to be moved with Space, and takes the mark off again' {
         $null = Send-Key Spacebar -On 'foreign'
         Get-Line 'foreign' | Should -Match '\[>\] foreign'
@@ -365,7 +445,7 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'Main'
         $null = Send-Key Enter
         $review = (Get-Screen) -join "`n"
         $review | Should -Match 'Press Enter to .*MOVE 1 item'
-        $review | Should -Match 'From Chocolatey to Scoop: the old copy is uninstalled first'
+        $review | Should -Match 'From Chocolatey to Scoop\.(?s:.*)The old copy is uninstalled first; its settings may go\.'
         $null = Send-Key Escape
         $null = Send-Key Spacebar -On 'foreign'
         Get-Line 'foreign' | Should -Match '\[=\] foreign'
@@ -378,7 +458,7 @@ Invoke-PackageInstall -Packages `$Packages -Bundle 'Main'
         1..3 | ForEach-Object { $null = Send-Key Spacebar -On 'Main'; $script:state.Moved.Count | Should -Be 0 }
     }
 
-    It 'moves what the owner marked, before it installs, and nothing else (Install-Package)' {
+    It 'moves what the owner marked, and nothing else (Install-Package)' {
         Mock -ModuleName MarkMichaelis.ScoopBucket Get-ElevationContext { [pscustomobject]@{ Elevated = $true } }
         Mock -ModuleName MarkMichaelis.ScoopBucket Test-PickerInteractive { $true }
         Mock -ModuleName MarkMichaelis.ScoopBucket Set-PickerInstalledMarker { }

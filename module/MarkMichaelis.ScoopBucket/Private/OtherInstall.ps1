@@ -175,7 +175,7 @@ function Get-UninstallEntryRow {
         foreach ($key in @(Get-ChildItem -LiteralPath $root.Path -ErrorAction Ignore)) {
             $name = [string]$key.GetValue('DisplayName')
             if ($name -and $key.GetValue('SystemComponent') -ne 1) {
-                @{ Name = $name; Id = "$($root.Id)\$($key.PSChildName)"; ProductCode = $key.PSChildName; Installed = [string]$key.GetValue('DisplayVersion') }
+                @{ Name = $name; Id = "$($root.Id)\$($key.PSChildName)"; ProductCode = $key.PSChildName; Installed = [string]$key.GetValue('DisplayVersion'); Folder = [string]$key.GetValue('InstallLocation') }
             }
         }
     }

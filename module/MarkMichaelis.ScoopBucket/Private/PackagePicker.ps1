@@ -389,14 +389,19 @@ function Get-PickerElsewhereReason {
 }
 
 function Get-PickerMoveNote {
-    # What the review says under an app that will move.
+    # What the review says under an app that will move, a line each.
     [OutputType([string])]
     param([Parameter(Mandatory)][object]$State, [Parameter(Mandatory)][string]$Identity)
     $package = $State.Leaves[$Identity].Package
     $move = Get-PickerMove -State $State -Identity $Identity
     $by = Get-EngineDisplayName $package.Installer
-    if (Test-MoveOverTheTop -Package $package -Source $move) { "From $($move.From) to ${by}: installed over the copy that is here." }
-    else { "From $($move.From) to ${by}: the old copy is uninstalled first; its settings may go." }
+    if (Test-MoveOverTheTop -Package $package -Source $move) {
+        "From $($move.From) to ${by}."
+        'Installed over the copy that is here.'
+    } else {
+        "From $($move.From) to ${by}."
+        'The old copy is uninstalled first; its settings may go.'
+    }
 }
 
 function Test-PickerLocked {
@@ -1113,7 +1118,7 @@ function Format-PickerScreen {
             # are drawn above it, dimmed.
             foreach ($t in (Get-PickerReviewTree -State $State -Identity $s.Items)) {
                 $body.Add(@(('    ' + '  ' * $t.Depth + $t.Text), $(if ($t.IsItem) { $s.Color } else { 'DarkGray' })))
-                if ($s.Move -and $t.IsItem) { $body.Add(@(('      ' + '  ' * $t.Depth + (Get-PickerMoveNote -State $State -Identity $t.Identity)), 'Yellow')) }
+                if ($s.Move -and $t.IsItem) { foreach ($note in (Get-PickerMoveNote -State $State -Identity $t.Identity)) { $body.Add(@(('      ' + '  ' * $t.Depth + $note), 'Yellow')) } }
                 if ($s.Warn -and $t.IsItem) {
                     foreach ($note in (Get-PickerRemovalNotes -State $State -Identity $t.Identity)) { $body.Add(@(('      ' + '  ' * $t.Depth + "! $note"), 'Yellow')) }
                 }
@@ -1256,12 +1261,14 @@ function Format-PickerScreen {
                 $node = $rows[$State.Cursor].Node
                 $move = Get-PickerMove -State $State -Identity $node.Identity
                 if ($State.Removed.Contains($node.Identity)) { $hint = '     R: keep it' }
-                elseif ($State.Moved.Contains($node.Identity)) { $hint = '     Space: leave it as it is' }
-                elseif ($move -and $move.CanMove) { $hint = "     Space: move it to $(Get-EngineDisplayName $node.Package.Installer)" }
+                elseif ($State.Moved.Contains($node.Identity)) { $hint = '     Space: leave it' }
+                elseif ($move -and $move.CanMove) { $hint = '     Space: move it' }
                 elseif (-not (Get-PickerRemovalBlock -State $State -Node $node)) { $hint = '     R: uninstall' }
             }
             $removing = if (@($plan.RemoveIds).Count -gt 0) { "   $(@($plan.RemoveIds).Count) to remove" } else { '' }
             $moving = if (@($plan.MoveIds).Count -gt 0) { "   $(@($plan.MoveIds).Count) to move" } else { '' }
+            # With both counts there is less room for the hint in 80 columns.
+            if ($moving -or $removing) { $hint = $hint -replace '^ +', '  ' -replace 'add everything not installed', 'add missing' }
             & $add ("{0} new   {1} upgrades   {2} needed{3}{4}{5}" -f `
                     @($plan.New).Count, @($plan.Upgrade).Count, @($plan.Required).Count, $moving, $removing, $hint) 'White'
         }
