@@ -60,6 +60,17 @@ This repository is public, and a fork PR can edit a workflow to use these labels
 Keep **Require approval for all external contributors** on in Settings, Actions,
 General, so that no such run starts without the owner.
 
+## What cannot run here
+
+- **Apps from the Microsoft Store**: a job has no Store sign-in.
+- **App packages for one user** (`Add-AppxPackage`, App Installer itself): a job
+  has no signed-in session, so Windows refuses with `0x80073D19`.
+- **App packages that need the Windows Firewall service**, such as Notion and
+  Microsoft Teams (`0x800706D9`): Windows keeps that service disabled in a
+  container. Other app packages for all users do install.
+- **Anything that needs a window or a person**, such as a wizard or a sign-in.
+- **Checks that expect Visual Studio**: GitHub's image has it, this one does not.
+
 ## Tests
 
 ```powershell

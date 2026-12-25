@@ -1,6 +1,6 @@
 name: Retry validate-installs on runner outage
 
-# When the Validate Package Installs workflow fails because the hosted
+# When the Validate Package Installs workflow fails because the
 # runner lost communication with the GitHub Actions service (an infra
 # outage, not a code defect), automatically re-run the failed jobs.
 # Real install failures are left alone -- they need human triage.
@@ -81,7 +81,7 @@ jobs:
           echo "failed jobs that the runner abandoned mid-step: $abandoned"
 
           if [ "$abandoned" -gt 0 ]; then
-            echo "::notice::Hosted-runner outage signature detected. Will rerun failed jobs."
+            echo "::notice::Runner outage signature detected. Will rerun failed jobs."
             echo "$jobs_json" | jq -r '
               .jobs[]
               | select(.conclusion == "failure")

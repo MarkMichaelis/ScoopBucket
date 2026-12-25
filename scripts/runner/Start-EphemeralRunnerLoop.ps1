@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Keep one ephemeral GitHub Actions runner available, each job in a fresh
-    Hyper-V isolated Server Core container.
+    Hyper-V isolated Windows Server container.
 
 .DESCRIPTION
     Forever: check Docker can start the image, ask GitHub for a just-in-time

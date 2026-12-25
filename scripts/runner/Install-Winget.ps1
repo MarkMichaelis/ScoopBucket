@@ -11,6 +11,9 @@
 [CmdletBinding()]
 param()
 
+# It replaces the settings of winget, so it must not run on a workstation.
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Install-Winget.ps1 runs only in a job of GitHub Actions.' }
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -18,7 +21,7 @@ $target = Join-Path $env:ProgramFiles 'winget-portable'
 $winget = Join-Path $target 'winget.exe'
 if (-not (Test-Path -LiteralPath $winget)) {
     $work = Join-Path ([IO.Path]::GetTempPath()) "winget-$([guid]::NewGuid().ToString('N'))"
-    $release = 'https://github.com/microsoft/winget-cli/releases/latest/download'
+    $release = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
         foreach ($file in 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle', 'DesktopAppInstaller_Dependencies.zip') {

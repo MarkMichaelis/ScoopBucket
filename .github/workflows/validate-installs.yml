@@ -22,8 +22,11 @@ env:
 jobs:
   verify-versions:
     name: Verify (and auto-fix) manifest version bumps
+    # It pushes its fix, so it must not run on a branch that somebody tries.
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     permissions:
+      actions: write
       contents: write
     concurrency:
       group: verify-versions-${{ github.ref }}
@@ -54,8 +57,25 @@ jobs:
             Write-Host "::warning::Auto-corrected missing manifest version bump on main: $triggered -> $current. Install the opt-in pre-push hook (git config core.hooksPath .githooks) to have this happen locally."
           }
 
-  # Not in verify-versions, so that the installs also run when GitHub refuses to
-  # start hosted jobs.
+      # There is one container, and the installs take about an hour. The jobs of an
+      # older commit would keep it from this one, and from the fallback checks.
+      - name: Cancel the installs of older commits
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $older = gh run list --workflow validate-installs.yml --branch main --limit 50 --json databaseId,status |
+            ConvertFrom-Json | Where-Object { $_.status -ne 'completed' -and $_.databaseId -lt ${{ github.run_id }} }
+          foreach ($run in $older) {
+            gh run cancel $run.databaseId
+            if ($LASTEXITCODE -ne 0) { Write-Host "::warning::Run $($run.databaseId) was not cancelled." }
+          }
+          exit 0
+
+  # Not in verify-versions, so that the installs also run when that job fails, or
+  # when GitHub refuses to start hosted jobs. In the second case nobody files an
+  # issue for a failure, because that job needs a hosted machine too.
   plan:
     name: Divide the bundles into jobs
     needs: verify-versions

@@ -90,11 +90,12 @@ jobs:
           # of winget: a Light test that calls it for real must not pass.
           $ErrorActionPreference = 'Stop'
           scoop install gh nodejs-lts dotnet-sdk
+          Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
           $standIn = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\stand-in"
           Set-Content -LiteralPath "$standIn\winget.cmd" -Value '@echo winget is not available in this container 1>&2', '@exit /b 1'
           # Both places: later steps read GITHUB_PATH, and the module rebuilds
           # its PATH from the registry after an install.
-          $dirs = "$env:RUNNER_TEMP\pwsh", "$env:SCOOP\shims", "$env:SCOOP\apps\nodejs-lts\current", "$env:SCOOP\apps\dotnet-sdk\current", "$standIn"
+          $dirs = "$env:RUNNER_TEMP\pwsh", "$env:ProgramData\chocolatey\bin", "$env:SCOOP\shims", "$env:SCOOP\apps\nodejs-lts\current", "$env:SCOOP\apps\dotnet-sdk\current", "$standIn"
           $dirs | Out-File -FilePath $env:GITHUB_PATH -Append
           $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
           [Environment]::SetEnvironmentVariable('Path', (($dirs + $machinePath) -join ';'), 'Machine')
@@ -112,7 +113,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           "PowerShell $($PSVersionTable.PSVersion)"
           "Pester $((Get-Module -ListAvailable Pester).Version -join ', ')"
-          (Get-Command gh, npm.cmd, dotnet, winget).Source
+          (Get-Command gh, npm.cmd, dotnet, choco.exe, winget).Source
           Test-Path D:\
 
       - name: Run Pester Light tests

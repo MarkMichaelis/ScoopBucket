@@ -314,8 +314,9 @@ function Invoke-WithTimeout {
     )
     # A time-out alone does not say what the installer waited for. Look at the
     # open windows just before the time is up, because the kill closes them. Only
-    # on GitHub's own machines: on any other, the windows are the user's.
-    $watch = if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    # in a workflow, which has a throwaway machine: on any other, the windows are
+    # the user's.
+    $watch = if ($env:GITHUB_ACTIONS -eq 'true') {
         Start-ThreadJob -ArgumentList ([Math]::Max(1, $TimeoutSeconds - 10)),
             ${function:Get-OpenWindow}.ToString(), ${function:Save-WindowPicture}.ToString() -ScriptBlock {
             param($Seconds, $GetOpenWindow, $SaveWindowPicture)
@@ -431,7 +432,7 @@ function Install-WingetPackage {
     }
     $cmd = "winget install --id $PackageId --scope $effectiveScope --accept-package-agreements --accept-source-agreements --disable-interactivity --silent"
     # Append per-package extras (e.g. --skip-dependencies for packages whose
-    # declared dependencies have no applicable installer on hosted runners).
+    # declared dependencies have no applicable installer on a CI machine).
     if ($ExtraArgs -and $ExtraArgs.Count -gt 0) {
         $cmd = "$cmd $(($ExtraArgs) -join ' ')"
     }

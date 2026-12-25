@@ -154,13 +154,13 @@ Describe 'Validate Package Installs' -Tag 'Light' {
                 $null = New-Item -ItemType Directory $Folder -Force
                 Set-Content (Join-Path $Folder 'Set-up.png') 'picture'
             }
-            $script:savedRunner = $env:RUNNER_ENVIRONMENT; $script:savedTemp = $env:TEMP
+            $script:savedRunner = $env:GITHUB_ACTIONS; $script:savedTemp = $env:TEMP
         }
         BeforeEach { $env:TEMP = Join-Path $TestDrive ([guid]::NewGuid()); $null = New-Item -ItemType Directory $env:TEMP }
-        AfterEach { $env:RUNNER_ENVIRONMENT = $savedRunner; $env:TEMP = $savedTemp }
+        AfterEach { $env:GITHUB_ACTIONS = $savedRunner; $env:TEMP = $savedTemp }
 
         It 'names and pictures the open windows when a package runs out of time on a runner' {
-            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            $env:GITHUB_ACTIONS = 'true'
             $result = Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 3
             $result.TimedOut | Should -BeTrue
             $result.Output   | Should -Match 'Open windows before the time-out: Set-up: Please sign in'
@@ -168,7 +168,7 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         }
 
         It 'says nothing about windows when the package finishes, and leaves no job behind' {
-            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            $env:GITHUB_ACTIONS = 'true'
             $before = @(Get-Job).Count
             $result = Invoke-WithTimeout -Command 'exit 3' -TimeoutSeconds 60
             $result.ExitCode | Should -Be 3
@@ -177,7 +177,7 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         }
 
         It 'goes on with the next package when a window does not answer' {
-            $env:RUNNER_ENVIRONMENT = 'github-hosted'
+            $env:GITHUB_ACTIONS = 'true'
             function Save-WindowPicture { [Threading.Thread]::Sleep(25000) }
             $before = @(Get-Job).Count
             $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -192,7 +192,7 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         }
 
         It 'does not look at the windows on a workstation' {
-            $env:RUNNER_ENVIRONMENT = $null
+            $env:GITHUB_ACTIONS = $null
             (Invoke-WithTimeout -Command 'ping -n 30 127.0.0.1' -TimeoutSeconds 2).Output | Should -Not -Match 'Open windows'
             Join-Path $env:TEMP 'ScoopBucket\windows' | Should -Not -Exist
         }
@@ -314,7 +314,7 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             }
             $ids = @($ids | Sort-Object -Unique)
             $ids.Count | Should -BeGreaterThan 12
-            # The runner image has Visual Studio; the check covers our shortcut to it.
+            # No job installs Visual Studio. The check covers our shortcut to it.
             $expected = $ids | Where-Object { $_ -ne 'MarkMichaelis/VisualStudio2026Enterprise' }
             foreach ($id in $expected) {
                 $owners = @($plan | Where-Object { $_.PackageId -eq $id -and -not $_.SkipReason -and $_.Owner -eq $_.Bundle })
@@ -371,6 +371,34 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         }
     }
 
+    Context 'The devenv shim (#730)' {
+        BeforeAll {
+            $hooks = (Get-Content (Join-Path $scripts 'Invoke-PostInstallHooks.ps1') -Raw) -replace "`r"
+            if ($hooks -notmatch "(?ms)^Invoke-Hook -Name 'devenv shim via vswhere' -Block \{\n(.+?)^\}") { throw 'The devenv hook was not found' }
+            # A command file takes the place of vswhere.exe.
+            $script:hook = [scriptblock]::Create($Matches[1].Replace('vswhere.exe', 'vswhere.cmd'))
+            function scoop { $script:scoopRan = $args -join ' ' }
+            $script:savedChoco = $env:ChocolateyInstall
+            $env:ChocolateyInstall = "$TestDrive"
+            $null = New-Item -ItemType Directory "$TestDrive\bin" -Force
+        }
+        BeforeEach { $script:scoopRan = $null }
+        AfterAll { $env:ChocolateyInstall = $savedChoco }
+
+        It 'points the shim at the Visual Studio that vswhere finds' {
+            $null = New-Item "$TestDrive\devenv.exe" -Force
+            Set-Content "$TestDrive\bin\vswhere.cmd" "@echo $TestDrive\devenv.exe"
+            . $hook 6>$null
+            $scoopRan | Should -Be "shim add devenv $TestDrive\devenv.exe"
+        }
+
+        It 'makes no shim when the program is not there' {
+            Set-Content "$TestDrive\bin\vswhere.cmd" "@echo $TestDrive\absent.exe"
+            . $hook 3>$null 6>$null
+            $scoopRan | Should -BeNullOrEmpty
+        }
+    }
+
     Context 'Workflow' {
         It 'files issues only for runs on main' {
             $workflow -match '(?s)\n  report-failures:.+' | Should -BeTrue
@@ -404,12 +432,19 @@ Describe 'Validate Package Installs' -Tag 'Light' {
             $workflow | Should -Not -Match '(?m)^  pull_request(_target)?:'
             $workflow -match '(?s)\n  plan:.+?(?=\n  # One job files)' | Should -BeTrue
             $container = $Matches[0]
-            $container | Should -Not -Match ': write|secrets\.|github\.token'
+            $container | Should -Not -Match 'permissions:|: write|secrets\.|github\.token'
+            $workflow | Should -Match '(?m)^permissions:\r?\n  contents: read\r?\n\r?\n'
             $checkouts = [regex]::Matches($container, 'uses: actions/checkout@').Count
             $checkouts | Should -Be 2
             [regex]::Matches($container, 'persist-credentials: false').Count | Should -Be $checkouts
             # A tag can be moved to other code; a commit cannot.
             foreach ($use in [regex]::Matches($container, 'uses: (\S+)')) { $use.Groups[1].Value | Should -Match '@[0-9a-f]{40}$' }
+        }
+
+        It 'changes no branch but main, and stops the installs of older commits (#730)' {
+            $workflow -match '(?s)\n  verify-versions:.+?(?=\n  plan:)' | Should -BeTrue
+            $Matches[0] | Should -Match "(?m)^    if: github\.ref == 'refs/heads/main'"
+            $Matches[0] | Should -Match 'gh run cancel'
         }
 
         It 'installs also when GitHub refuses to start its own machines (#730)' {
@@ -422,6 +457,12 @@ Describe 'Validate Package Installs' -Tag 'Light' {
         It 'lets winget unpack zip files without the Windows shell (#730)' {
             Get-Content (Join-Path $repoRoot 'scripts\runner\Install-Winget.ps1') -Raw |
                 Should -Match '"archiveExtractionMethod": "tar"'
+        }
+
+        It 'gives the fallback every command that the Light suite mocks (#730)' {
+            $fallback = Get-Content (Join-Path $repoRoot '.github\workflows\fallback-ci.yml') -Raw
+            $fallback | Should -Match 'community\.chocolatey\.org/install\.ps1'
+            $fallback | Should -Match 'Get-Command gh, npm\.cmd, dotnet, choco\.exe, winget'
         }
 
         It 'does not retry a job that filled the disk' {
