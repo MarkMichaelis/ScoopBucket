@@ -52,6 +52,65 @@ function Update-PathFromRegistry {
     }
 }
 
+function Open-EnvironmentKey {
+    # The registry key that holds the persisted variables of $Scope. The caller closes it.
+    [OutputType([Microsoft.Win32.RegistryKey])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Machine', 'User')][string]$Scope,
+        [switch]$Writable
+    )
+    if ($Scope -eq 'Machine') {
+        [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $Writable)
+    } else {
+        [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $Writable)
+    }
+}
+
+function Get-PersistedPath {
+    <#
+    .SYNOPSIS
+        Return the persisted PATH of a scope as it is stored, with entries
+        such as %SystemRoot%\system32 unexpanded.
+    .DESCRIPTION
+        [Environment]::GetEnvironmentVariable expands them, and writing that
+        value back would replace each one with a fixed folder (#737).
+    #>
+    [OutputType([string])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('Machine', 'User')][string]$Scope)
+    $key = Open-EnvironmentKey -Scope $Scope
+    if (-not $key) { return '' }
+    try {
+        [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    } finally { $key.Dispose() }
+}
+
+function Set-PersistedPath {
+    # Stores $Value as the PATH of $Scope, in the kind that Windows expands, and
+    # tells running programs. Throws when the scope cannot be written.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Machine', 'User')][string]$Scope,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Value
+    )
+    $key = Open-EnvironmentKey -Scope $Scope -Writable
+    if (-not $key) { throw "The registry key of the $Scope environment does not exist." }
+    try {
+        $key.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    } finally { $key.Dispose() }
+    Send-EnvironmentChange -Scope $Scope
+}
+
+function Send-EnvironmentChange {
+    # A direct registry write does not tell new shells about the change. Setting
+    # and removing a variable through [Environment] does.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('Machine', 'User')][string]$Scope)
+    [Environment]::SetEnvironmentVariable('ScoopBucketPathRefresh', '1', $Scope)
+    [Environment]::SetEnvironmentVariable('ScoopBucketPathRefresh', $null, $Scope)
+}
+
 function Add-MachinePath {
     <#
     .SYNOPSIS
@@ -68,10 +127,12 @@ function Add-MachinePath {
     )
     if (-not $Path) { return }
     $norm = $Path.TrimEnd('\','/')
-    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $machine = Get-PersistedPath -Scope 'Machine'
     $already = $false
     if ($machine) {
-        $already = ($machine -split ';' | Where-Object { $_.TrimEnd('\','/') -ieq $norm } | Select-Object -First 1)
+        $already = ($machine -split ';' | Where-Object {
+                [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\','/') -ieq $norm
+            } | Select-Object -First 1)
     }
     if ($already) {
         Write-Verbose "Add-MachinePath: '$Path' already present on Machine PATH."
@@ -79,7 +140,7 @@ function Add-MachinePath {
         if ($PSCmdlet.ShouldProcess($Path, 'Append to Machine PATH')) {
             $newPath = if ($machine) { "$machine;$Path" } else { $Path }
             try {
-                [Environment]::SetEnvironmentVariable('Path', $newPath, 'Machine')
+                Set-PersistedPath -Scope 'Machine' -Value $newPath
                 Write-Verbose "Add-MachinePath: appended '$Path' to Machine PATH."
             } catch {
                 Write-Warning "Add-MachinePath: could not write Machine PATH ($($_.Exception.Message)). Re-run elevated."
