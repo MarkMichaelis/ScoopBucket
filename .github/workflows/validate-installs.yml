@@ -308,6 +308,7 @@ jobs:
           path: |
             ${{ env.ARTIFACT_DIR }}/test-results/latest.json
             ${{ env.ARTIFACT_DIR }}/install-log.txt
+            ${{ env.ARTIFACT_DIR }}/windows/*.png
           retention-days: 30
 
   # One job files the issues, so that the install jobs do not file the same issue
