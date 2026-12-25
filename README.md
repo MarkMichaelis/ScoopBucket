@@ -334,6 +334,42 @@ without elevation; afterwards the updater keeps itself current through its own
 scheduled task, `\IntelliSDLC\Update`. The package skips with a warning when git,
 PowerShell 7.5 or Claude Code is missing.
 
+#### Back up the Git folder every day (opt-in)
+
+`GitFolderBackup` registers a daily scheduled task
+(`\MarkMichaelis.ScoopBucket\GitFolderBackup`) that copies `D:\Git`, or
+`C:\Git`, to `$env:Data\Backup\Git\<computer name>` with rclone. It
+protects work that is not pushed yet. It runs at 03:00, or at the next chance
+after a missed start, as you, not elevated and without a window.
+
+```powershell
+scoop install MarkMichaelis/GitFolderBackup
+Start-ScheduledTask -TaskPath \MarkMichaelis.ScoopBucket\ -TaskName GitFolderBackup    # copy now
+Get-Content "$env:LOCALAPPDATA\MarkMichaelis.ScoopBucket\GitFolderBackup\GitFolderBackup.log" -Tail 20
+```
+
+A file that was deleted or changed in the Git folder moves to
+`<computer name>-replaced` beside the backup, which keeps the newest such
+version of each file. Nothing cleans that folder, and each `git gc` adds old
+Git data to it: delete it when it gets too large. When a file cannot be read,
+that run copies the rest but moves no deleted files; the next clean run does.
+The `.git` folder of each repository is copied completely. These are left out:
+
+- folders that a tool can make again: `node_modules`, `bin`, `obj`, `.vs`,
+  `TestResults` and Python environments;
+- agent worktrees (`.worktrees`, `.claude\worktrees`): their commits are in the
+  `.git` folder, but uncommitted files in them have no backup;
+- files that can hold a live sign-in: web recordings (`*.har`,
+  `.har-captures`), saved cookies and tokens (such as `auth.json`; see
+  `GitFolderBackup.filter.txt`), and browser profiles, which are all folders
+  with a `Local State` or `cookies.sqlite` file. So do not keep a profile in
+  the root of a repository: that leaves out the whole repository.
+
+A `.env` file is copied. Read the log to see a failure: Task Scheduler's Last
+Run Result is always 0. Ending the task does not stop a copy that is running;
+stop `rclone.exe` to do that. Remove the task with
+`scoop uninstall GitFolderBackup`; the backup stays.
+
 #### Accept SSH connections (opt-in)
 
 `OpenSSHServer` lets other machines connect to this one over SSH. It adds the
