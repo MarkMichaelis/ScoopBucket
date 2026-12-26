@@ -63,6 +63,13 @@ Describe 'Test-PackageNeedsAdmin' -Tag 'Light', 'Module' {
                 Should -Be $Expected
         }
     }
+
+    It 'elevates Send to Kindle with the other admin packages, so Windows asks once (#732)' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Path = Join-Path $PSScriptRoot 'ClientBasePackages.ps1' } {
+            $package = Get-BundlePackageObjects -BundlePath $Path | Where-Object Name -EQ 'Send to Kindle'
+            Test-PackageNeedsAdmin -Package $package | Should -BeTrue
+        }
+    }
 }
 
 Describe 'Install-Package elevation split' -Tag 'Light', 'Module' {
