@@ -220,8 +220,56 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
     [Package]@{ Name = 'Amazon Kindle';    Installer = 'winget'; Id = '9P8JQ0JJSTLL'; Source = 'msstore'
                 HoldUpgrade = 'DRM-coupled to Epubor (bucket/client/Epubor.json): a newer Kindle build routinely breaks Epubor until it ships support. Confirm Epubor lists the target Kindle version as supported, then clear HoldUpgrade for that upgrade. Only stops THIS tool -- Store auto-update can still move it (#394).'
                 Notes = 'Legacy Kindle for PC (Amazon.Kindle, winget default source) was discontinued 2026-06-30; the Store app is the only supported distribution (#394). Version is upstream-coupled to Epubor (bucket/client/Epubor.json) and cannot be pinned: msstore exposes a single "Unknown" version, winget pin does not stop Store auto-update, and Store update suppression is machine-wide only. Expect occasional DRM breakage until Epubor catches up to a new Kindle build.' }
-    [Package]@{ Name = 'Send to Kindle';   Installer = 'winget'; Id = 'Amazon.SendToKindle'
-                Notes = 'Amazon Send to Kindle for PC (#658): sends documents to a Kindle library from Explorer, print, or drag-and-drop. winget default source, machine-scope nullsoft installer: verified on DAKAR 2026-12-13 that --scope machine resolves to the current 1.1.1.260 while --scope user has no applicable installer, so it must stay at the default global Scope (do NOT set Scope=user). Not DRM-coupled to Epubor, so no HoldUpgrade (unlike Amazon Kindle above).' }
+    [Package]@{
+        Name        = 'Send to Kindle'
+        Installer   = 'custom'
+        Notes       = 'Sends documents to a Kindle library from Explorer, print, or drag-and-drop (#658). Not from winget: its package has a fixed address that Amazon closed (403 for everyone); the button on amazon.com/sendtokindle/pc gets a new link for each download, and the link soon expires (#732). The installer is machine-wide only and asks for admin, so keep the default global Scope. Not DRM-coupled to Epubor, so no HoldUpgrade (unlike Amazon Kindle above).'
+        UpdateMode  = 'Reinstall'  # re-run the idempotent download-latest installer; VerifyScript gates it.
+        CustomInstallScript = {
+            # What the page's button does: ask for a link, then download it.
+            # The page is opened first for its cookies.
+            $web = @{ UseBasicParsing = $true; ErrorAction = 'Stop' }
+            $null = Invoke-WebRequest -Uri 'https://www.amazon.com/sendtokindle/pc' -SessionVariable amazon @web
+            $link = (Invoke-RestMethod -Uri 'https://www.amazon.com/sendtokindle/download/pc' -WebSession $amazon @web).downloadUrl
+            if (-not $link) { throw 'Send to Kindle: Amazon gave no download link. Its page may have changed: https://www.amazon.com/sendtokindle/pc' }
+
+            $tmp = Join-Path $env:TEMP "SendToKindle-$([guid]::NewGuid()).exe"
+            try {
+                Invoke-WebRequest -Uri $link -OutFile $tmp @web
+                $signature = Get-AuthenticodeSignature -LiteralPath $tmp
+                if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Amazon\.com Services LLC(,|$)') {
+                    throw "Send to Kindle: the downloaded file is not signed by Amazon (signature: $($signature.Status)), so it was not run."
+                }
+
+                $newest = "$((Get-Item -LiteralPath $tmp).VersionInfo.FileVersion)".Trim()
+                $installed = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\SendToKindle' -ErrorAction Ignore).DisplayVersion
+                if ($installed -and $installed -eq $newest) {
+                    Write-Host "  Send to Kindle $installed is the newest version."
+                    return
+                }
+                # The silent installer replaces the files of a running copy.
+                if (Get-Process -Name 'SendToKindle' -ErrorAction Ignore) {
+                    Write-Warning 'Send to Kindle is running, so it was not updated. Close it and run this again.'
+                    return
+                }
+                $proc = Start-Process -FilePath $tmp -ArgumentList '/S' -Wait -PassThru -ErrorAction Stop
+                # winget's package also counts 1223 as success.
+                if ($proc.ExitCode -notin 0, 1223) { throw "Send to Kindle installer exited with code $($proc.ExitCode)." }
+            } finally {
+                Remove-Item -LiteralPath $tmp -ErrorAction Ignore
+            }
+        }
+        CustomUninstallScript = {
+            $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\SendToKindle'
+            $entry = Get-ItemProperty -Path $key -ErrorAction Ignore
+            if (-not $entry) { return }
+            $null = Start-Process -FilePath $entry.UninstallString.Trim('"') -ArgumentList '/S' -Wait -PassThru -ErrorAction Stop
+            if (Get-ItemProperty -Path $key -ErrorAction Ignore) { throw 'Send to Kindle is still installed after its uninstaller ran.' }
+        }
+        VerifyScript = {
+            [bool](Get-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\SendToKindle' -ErrorAction Ignore)
+        }
+    }
     [Package]@{ Name = 'VPN Unlimited';    Installer = 'winget'; Id = '9NRQBLR605RG'; Source = 'msstore' }
     [Package]@{ Name = 'Grammarly';        Installer = 'winget'; Id = 'XPDDXX9QW8N9D7'; Source = 'msstore' }
     [Package]@{ Name = 'WhatsApp';         Installer = 'winget'; Id = '9NKSQGP7F2NH'; Source = 'msstore' }
