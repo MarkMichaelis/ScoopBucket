@@ -25,6 +25,12 @@ Describe 'Find-GitFolder' -Tag 'Light' {
         Find-GitFolder -Candidate "$TestDrive\missing", "$TestDrive\first", "$TestDrive\second" | Should -Be "$TestDrive\second"
     }
 
+    It 'skips a folder on a drive that does not exist' {
+        New-Item -ItemType Directory -Path "$TestDrive\third\repo\.git" -Force | Out-Null
+        $letter = 'Z'..'D' | Where-Object { -not (Test-Path -LiteralPath "${_}:\") } | Select-Object -First 1
+        Find-GitFolder -Candidate "${letter}:\Git", "$TestDrive\third" | Should -Be "$TestDrive\third"
+    }
+
     It 'returns nothing when no candidate holds a repository' {
         Find-GitFolder -Candidate "$TestDrive\missing" | Should -BeNullOrEmpty
     }
