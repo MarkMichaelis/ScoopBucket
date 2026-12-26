@@ -49,10 +49,13 @@
 - client_secret*.json
 - Google.Apis.Auth.OAuth2.Responses.TokenResponse-*
 - *password*.txt
-# Settings files that often hold keys. .env.example stays in the backup.
+# Settings files that often hold keys, but not their examples.
++ .env.example
++ .env.sample
++ .env.template
+- .env*
+- .env/**
 - *.env
-- .env.local
-- .env.*.local
 
 # Build and test output. Committed files are in .git, which the backup keeps.
 # Not build, publish, coverage or packages: those names can hold scripts or

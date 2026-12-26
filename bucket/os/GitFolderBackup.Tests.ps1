@@ -143,7 +143,7 @@ Describe 'The copy' -Tag 'Light' -Skip:(-not $hasRclone) {
         $script:source = Join-Path $TestDrive 'Git'
         $script:target = Join-Path $TestDrive 'Backup'
         $script:kept = @(
-            'repo\.git\HEAD', 'repo\.git\refs\heads\bin\x', 'repo\.git\refs\heads\venv\x', 'repo\.git\worktrees\w\HEAD'
+            'repo\.git\HEAD', 'repo\.git\refs\heads\bin\x', 'repo\.git\refs\heads\venv\x', 'repo\.git\worktrees\w\HEAD', 'repo\.git\refs\heads\.env'
             'repo\uncommitted.txt', 'repo\.env.example', 'repo\wwwroot\lib\jquery\dist\jquery.js', 'repo\build\build.ps1', 'repo\packages\my-app\index.ts', 'repo\src\Publish\Publish.cs', 'repo\src\Coverage\Parser.cs', 'repo\.git\refs\heads\dist\x', 'repo\src\credentials.js', 'repo\TokenParser.cs', 'repo\tokenizer.json', 'repo\worktrees\notes.md', 'loose.txt'
         )
         $script:leftOut = @(
@@ -153,7 +153,7 @@ Describe 'The copy' -Tag 'Light' -Skip:(-not $hasRclone) {
             'repo\dist\app.js', 'repo\lib\x\dist\token.json', 'repo\packages\Moq.4.20.70\Moq.nuspec', 'repo\.local-chromium\chrome.exe'
             'repo\coverage\lcov-report\index.html', 'repo\playwright-report\index.html', 'repo\test-results\a.png', 'repo\a.trx', 'repo\lib\a.pdb'
             'repo\desktop.ini', 'repo\.git\Thumbs.db', 'repo\.DS_Store'
-            'repo\.env', 'repo\identity.env', 'repo\.env.local', 'repo\.env.production.local'
+            'repo\src\.env', 'repo\identity.env', 'repo\.ENV.local', 'repo\.env.production', 'repo\.env\pyvenv.cfg', 'repo\.envrc'
             'repo\traffic.har', 'repo\.har-captures\raw.ndjson', 'repo\storageState.json', 'repo\my-cookies.json'
             'repo\.service\token.json', 'repo\tokens.json', 'repo\token.pickle', 'repo\secrets.json', 'repo\GmailCredentials.json', 'repo\client_secret_1.json', 'repo\my.password.txt'
             'repo\tokens\Google.Apis.Auth.OAuth2.Responses.TokenResponse-user', 'repo\python_env\Lib\site-packages\a.py'
