@@ -158,7 +158,7 @@ Describe 'The copy' -Tag 'Light' -Skip:(-not $hasRclone) {
             'repo\.worktrees\w\a.txt', 'repo\.claude\worktrees\w\a.txt'
             'repo\dist\app.js', 'repo\lib\x\dist\token.json', 'repo\packages\Moq.4.20.70\Moq.nuspec', 'repo\.local-chromium\chrome.exe'
             'repo\coverage\lcov-report\index.html', 'repo\playwright-report\index.html', 'repo\test-results\a.png', 'repo\a.trx', 'repo\lib\a.pdb'
-            'repo\desktop.ini', 'repo\.git\Thumbs.db', 'repo\.DS_Store'
+            'repo\desktop.ini', 'repo\.git\Thumbs.db', 'repo\.DS_Store', 'repo\~$chapter.docx', 'repo\.~lock.odt', 'repo\~WRL0001.tmp'
             'repo\src\.env', 'repo\identity.env', 'repo\.ENV.local', 'repo\.env.production', 'repo\.env\pyvenv.cfg', 'repo\.envrc'
             'repo\traffic.har', 'repo\.har-captures\raw.ndjson', 'repo\storageState.json', 'repo\my-cookies.json'
             'repo\.service\token.json', 'repo\tokens.json', 'repo\token.pickle', 'repo\secrets.json', 'repo\GmailCredentials.json', 'repo\client_secret_1.json', 'repo\my.password.txt'
