@@ -32,8 +32,7 @@ function Import-ClaudeCodeSettings {
         The hook runs under Node.js, which Claude Code depends on. The committed
         configuration lives in the bucket, so the ConfigScript in AIAgents.ps1
         passes an explicit -ConfigPath resolved from its own $PSScriptRoot; the
-        default resolves the same file when the module is imported from the
-        repo. Honours -WhatIf.
+        default finds the same file in the bucket that the module belongs to. Honours -WhatIf.
     .PARAMETER ConfigPath
         The committed configuration (MarkMichaelisClaudeCodeSettings.jsonc). The
         hook, theme, and output style are read from the same folder.
@@ -49,7 +48,7 @@ function Import-ClaudeCodeSettings {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([pscustomobject])]
     param(
-        [string]$ConfigPath = (Join-Path $PSScriptRoot '..\..\..\bucket\ai\MarkMichaelisClaudeCodeSettings.jsonc'),
+        [string]$ConfigPath = (Get-BucketConfigPath 'ai\MarkMichaelisClaudeCodeSettings.jsonc'),
         [string]$ClaudeHome = (Join-Path $HOME '.claude')
     )
 
