@@ -375,17 +375,18 @@ These are left out:
 - agent worktrees (`.worktrees`, `.claude\worktrees`): their commits are in the
   `.git` folder, but uncommitted files in them have no backup;
 - files that can hold a live sign-in: web recordings (`*.har`,
-  `.har-captures`), saved cookies, tokens and passwords (such as `auth.json`; see
-  `GitFolderBackup.filter.txt`), and browser profiles, which are all folders
-  with a `Local State` or `cookies.sqlite` file. So do not keep a profile in
+  `.har-captures`), `.env` files, saved cookies, tokens and passwords (such as
+  `auth.json`; see `GitFolderBackup.filter.txt`), and browser profiles, which
+  are all folders with a `Local State` or `cookies.sqlite` file. So do not keep a profile in
   the root of a repository: that leaves out the whole repository;
 - files that Dropbox refuses, such as `desktop.ini` and `Thumbs.db`.
 
 A new version can leave out more. Files that are already in the backup then
 stay there; delete them by hand.
 
-A `.env` file is copied. Read the log to see a failure: Task Scheduler's Last
-Run Result is always 0. Ending the task does not stop a copy that is running;
+A `.env` file has no backup, so keep its keys in a password manager.
+
+Read the log to see a failure: Task Scheduler's Last Run Result is always 0. Ending the task does not stop a copy that is running;
 stop `rclone.exe` to do that. Remove the task with
 `scoop uninstall GitFolderBackup`; the backup stays.
 
