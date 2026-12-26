@@ -6,9 +6,9 @@
     "Needs rclone, signed in to Dropbox: rclone config create dropbox dropbox --no-output",
     "Task: \\MarkMichaelis.ScoopBucket\\GitFolderBackup, every day at 03:00 or at the next chance, while you are signed in. Start it now: Start-ScheduledTask -TaskPath \\MarkMichaelis.ScoopBucket\\ -TaskName GitFolderBackup",
     "Log: %LOCALAPPDATA%\\MarkMichaelis.ScoopBucket\\GitFolderBackup\\GitFolderBackup.log. Read it to see a failure: Task Scheduler's Last Run Result is always 0.",
-    "Left out: build and test output (such as bin, obj, dist and TestResults), node_modules, .vs, Python environments, agent worktrees, web recordings (*.har), browser profiles, and saved cookies, tokens and passwords."
+    "Left out: build and test output (such as bin, obj, dist and TestResults), node_modules, .vs, Python environments, agent worktrees, web recordings (*.har), browser profiles, .env files, and saved cookies, tokens and passwords."
   ],
-  "version": "1.08.000",
+  "version": "1.09.000",
   "url": [
     "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/GitFolderBackup.ps1",
     "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/os/GitFolderBackup.filter.txt"
