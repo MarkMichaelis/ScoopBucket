@@ -26,6 +26,7 @@ Describe 'Send to Kindle package' -Tag 'Light', 'Bundle' {
         $script:installed = $null
         $script:newest = '1.1.1.260'
         $script:exitCode = 0
+        $script:works = $true
         $script:signer = 'CN=Amazon.com Services LLC, OU=Amazon Books, O=Amazon.com Services LLC, L=Seattle, S=Washington, C=US'
         $script:signature = 'Valid'
         $script:link = 'https://files.example/SendToKindle.exe?X-Amz-Signature=secret'
@@ -36,6 +37,7 @@ Describe 'Send to Kindle package' -Tag 'Light', 'Bundle' {
             }
         }
         Mock Get-Process { }
+        Mock Start-Sleep { }
         Mock Invoke-WebRequest { if ($OutFile) { Set-Content -LiteralPath $OutFile 'installer' } }
         Mock Invoke-RestMethod { [pscustomobject]@{ downloadUrl = $script:link } }
         Mock Get-AuthenticodeSignature {
@@ -43,7 +45,7 @@ Describe 'Send to Kindle package' -Tag 'Light', 'Bundle' {
         }
         Mock Get-Item { [pscustomobject]@{ VersionInfo = [pscustomobject]@{ FileVersion = $script:newest } } }
         Mock Start-Process {
-            $script:installed = if ($FilePath -like '*uninstall.exe') { $null } else { $script:newest }
+            if ($FilePath -like '*uninstall.exe') { $script:installed = $null } elseif ($script:works) { $script:installed = $script:newest }
             [pscustomobject]@{ ExitCode = $script:exitCode }
         }
     }
@@ -78,7 +80,7 @@ Describe 'Send to Kindle package' -Tag 'Light', 'Bundle' {
     It 'does not replace a Send to Kindle that is running' {
         $script:installed = '1.1.1.250'
         Mock Get-Process { [pscustomobject]@{ Name = 'SendToKindle' } }
-        & $script:install 3>&1 | Should -Match 'is running'
+        { & $script:install } | Should -Throw '*is running*'
         Should -Invoke Start-Process -Times 0 -Exactly
     }
 
@@ -92,7 +94,7 @@ Describe 'Send to Kindle package' -Tag 'Light', 'Bundle' {
         @{ Status = 'NotSigned'; Signer = $null }
         @{ Status = 'HashMismatch'; Signer = 'CN=Amazon.com Services LLC, O=Amazon.com Services LLC, C=US' }
         @{ Status = 'Valid'; Signer = 'CN=Someone Else, O=Someone Else, C=US' }
-        @{ Status = 'Valid'; Signer = 'CN=O=Amazon.com Services LLC Fans, O=Someone Else, C=US' }
+        @{ Status = 'Valid'; Signer = 'CN="Amazon.com Services LLC, O=Amazon.com Services LLC, C=US", O=Someone Else, C=US' }
     ) {
         $script:signature = $Status
         $script:signer = $Signer
@@ -101,10 +103,17 @@ Describe 'Send to Kindle package' -Tag 'Light', 'Bundle' {
         Get-ChildItem -LiteralPath $env:TEMP | Should -BeNullOrEmpty
     }
 
-    It 'fails when the installer fails, without showing the link' {
-        $script:exitCode = 2
-        $err = { & $script:install } | Should -Throw '*exited with code 2*' -PassThru
-        "$err" | Should -Not -Match 'secret'
+    It 'accepts exit code 1223 when the new version is there' {
+        $script:exitCode = 1223
+        & $script:install
+        $script:installed | Should -Be '1.1.1.260'
+    }
+
+    It 'fails when the new version is not there after exit code <_>' -ForEach 0, 2, 1223 {
+        $script:installed = '1.1.1.250'
+        $script:works = $false
+        $script:exitCode = $_
+        { & $script:install } | Should -Throw "*was not installed*exited with code $_*"
         Get-ChildItem -LiteralPath $env:TEMP | Should -BeNullOrEmpty
     }
 
@@ -120,6 +129,14 @@ Describe 'Send to Kindle package' -Tag 'Light', 'Bundle' {
     It 'uninstalls nothing when it is not installed' {
         & $script:uninstall
         Should -Invoke Start-Process -Times 0 -Exactly
+    }
+
+    It 'waits for an uninstaller that continues in the background' {
+        $script:installed = '1.1.1.260'
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        Mock Start-Sleep { $script:installed = $null }
+        & $script:uninstall
+        Should -Invoke Start-Sleep -Times 1 -Exactly
     }
 
     It 'fails when the uninstaller leaves the program' {

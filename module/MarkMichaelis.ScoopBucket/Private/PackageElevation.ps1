@@ -10,6 +10,10 @@
 # A non-interactive or SSH session never prompts: it stops before installing
 # anything and says how to run the admin part.
 
+# Custom packages whose installer needs admin (#732). By name: a [Package]
+# property would be rejected by a window that already loaded the old class.
+$script:AdminCustomPackages = @('Send to Kindle')
+
 function Test-PackageNeedsAdmin {
     <#
     .SYNOPSIS
@@ -17,7 +21,8 @@ function Test-PackageNeedsAdmin {
     .DESCRIPTION
         scoop and winget at 'global'/'machine' scope (the default) install
         machine-wide; Chocolatey always does. The Microsoft Store, per-user
-        scope, npm global, dotnet tools and custom installers do not.
+        scope, npm global, dotnet tools and custom installers do not, except
+        the custom packages in $AdminCustomPackages.
     #>
     [OutputType([bool])]
     param([Parameter(Mandatory)][object]$Package)
@@ -27,6 +32,7 @@ function Test-PackageNeedsAdmin {
         'choco'  { return $true }
         'scoop'  { return $scope -ne 'user' }
         'winget' { return ([string]$Package.Source -ne 'msstore') -and $scope -ne 'user' }
+        'custom' { return $Package.Name -in $script:AdminCustomPackages }
         default  { return $false }
     }
 }

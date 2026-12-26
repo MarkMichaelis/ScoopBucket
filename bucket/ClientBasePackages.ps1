@@ -223,38 +223,39 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
     [Package]@{
         Name        = 'Send to Kindle'
         Installer   = 'custom'
-        Notes       = 'Sends documents to a Kindle library from Explorer, print, or drag-and-drop (#658). Not from winget: its package has a fixed address that Amazon closed (403 for everyone); the button on amazon.com/sendtokindle/pc gets a new link for each download, and the link soon expires (#732). The installer is machine-wide only and asks for admin, so keep the default global Scope. Not DRM-coupled to Epubor, so no HoldUpgrade (unlike Amazon Kindle above).'
+        Notes       = 'Sends documents to a Kindle library from Explorer, print, or drag-and-drop (#658). Not from winget: its package has a fixed address that Amazon closed (403 for everyone); the button on amazon.com/sendtokindle/pc gets a new link for each download, and the link soon expires (#732). The installer is machine-wide only and needs admin, so the package is also in $AdminCustomPackages (PackageElevation.ps1). The installer brings its own VC++ runtime (vc_redist.x86.exe). The version is known only after the download, so each update downloads about 30 MB. Not DRM-coupled to Epubor, so no HoldUpgrade (unlike Amazon Kindle above).'
         UpdateMode  = 'Reinstall'  # re-run the idempotent download-latest installer; VerifyScript gates it.
         CustomInstallScript = {
             # What the page's button does: ask for a link, then download it.
             # The page is opened first for its cookies.
-            $web = @{ UseBasicParsing = $true; ErrorAction = 'Stop' }
-            $null = Invoke-WebRequest -Uri 'https://www.amazon.com/sendtokindle/pc' -SessionVariable amazon @web
-            $link = (Invoke-RestMethod -Uri 'https://www.amazon.com/sendtokindle/download/pc' -WebSession $amazon @web).downloadUrl
+            $null = Invoke-WebRequest -Uri 'https://www.amazon.com/sendtokindle/pc' -SessionVariable amazon -ErrorAction Stop
+            $link = (Invoke-RestMethod -Uri 'https://www.amazon.com/sendtokindle/download/pc' -WebSession $amazon -ErrorAction Stop).downloadUrl
             if (-not $link) { throw 'Send to Kindle: Amazon gave no download link. Its page may have changed: https://www.amazon.com/sendtokindle/pc' }
 
             $tmp = Join-Path $env:TEMP "SendToKindle-$([guid]::NewGuid()).exe"
             try {
-                Invoke-WebRequest -Uri $link -OutFile $tmp @web
+                Invoke-WebRequest -Uri $link -OutFile $tmp -ErrorAction Stop
                 $signature = Get-AuthenticodeSignature -LiteralPath $tmp
-                if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Amazon\.com Services LLC(,|$)') {
+                if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike 'CN=Amazon.com Services LLC, *') {
                     throw "Send to Kindle: the downloaded file is not signed by Amazon (signature: $($signature.Status)), so it was not run."
                 }
 
                 $newest = "$((Get-Item -LiteralPath $tmp).VersionInfo.FileVersion)".Trim()
-                $installed = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\SendToKindle' -ErrorAction Ignore).DisplayVersion
+                $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\SendToKindle'
+                $installed = (Get-ItemProperty -Path $key -ErrorAction Ignore).DisplayVersion
                 if ($installed -and $installed -eq $newest) {
                     Write-Host "  Send to Kindle $installed is the newest version."
                     return
                 }
                 # The silent installer replaces the files of a running copy.
                 if (Get-Process -Name 'SendToKindle' -ErrorAction Ignore) {
-                    Write-Warning 'Send to Kindle is running, so it was not updated. Close it and run this again.'
-                    return
+                    throw 'Send to Kindle is running, so it was not updated. Close it and run this again.'
                 }
                 $proc = Start-Process -FilePath $tmp -ArgumentList '/S' -Wait -PassThru -ErrorAction Stop
-                # winget's package also counts 1223 as success.
-                if ($proc.ExitCode -notin 0, 1223) { throw "Send to Kindle installer exited with code $($proc.ExitCode)." }
+                # Not the exit code: a good install can give 1223, the code for "cancelled".
+                if ((Get-ItemProperty -Path $key -ErrorAction Ignore).DisplayVersion -ne $newest) {
+                    throw "Send to Kindle $newest was not installed. Its installer exited with code $($proc.ExitCode)."
+                }
             } finally {
                 Remove-Item -LiteralPath $tmp -ErrorAction Ignore
             }
@@ -264,6 +265,8 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
             $entry = Get-ItemProperty -Path $key -ErrorAction Ignore
             if (-not $entry) { return }
             $null = Start-Process -FilePath $entry.UninstallString.Trim('"') -ArgumentList '/S' -Wait -PassThru -ErrorAction Stop
+            # The uninstaller continues from a copy of itself, which -Wait can miss.
+            for ($i = 0; $i -lt 60 -and (Get-ItemProperty -Path $key -ErrorAction Ignore); $i++) { Start-Sleep -Seconds 1 }
             if (Get-ItemProperty -Path $key -ErrorAction Ignore) { throw 'Send to Kindle is still installed after its uninstaller ran.' }
         }
         VerifyScript = {
