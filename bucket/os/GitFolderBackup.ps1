@@ -70,6 +70,8 @@ function Find-GitFolder {
     [OutputType([string])]
     param([string[]]$Candidate = @('D:\Git', 'C:\Git'))
     foreach ($folder in $Candidate) {
+        # On a drive that does not exist, Get-ChildItem has no -Directory and throws.
+        if (-not (Test-Path -LiteralPath $folder)) { continue }
         $repository = Get-ChildItem -LiteralPath $folder -Directory -ErrorAction Ignore |
             Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') } |
             Select-Object -First 1
