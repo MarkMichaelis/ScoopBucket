@@ -379,7 +379,8 @@ These are left out:
   `auth.json`; see `GitFolderBackup.filter.txt`), and browser profiles, which
   are all folders with a `Local State` or `cookies.sqlite` file. So do not keep a profile in
   the root of a repository: that leaves out the whole repository;
-- files that Dropbox refuses, such as `desktop.ini` and `Thumbs.db`.
+- files that Dropbox refuses, such as `desktop.ini`, `Thumbs.db` and the lock
+  files of Office.
 
 A new version can leave out more. Files that are already in the backup then
 stay there; delete them by hand.

@@ -8,6 +8,10 @@
 - .ds_store
 - .dropbox
 - .dropbox.attr
+# Temporary files, such as the lock files of Office.
+- ~$*
+- .~*
+- ~*.tmp
 
 # Everything else in .git comes next: a branch can have the name of a folder that
 # is left out below, such as bin/x or venv/x.
