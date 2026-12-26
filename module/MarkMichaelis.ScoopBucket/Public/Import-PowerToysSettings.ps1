@@ -17,8 +17,7 @@ function Import-PowerToysSettings {
         The committed snapshot lives in the bucket (not inside the module), so
         the ConfigScript in ClientBasePackages.ps1 passes an explicit
         -SnapshotPath resolved from its own $PSScriptRoot; the default below
-        resolves the same file when the module is imported directly from the
-        repo.
+        finds the same file in the bucket that the module belongs to.
 
         Secret/identity values were neutralized at capture time, so after a
         restore MouseWithoutBorders must be re-paired (its SecurityKey is
@@ -39,7 +38,7 @@ function Import-PowerToysSettings {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([pscustomobject])]
     param(
-        [string]$SnapshotPath = (Join-Path $PSScriptRoot '..\..\..\bucket\os\MarkMichaelisPowerToysSettings.jsonc'),
+        [string]$SnapshotPath = (Get-BucketConfigPath 'os\MarkMichaelisPowerToysSettings.jsonc'),
         [string]$SettingsRoot = (Get-PowerToysSettingsPath),
         [switch]$NoRestart
     )

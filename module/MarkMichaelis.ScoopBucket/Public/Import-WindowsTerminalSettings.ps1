@@ -22,8 +22,8 @@ function Import-WindowsTerminalSettings {
 
         The committed configuration lives in the bucket, so the ConfigScript in
         OSBasePackages.ps1 passes an explicit -ConfigPath resolved from its own
-        $PSScriptRoot; the default resolves the same file when the module is
-        imported from the repo. Honours -WhatIf.
+        $PSScriptRoot; the default finds the same file in the bucket that the
+        module belongs to. Honours -WhatIf.
     .PARAMETER ConfigPath
         The committed configuration (MarkMichaelisWindowsTerminalSettings.jsonc).
         The shell-integration scripts are read from the same folder.
@@ -51,7 +51,7 @@ function Import-WindowsTerminalSettings {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([pscustomobject])]
     param(
-        [string]$ConfigPath = (Join-Path $PSScriptRoot '..\..\..\bucket\os\MarkMichaelisWindowsTerminalSettings.jsonc'),
+        [string]$ConfigPath = (Get-BucketConfigPath 'os\MarkMichaelisWindowsTerminalSettings.jsonc'),
         [string]$SettingsPath = (Get-WindowsTerminalSettingsPath),
         [string]$ClaudeHome = (Join-Path $HOME '.claude'),
         [string]$ProfilePath = $PROFILE,

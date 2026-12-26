@@ -483,3 +483,43 @@ Describe 'Committed MarkMichaelis terminal configuration assets' -Tag 'Light', '
         $errors | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Default configuration when the module loads through its scoop\modules link (#757)' -Tag 'Light', 'Module' {
+    # A child process, because the link is a second copy of the module.
+    It 'finds the committed configuration in the bucket' {
+        $modules = Join-Path $TestDrive 'scoop/modules'
+        New-Item -ItemType Directory -Path $modules | Out-Null
+        $link = Join-Path $modules 'MarkMichaelis.ScoopBucket'
+        $target = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        New-Item -ItemType ($IsWindows ? 'Junction' : 'SymbolicLink') -Path $link -Target $target | Out-Null
+        try {
+            $run = Join-Path $TestDrive 'run.ps1'
+            Set-Content -LiteralPath $run -Value @'
+param($Link, $Root)
+$env:SCOOPBUCKET_BUCKET_PATH = $null
+Import-Module (Join-Path $Link 'MarkMichaelis.ScoopBucket.psd1')
+$tabs = @{
+    SettingsPath = "$Root/wt/settings.json"; ClaudeHome = "$Root/.claude"; ProfilePath = "$Root/profile.ps1"
+    BashrcPath = "$Root/.bashrc"; BashProfilePath = "$Root/.bash_profile"; GitBashPath = "$Root/none"; LegacyTabsDir = "$Root/legacy"
+}
+$imports = [ordered]@{
+    Claude    = { Import-ClaudeCodeSettings -ClaudeHome "$Root/.claude" -WhatIf }
+    Terminal  = { Import-WindowsTerminalSettings @tabs -WhatIf }
+    PowerToys = { Import-PowerToysSettings -SettingsRoot "$Root/PowerToys" -NoRestart -WhatIf }
+}
+foreach ($name in $imports.Keys) {
+    try { & $imports[$name] | Out-Null; "${name}: ok" } catch { "${name}: $_" }
+}
+'@
+            $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $run $link (Join-Path $TestDrive 'target') 2>&1 | ForEach-Object { "$_" }
+            $out | Where-Object { $_ -match '^(Claude|Terminal|PowerToys): ' } |
+                Should -Be @('Claude: ok', 'Terminal: ok', 'PowerToys: ok') -Because ($out -join "`n")
+        } finally {
+            # Deletes the link only; a recursive delete would follow it. Some
+            # hosts create a junction read-only, which blocks the delete.
+            $item = Get-Item -LiteralPath $link -Force
+            $item.Attributes = $item.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)
+            [System.IO.Directory]::Delete($link, $false)
+        }
+    }
+}
