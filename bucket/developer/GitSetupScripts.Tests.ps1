@@ -136,7 +136,9 @@ Describe 'Git set-up scripts (#563)' -Tag 'Light', 'Git' {
             }
 
             It 'sets the folder aside, links, and a second run changes nothing' {
-                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
+                $r = Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data
+                $r.ExitCode | Should -Be 0
+                $r.Output | Should -Match 'Copy over any key you still need'
                 (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
                 Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'shared'
                 Get-Backup | Should -HaveCount 1
@@ -155,7 +157,9 @@ Describe 'Git set-up scripts (#563)' -Tag 'Light', 'Git' {
                 $other = Join-Path $script:Root 'other'
                 Move-Item -LiteralPath $script:Link -Destination $other
                 New-Item -ItemType Junction -Path $script:Link -Target $other | Out-Null
-                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
+                $r = Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data
+                $r.ExitCode | Should -Be 0
+                $r.Output | Should -Match "the earlier link, to $([regex]::Escape($other)), is now"
                 Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'shared'
                 Get-Content -LiteralPath (Join-Path $other 'config') | Should -Be 'local'
             }
@@ -187,13 +191,13 @@ Describe 'Git set-up scripts (#563)' -Tag 'Light', 'Git' {
 
             Context 'and the link cannot be made' {
                 BeforeEach {
-                    # Runs the script with a New-Item that runs $Before and fails.
-                    function Invoke-FailingLink([string]$Before) {
+                    # Runs the script with a New-Item that runs $Body.
+                    function Invoke-FailingLink([string]$Body) {
                         $path = Join-Path $script:Dir 'GitLinkSshToData.ps1'
                         $env:USERPROFILE = Join-Path $script:Root 'home'
                         $env:Data = $script:Data
                         try {
-                            $out = & $script:Pwsh -NoProfile -NonInteractive -Command "function New-Item { [IO.Directory]::CreateDirectory('$($script:Link)') | Out-Null; $Before; throw 'no link' }; & '$path'" *>&1 | Out-String
+                            $out = & $script:Pwsh -NoProfile -NonInteractive -Command "function New-Item { $Body }; & '$path'" *>&1 | Out-String
                             [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
                         } finally {
                             $env:USERPROFILE = $script:SavedProfile
@@ -202,14 +206,19 @@ Describe 'Git set-up scripts (#563)' -Tag 'Light', 'Git' {
                     }
                 }
 
-                It 'puts the folder back' {
-                    (Invoke-FailingLink).ExitCode | Should -Not -Be 0
+                It 'puts the folder back when <Case>' -ForEach @(
+                    @{ Case = 'making the link fails'; Body = "[IO.Directory]::CreateDirectory('{0}') | Out-Null; throw 'no link'" }
+                    # As for a network path: no error, but the link does not open.
+                    @{ Case = 'the new link does not open'; Body = "`$n = Get-Command New-Item -CommandType Cmdlet; & `$n -ItemType Directory '{0}.gone' | Out-Null; & `$n -ItemType Junction -Path '{0}' -Target '{0}.gone' | Out-Null; [IO.Directory]::Delete('{0}.gone')" }
+                ) {
+                    (Invoke-FailingLink ($Body -replace '\{0\}', $script:Link)).ExitCode | Should -Not -Be 0
+                    (Get-Item -LiteralPath $script:Link -Force).LinkType | Should -BeNullOrEmpty
                     Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'local'
                     Get-Backup | Should -BeNullOrEmpty
                 }
 
                 It 'says where the files are when it cannot put the folder back' {
-                    $r = Invoke-FailingLink "[IO.File]::WriteAllText('$(Join-Path $script:Link 'known_hosts')', 'new')"
+                    $r = Invoke-FailingLink "[IO.Directory]::CreateDirectory('$($script:Link)') | Out-Null; [IO.File]::WriteAllText('$(Join-Path $script:Link 'known_hosts')', 'new'); throw 'no link'"
                     $r.ExitCode | Should -Not -Be 0
                     ($r.Output -replace '\e\[[\d;]*m|[\s|]') | Should -Match 'YourSSHfilesaresafein'
                     Get-Content -LiteralPath (Join-Path (Get-Backup)[0].FullName 'config') | Should -Be 'local'
