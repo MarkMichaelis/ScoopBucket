@@ -47,16 +47,19 @@ $account = 'mark@intellitect.com'
 Set-DbxDriveProfile -ProfilePath $ProfilePath 6>$null
 
 if (-not (Get-Module -ListAvailable -Name DbxProvider)) {
-    Write-Warning 'Dbx drive: the DbxProvider module is not installed yet, and Dbx: needs it. If this run does not install it, use: Install-Package -Name DbxProvider'
+    Write-Warning "Dbx drive: the DbxProvider module is not installed yet, and Dbx: needs it. Use: Install-Package -Name DbxProvider. If Dbx: then opens another account, use: Set-DropboxCredential -Account $account -SetDefault"
     return
 }
 Import-Module DbxProvider -ErrorAction Stop
-# An entry without a refresh token would make Dbx: open a browser.
-$saved = Get-DropboxCredential -All | Where-Object { $_.Email -eq $account -and $_.RefreshToken } | Select-Object -First 1
+# An entry without a refresh token would make Dbx: open a browser. The account
+# can be saved more than once (one per Dropbox app), so take the default first
+# and select it by ID: its address would match both.
+$saved = Get-DropboxCredential -All | Where-Object { $_.Email -eq $account -and $_.RefreshToken } |
+    Sort-Object IsDefault -Descending | Select-Object -First 1
 if (-not $saved) {
     Write-Host "  Dbx drive: sign in once on this PC as $account, with: Connect-Dropbox -Account $account -DriveName Dbx"
     Write-Host "  If another account was saved here first, then run: Set-DropboxCredential -Account $account -SetDefault"
 } elseif (-not $saved.IsDefault) {
-    Set-DropboxCredential -Account $account -SetDefault
+    Set-DropboxCredential -Account ($saved.AccountId ?? $account) -SetDefault -ErrorAction Stop
     Write-Host "  Dbx drive: Dbx: now opens $account."
 }

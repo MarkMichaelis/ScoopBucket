@@ -36,7 +36,10 @@ BeforeAll {
         }
     }
     function Set-FakeAccount([object[]]$Account) {
-        foreach ($a in $Account) { if (-not $a.ContainsKey('RefreshToken')) { $a.RefreshToken = '****' } }
+        foreach ($a in $Account) {
+            if (-not $a.ContainsKey('RefreshToken')) { $a.RefreshToken = '****' }
+            $a.AccountId = "dbid:$([array]::IndexOf($Account, $a))"
+        }
         ConvertTo-Json @($Account) | Set-Content -LiteralPath $script:AccountPath
     }
     function Get-FakeDefault { (Get-Content -Raw $script:AccountPath | ConvertFrom-Json | Where-Object IsDefault).Email }
@@ -55,7 +58,9 @@ function Get-DropboxCredential { param([switch]$All) (Get-Content -Raw $env:FAKE
 function Set-DropboxCredential {
     param([string]$Account, [switch]$SetDefault)
     $all = @(Get-DropboxCredential -All)
-    foreach ($a in $all) { $a.IsDefault = $a.Email -eq $Account }
+    $match = @($all | Where-Object { $_.AccountId -eq $Account -or $_.Email -eq $Account })
+    if ($match.Count -ne 1) { Write-Error "'$Account' matches $($match.Count) stored accounts"; return }
+    foreach ($a in $all) { $a.IsDefault = $a.AccountId -eq $match[0].AccountId }
     ConvertTo-Json $all | Set-Content $env:FAKE_DBX
 }
 function Connect-Dropbox { throw 'an install must not sign in' }
@@ -90,6 +95,25 @@ function Connect-Dropbox { throw 'an install must not sign in' }
 
         $r.ExitCode | Should -Be 0 -Because $r.Output
         Get-FakeDefault | Should -Be $script:Owner
+    }
+
+    It 'makes one of them the default when the owner''s account is saved twice' {
+        # The module keeps an account apart for each Dropbox app it signed in through.
+        Set-FakeAccount @{ Email = 'other@example.test'; IsDefault = $true }, @{ Email = $script:Owner; IsDefault = $false }, @{ Email = $script:Owner; IsDefault = $false }
+
+        $r = Invoke-DbxDrive
+
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        Get-FakeDefault | Should -Be $script:Owner
+    }
+
+    It 'keeps the default when the owner''s account is saved twice and one is the default' {
+        Set-FakeAccount @{ Email = $script:Owner; IsDefault = $false }, @{ Email = $script:Owner; IsDefault = $true }
+        $before = Get-Content -Raw $script:AccountPath
+
+        (Invoke-DbxDrive).ExitCode | Should -Be 0
+
+        Get-Content -Raw $script:AccountPath | Should -BeExactly $before
     }
 
     It 'does not write the accounts when the owner''s account is already the default' {
