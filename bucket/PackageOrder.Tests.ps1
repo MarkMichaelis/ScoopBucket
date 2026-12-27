@@ -48,6 +48,17 @@ Describe 'Resolve-PackageOrder — happy paths' -Tag 'Light', 'Module' {
         ($result | ForEach-Object Name) -join ',' | Should -Be 'core,cli'
     }
 
+    It 'puts a companion that also has its own prerequisite after both (#760)' {
+        $pkgs = @(
+            (New-Pkg 'owner' -Companions 'extra', 'module'),
+            (New-Pkg 'extra' -DependsOn 'module'),
+            (New-Pkg 'module')
+        )
+        foreach ($result in (Resolve-PackageOrder -Packages $pkgs), (Resolve-PackageOrder -Packages $pkgs -Name 'owner')) {
+            ($result | ForEach-Object Name) -join ',' | Should -Be 'owner,module,extra'
+        }
+    }
+
     It 'handles deep dependency chains' {
         $pkgs = @(
             (New-Pkg 'd' -DependsOn 'c'),

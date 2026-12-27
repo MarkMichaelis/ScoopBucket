@@ -43,16 +43,19 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 # The address is already public in this repository (GitCommitIdentity.ps1).
 $account = 'mark@intellitect.com'
 
-Set-DbxDriveProfile -ProfilePath $ProfilePath
+# Its sign-in hint (Write-Host) is left out: the one below names the account.
+Set-DbxDriveProfile -ProfilePath $ProfilePath 6>$null
 
 if (-not (Get-Module -ListAvailable -Name DbxProvider)) {
     Write-Warning 'Dbx drive: the DbxProvider module is not installed yet, and Dbx: needs it. If this run does not install it, use: Install-Package -Name DbxProvider'
     return
 }
 Import-Module DbxProvider -ErrorAction Stop
-$saved = Get-DropboxCredential -All | Where-Object Email -EQ $account | Select-Object -First 1
+# An entry without a refresh token would make Dbx: open a browser.
+$saved = Get-DropboxCredential -All | Where-Object { $_.Email -eq $account -and $_.RefreshToken } | Select-Object -First 1
 if (-not $saved) {
-    Write-Host "  Dbx drive: sign in once on this PC with: Connect-Dropbox -Account $account -DriveName Dbx. If another account is saved here, install this again afterwards."
+    Write-Host "  Dbx drive: sign in once on this PC as $account, with: Connect-Dropbox -Account $account -DriveName Dbx"
+    Write-Host "  If another account was saved here first, then run: Set-DropboxCredential -Account $account -SetDefault"
 } elseif (-not $saved.IsDefault) {
     Set-DropboxCredential -Account $account -SetDefault
     Write-Host "  Dbx drive: Dbx: now opens $account."
