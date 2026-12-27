@@ -3,30 +3,77 @@
 # Off by default: it puts private SSH keys in the Data folder, which syncs to
 # Dropbox.
 #
-# Does nothing until $env:Data is set (#569), and never touches an existing
-# ~\.ssh: it would hold this machine's own keys. Running it again keeps the
-# link and changes nothing.
+# Does nothing until $env:Data is set (#569). An existing ~\.ssh is renamed to
+# ~\.ssh.before-data-<date>, never deleted or merged: it can hold this
+# machine's own keys. If the link then cannot be made, the original goes back.
+# Running it again keeps the link and changes nothing.
+
+$ErrorActionPreference = 'Stop'
 
 if (-not $env:Data) {
     Write-Host '  Link ~\.ssh to Data: $env:Data is not set, so there is nothing to link to yet.'
     return
 }
 
-$target = Join-Path $env:Data 'Profile\.ssh'
+# GetFullPath: the link stores the tidy form of the path, so compare with that.
+$target = [IO.Path]::GetFullPath((Join-Path $env:Data 'Profile\.ssh'))
 $link = Join-Path $env:USERPROFILE '.ssh'
 
-$existing = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
-if ($existing) {
-    $points = @($existing.Target) | Where-Object { $_ }
-    if ($existing.LinkType -eq 'Junction' -and ($points | Where-Object { $_.TrimEnd('\') -ieq $target.TrimEnd('\') })) {
-        return
+function Test-LinksTo([IO.FileSystemInfo]$Item, [string]$Path) {
+    if ($Item.LinkType -notin 'Junction', 'SymbolicLink') { return $false }
+    foreach ($to in $Item.Target) {
+        # A symbolic link's target can be relative to the folder it is in.
+        $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Split-Path -Parent $Item.FullName), $to))
+        if ($full.TrimEnd('\') -ieq $Path.TrimEnd('\')) { return $true }
     }
-    Write-Warning "Link ~\.ssh to Data: $link already exists, so it is left alone. To use the keys in $target instead, move what it holds there, delete it, and install this again."
-    return
+    return $false
 }
+
+$existing = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+if ($existing -and (Test-LinksTo $existing $target)) { return }
+
 if (-not (Test-Path -LiteralPath $target -PathType Container)) {
     Write-Warning "Link ~\.ssh to Data: $target does not exist, so there is nothing to link to yet."
     return
 }
-New-Item -ItemType Junction -Path $link -Target $target -ErrorAction Stop | Out-Null
+
+$backup = $null
+if ($existing) {
+    if (Test-LinksTo (Get-Item -LiteralPath $target -Force) $link) {
+        Write-Warning "Link ~\.ssh to Data: $target is itself a link to $link, so both are left alone."
+        return
+    }
+    if (-not (Get-ChildItem -LiteralPath $target -Force -File | Select-Object -First 1)) {
+        Write-Warning "Link ~\.ssh to Data: $target holds no files yet, so $link is left alone. Install this again once the folder has synced."
+        return
+    }
+    $base = "$link.before-data-$(Get-Date -Format 'yyyy-MM-dd')"
+    $backup = $base
+    for ($n = 2; Get-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue; $n++) { $backup = "$base-$n" }
+    Rename-Item -LiteralPath $link -NewName (Split-Path -Leaf $backup) -Force
+}
+
+try {
+    # The target goes missing when it was the same folder by another path.
+    if (-not (Test-Path -LiteralPath $target -PathType Container)) { throw "$target is no longer there." }
+    New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+} catch {
+    $problem = $_
+    if ($backup) {
+        try {
+            # A failed junction can leave an empty folder behind. This delete is
+            # not recursive, so it can remove only that, or a link.
+            if (Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue) { [IO.Directory]::Delete($link) }
+            Rename-Item -LiteralPath $backup -NewName '.ssh' -Force
+        } catch {
+            throw "Link ~\.ssh to Data: could not link $link ($problem), nor put the original back ($_). Your SSH files are safe in $backup. Rename that folder to .ssh to get them back."
+        }
+    }
+    throw $problem
+}
 Write-Host "  Link ~\.ssh to Data: $link now points to $target."
+if ($backup -and $existing.LinkType) {
+    Write-Host "  Link ~\.ssh to Data: the earlier link, to $($existing.Target), is now $backup."
+} elseif ($backup) {
+    Write-Host "  Link ~\.ssh to Data: what was there before is in $backup. Copy over any key you still need."
+}
