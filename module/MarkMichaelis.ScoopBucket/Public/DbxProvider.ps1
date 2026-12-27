@@ -6,8 +6,9 @@
 #
 #   Install-DbxProviderModule  -- CustomInstallScript: put the latest release
 #                                 in the user's module path.
-#   Set-DbxDriveProfile        -- ConfigScript: write the lazy `Dbx:` block
-#                                 into the user's profile.
+#   Set-DbxDriveProfile        -- write the lazy `Dbx:` block into the user's
+#                                 profile. Called by the owner's personal item
+#                                 bucket/client/DbxDrive.ps1 (#760).
 #
 # Both are per-user: they resolve MyDocuments and $PROFILE for the account
 # running the install. Under SYSTEM they skip with a warning rather than
