@@ -120,9 +120,12 @@ function Resolve-PackageOrder {
     while ($remaining.Count -gt 0) {
         $ready = @($filtered |
             Where-Object {
-                $name = $_.Name
-                $remaining.Contains($name) -and
-                -not ($effectiveDeps[$name] | Where-Object { $remaining.Contains($_) })
+                # Not `$name`: that is the [string[]] parameter -Name, and a
+                # hashtable indexed with an array returns the whole set as one
+                # item, so a package with two prerequisites looked ready.
+                $candidate = $_.Name
+                $remaining.Contains($candidate) -and
+                -not ($effectiveDeps[$candidate] | Where-Object { $remaining.Contains($_) })
             } |
             Sort-Object { $index[$_.Name] })
 

@@ -35,7 +35,10 @@ BeforeAll {
             foreach ($name in $saved.Keys) { Set-Item -Path "env:$name" -Value $saved[$name] }
         }
     }
-    function Set-FakeAccount([object[]]$Account) { ConvertTo-Json @($Account) | Set-Content -LiteralPath $script:AccountPath }
+    function Set-FakeAccount([object[]]$Account) {
+        foreach ($a in $Account) { if (-not $a.ContainsKey('RefreshToken')) { $a.RefreshToken = '****' } }
+        ConvertTo-Json @($Account) | Set-Content -LiteralPath $script:AccountPath
+    }
     function Get-FakeDefault { (Get-Content -Raw $script:AccountPath | ConvertFrom-Json | Where-Object IsDefault).Email }
 }
 
@@ -108,6 +111,15 @@ function Connect-Dropbox { throw 'an install must not sign in' }
         Get-FakeDefault | Should -Be 'other@example.test'
     }
 
+    It 'does not make an entry that never signed in the default' {
+        Set-FakeAccount @{ Email = 'other@example.test'; IsDefault = $true }, @{ Email = $script:Owner; IsDefault = $false; RefreshToken = $null }
+
+        $r = Invoke-DbxDrive
+
+        $r.Output | Should -Match 'sign in once'
+        Get-FakeDefault | Should -Be 'other@example.test'
+    }
+
     It 'still writes the profile, and warns, when the module is missing' {
         $r = Invoke-DbxDrive -NoModule
 
@@ -124,14 +136,37 @@ Describe 'Dbx drive in the bucket (#760)' -Tag 'Light', 'Bundle' {
         $script:Packages = @(Get-Package -BucketPath (Split-Path $PSScriptRoot))
     }
 
-    It 'is marked as the owner''s own item' {
-        (Get-Content -Raw (Join-Path $PSScriptRoot 'DbxDrive.json') | ConvertFrom-Json).'##' | Should -Match '^picker: personal'
+    It 'is marked as the owner''s own item, and runs the script it ships' {
+        $manifest = Get-Content -Raw (Join-Path $PSScriptRoot 'DbxDrive.json') | ConvertFrom-Json
+        $manifest.'##' | Should -Match '^picker: personal'
+        $manifest.installer.script | Should -Be '& "$dir\DbxDrive.ps1"'
+        @($manifest.url) | Should -Match '/bucket/client/DbxDrive\.ps1$'
     }
 
-    It 'comes with DbxProvider, which no longer writes the profile itself' {
-        $module = $script:Packages | Where-Object Name -EQ 'DbxProvider'
-        $module.Companions | Should -Contain 'Dbx drive'
-        $module.ConfigScript | Should -BeNullOrEmpty
+    It 'comes with Dropbox, and DbxProvider no longer writes the profile itself' {
+        ($script:Packages | Where-Object Name -EQ 'Dropbox').Companions | Should -Contain 'Dbx drive'
+        ($script:Packages | Where-Object Name -EQ 'DbxProvider').ConfigScript | Should -BeNullOrEmpty
         ($script:Packages | Where-Object Name -EQ 'Dbx drive').Id | Should -Be 'MarkMichaelis/DbxDrive'
+    }
+
+    It 'installs the module first, and the module alone needs no admin' {
+        InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ BundlePath = Join-Path (Split-Path $PSScriptRoot) 'ClientBasePackages.ps1' } {
+            param($BundlePath)
+            $packages = @(Get-BundlePackageObjects -BundlePath $BundlePath)
+            $plan = {
+                param($Name)
+                Split-InstallPlanByElevation -App @() -Entry ([pscustomobject]@{
+                    BundlePath = $BundlePath; Bundle = 'ClientBasePackages'; Names = @($Name); Skip = @(); Packages = $packages
+                })
+            }
+
+            $drive = & $plan 'Dbx drive'
+            @($drive.Admin.Labels) | Should -Be @('DbxProvider', 'Dbx drive')
+            @($drive.User.Entries).Count | Should -Be 0
+
+            $module = & $plan 'DbxProvider'
+            @($module.Admin.Labels).Count | Should -Be 0
+            @($module.User.Entries.Names) | Should -Be @('DbxProvider')
+        }
     }
 }
