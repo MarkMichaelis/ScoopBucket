@@ -121,17 +121,117 @@ Describe 'Git set-up scripts (#563)' -Tag 'Light', 'Git' {
             (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $data).ExitCode | Should -Be 0
             $link = Get-Item -LiteralPath (Join-Path $script:Root 'home\.ssh')
             $link.LinkType | Should -Be 'Junction'
-            $link.Target | Should -Be (Join-Path $data 'Profile\.ssh')
+            $link.Target | Should -Be ([IO.Path]::GetFullPath((Join-Path $data 'Profile\.ssh')))
         }
 
-        It 'leaves an existing ~\.ssh folder alone' {
-            $data = Join-Path $script:Root 'Data'
-            New-Item -ItemType Directory -Path (Join-Path $data 'Profile\.ssh') -Force | Out-Null
-            New-Item -ItemType Directory -Path (Join-Path $script:Root 'home\.ssh') -Force | Out-Null
-            $r = Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $data
-            $r.ExitCode | Should -Be 0
-            $r.Output | Should -Match 'already exists'
-            (Get-Item -LiteralPath (Join-Path $script:Root 'home\.ssh')).LinkType | Should -BeNullOrEmpty
+        Context 'when ~\.ssh already exists' {
+            BeforeEach {
+                $script:Data = Join-Path $script:Root 'Data'
+                $script:Target = Join-Path $script:Data 'Profile\.ssh'
+                $script:Link = Join-Path $script:Root 'home\.ssh'
+                New-Item -ItemType Directory -Path $script:Target, $script:Link -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $script:Target 'config') -Value 'shared'
+                Set-Content -LiteralPath (Join-Path $script:Link 'config') -Value 'local'
+                function Get-Backup { @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'home') -Force -Filter '.ssh.before-data-*') }
+            }
+
+            It 'sets the folder aside, links, and a second run changes nothing' {
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
+                Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'shared'
+                Get-Backup | Should -HaveCount 1
+                Get-Content -LiteralPath (Join-Path (Get-Backup)[0].FullName 'config') | Should -Be 'local'
+            }
+
+            It 'keeps an earlier backup from the same day' {
+                $earlier = "$($script:Link).before-data-$(Get-Date -Format 'yyyy-MM-dd')"
+                New-Item -ItemType Directory -Path $earlier | Out-Null
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
+                Get-ChildItem -LiteralPath $earlier | Should -BeNullOrEmpty
+                Get-Content -LiteralPath (Join-Path "$earlier-2" 'config') | Should -Be 'local'
+            }
+
+            It 'replaces a link to another folder without touching that folder' {
+                $other = Join-Path $script:Root 'other'
+                Move-Item -LiteralPath $script:Link -Destination $other
+                New-Item -ItemType Junction -Path $script:Link -Target $other | Out-Null
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
+                Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'shared'
+                Get-Content -LiteralPath (Join-Path $other 'config') | Should -Be 'local'
+            }
+
+            It 'keeps a link that is already right when Data is written another way' {
+                $data = "$($script:Root)/home/../Data"
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $data).ExitCode | Should -Be 0
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $data).ExitCode | Should -Be 0
+                Get-Backup | Should -HaveCount 1
+            }
+
+            It 'keeps a symbolic link to the Data folder' {
+                Remove-Item -LiteralPath $script:Link -Recurse
+                try { New-Item -ItemType SymbolicLink -Path $script:Link -Target '..\Data\Profile\.ssh' -ErrorAction Stop | Out-Null }
+                catch { Set-ItResult -Skipped -Because 'this account may not make symbolic links'; return }
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Be 0
+                (Get-Item -LiteralPath $script:Link -Force).LinkType | Should -Be 'SymbolicLink'
+                Get-Backup | Should -BeNullOrEmpty
+            }
+
+            It 'puts the folder back when the Data folder is the same folder by another path' {
+                Remove-Item -LiteralPath (Join-Path $script:Data 'Profile') -Recurse
+                New-Item -ItemType Junction -Path (Join-Path $script:Data 'Profile') -Target (Join-Path $script:Root 'home') | Out-Null
+                (Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data).ExitCode | Should -Not -Be 0
+                Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'local'
+                (Get-Item -LiteralPath $script:Link -Force).LinkType | Should -BeNullOrEmpty
+                Get-Backup | Should -BeNullOrEmpty
+            }
+
+            Context 'and the link cannot be made' {
+                BeforeEach {
+                    # Runs the script with a New-Item that runs $Before and fails.
+                    function Invoke-FailingLink([string]$Before) {
+                        $path = Join-Path $script:Dir 'GitLinkSshToData.ps1'
+                        $env:USERPROFILE = Join-Path $script:Root 'home'
+                        $env:Data = $script:Data
+                        try {
+                            $out = & $script:Pwsh -NoProfile -NonInteractive -Command "function New-Item { [IO.Directory]::CreateDirectory('$($script:Link)') | Out-Null; $Before; throw 'no link' }; & '$path'" *>&1 | Out-String
+                            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+                        } finally {
+                            $env:USERPROFILE = $script:SavedProfile
+                            $env:Data = $script:SavedData
+                        }
+                    }
+                }
+
+                It 'puts the folder back' {
+                    (Invoke-FailingLink).ExitCode | Should -Not -Be 0
+                    Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'local'
+                    Get-Backup | Should -BeNullOrEmpty
+                }
+
+                It 'says where the files are when it cannot put the folder back' {
+                    $r = Invoke-FailingLink "[IO.File]::WriteAllText('$(Join-Path $script:Link 'known_hosts')', 'new')"
+                    $r.ExitCode | Should -Not -Be 0
+                    ($r.Output -replace '\e\[[\d;]*m|[\s|]') | Should -Match 'YourSSHfilesaresafein'
+                    Get-Content -LiteralPath (Join-Path (Get-Backup)[0].FullName 'config') | Should -Be 'local'
+                }
+            }
+
+            It 'leaves the folder alone while the Data folder <Case>' -ForEach @(
+                @{ Case = 'holds no files'; Setup = { Remove-Item -LiteralPath (Join-Path $script:Target 'config') } }
+                @{ Case = 'does not exist'; Setup = { Remove-Item -LiteralPath $script:Target -Recurse } }
+                @{ Case = 'is a link to it'; Setup = {
+                        Remove-Item -LiteralPath $script:Target -Recurse
+                        New-Item -ItemType Junction -Path $script:Target -Target $script:Link | Out-Null
+                    } }
+            ) {
+                & $Setup
+                $r = Invoke-SetupScript -Name 'GitLinkSshToData' -Root $script:Root -Data $script:Data
+                $r.ExitCode | Should -Be 0
+                $r.Output | Should -Match 'WARNING'
+                (Get-Item -LiteralPath $script:Link -Force).LinkType | Should -BeNullOrEmpty
+                Get-Content -LiteralPath (Join-Path $script:Link 'config') | Should -Be 'local'
+                Get-Backup | Should -BeNullOrEmpty
+            }
         }
     }
 }
