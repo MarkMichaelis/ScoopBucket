@@ -169,14 +169,16 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
     [Package]@{
         Name        = 'DbxProvider'
         Installer   = 'custom'
-        Notes       = 'PowerShell module mounting Dropbox as the Dbx: drive (github.com/MarkMichaelis/DbxProvider). Not on winget, scoop or the PowerShell Gallery: installed from its GitHub release zip into the CurrentUser module path. ConfigScript writes a lazy Dbx: function to $PROFILE.CurrentUserAllHosts that connects on first use with the refresh token saved by a one-time manual `Connect-Dropbox -DriveName Dbx`; that sign-in opens a browser, so it is never run here (#509). Per-user: the module path and profile belong to the account running the install, so under SYSTEM both hooks skip with a warning.'
+        Notes       = 'PowerShell module mounting Dropbox as the Dbx: drive (github.com/MarkMichaelis/DbxProvider). Not on winget, scoop or the PowerShell Gallery: installed from its GitHub release zip into the CurrentUser module path. The Dbx: profile function is the owner''s own set-up, so it is the personal companion Dbx drive (#760); anyone else runs `Connect-Dropbox` (#509). Per-user: the module path belongs to the account running the install, so under SYSTEM the install skips with a warning.'
         UpdateMode  = 'Reinstall'  # rerun the install; it downloads only when a newer release exists.
         CustomInstallScript = { Install-DbxProviderModule }
         # Under SYSTEM the install deliberately skips (per-user module), so
         # report present rather than failing the package.
         VerifyScript        = { [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -or [bool](Get-Module -ListAvailable -Name DbxProvider) }
-        ConfigScript        = { Set-DbxDriveProfile }
+        Companions          = @('Dbx drive')
     }
+    # Personal (see its manifest): the picker offers it only on the owner's PCs.
+    [Package]@{ Name = 'Dbx drive';        Installer = 'scoop';  Id = 'MarkMichaelis/DbxDrive' }
     [Package]@{
         Name        = 'PSModules'
         Installer   = 'custom'
