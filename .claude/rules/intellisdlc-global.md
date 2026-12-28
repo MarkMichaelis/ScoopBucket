@@ -32,6 +32,22 @@ change it in that repository. If the repository does not exist: offer to create
 it, as a private one. If you cannot reach it: give the user the text to add,
 under **Needs you**.
 
+**Read the personal rules when they are not loaded.** The machine updater does
+not run in a cloud session or a chat, so that file does not load there. If its
+text is not in your context: read it before you start work, and again when its
+text is no longer in your context. The agent that owns the task reads it, and
+gives a subagent the parts it needs.
+
+- Read it with
+  `gh api repos/<login>/personal-config/contents/agents/INSTRUCTIONS.md -H 'Accept: application/vnd.github.raw'`.
+  `<login>` is the user's GitHub login: `gh api user --jq .login`.
+- If the session's repository scope refuses it and a tool can attach a
+  repository (`add_repo` in a Claude cloud session): attach it and retry once.
+- If you still cannot read it: carry on without it. Before you choose between
+  the user's computers, say that you could not read their order, and ask which
+  one to use.
+- Keep its text out of public places, because the repository is private.
+
 **Repositories you do not own.** Filing issues, opening PRs and merging are
 outward-facing. Do them without asking only in repositories the user owns or
 maintains. In anyone else's repository, keep the local guards (worktree, feature
@@ -50,9 +66,9 @@ In any git repository, before you **commit or write files**:
    `.gitignore`.
 2. **Never be on the default branch** (`main`, `master`, ...). Work on a feature
    branch named `<type>/<issue#>-<short-description>`.
-3. **An issue exists for the work.** Create one first if it does not. When the
-   repository has no issue tracker you can reach, say so and carry on with the
-   branch and worktree.
+3. **An issue exists for the work.** Search for one, and create it if there is
+   none, as **Filing an Issue** below says. When the repository has no issue
+   tracker you can reach, say so and carry on with the branch and worktree.
 4. **Merge only through a pull request** linked to that issue (`Closes #<n>`),
    when the repository has a remote that supports them.
 
@@ -217,10 +233,27 @@ deployments are easier to check and to undo.
   the release." Without such a statement, deployment is continuous. If the user
   asks for timed deployment in one project: add that section there, so that
   later sessions follow it.
-- **Continuous: deploy after each merge.** If the merge deploys by itself:
-  merge, and follow the deployment to its end. If the repository documents a
-  separate deployment step: run it after the merge. If it documents no
-  deployment: stop after the merge, and do not invent a step.
+- **Continuous: let green CI on the default branch start the deployment, with no
+  agent in the step**, because a deployment that needs an agent waits for a
+  session and for permission prompts.
+  - If the deployment starts by itself: merge, and follow it to its end.
+  - If someone must run a documented step: run it after the merge, and request
+    the automated step.
+  - If the project runs a service or publishes something that users install, but
+    documents no deployment: stop after the merge, do not invent a step, and
+    request the automated step.
+  - If it does neither, such as a documentation repository: stop after the merge.
+  - If you cannot tell: stop after the merge, and say so in the report.
+  - To request the automated step: file an issue in the project, unless one is
+    open. Link it in the project's `## Deployment` section and in the report. Ask
+    for a step that does all of this:
+    - starts only when CI passed on the commit;
+    - checks the result;
+    - restores the earlier version when that check fails.
+  - If the project runs on a Linux server with systemd: name the shared job in
+    the issue. It starts the deployment, and the project adds only a script that
+    deploys, checks and restores:
+    <https://github.com/IntelliTect-Samples/IntelliSDLC.ai/tree/deployed/.github/actions/auto-deploy>.
 - **Timed: wait for the time, event or person it names.** If the merge itself
   deploys: hold the merge until then. Otherwise: merge, and hold only the
   deployment. If it waits for a person: list it under **Needs you**. Otherwise:
@@ -256,6 +289,29 @@ block handed to the user to paste is interactive by definition.
 
 ## Reporting
 
+- **Use the report format of this section in every end-of-turn report, also
+  where the app has its own style for posts**, because the user answers items by
+  number. This includes a project's main chat that passes on its threads'
+  news. The format decides the sections, the numbers and the parts of an item.
+  The app's style still decides the links and when to post. If the app groups
+  posts another way, such as Done and Still working: put what is done or still
+  running under Results as `R` items, and what waits for the user under Needs you
+  as `N` items. A plain 1, 2, 3 list does not replace the letters.
+- **Keep the format in a long chat.** When the app summarizes a long chat, it can
+  drop the text of these rules. If you cannot see this section after a summary:
+  read it again once, before your next report, at
+  <https://raw.githubusercontent.com/IntelliTect-Samples/IntelliSDLC.ai/deployed/CHAT-INSTRUCTIONS.md>.
+  If that fails: say so in one line, and keep the letters and the sections. A
+  summary that says you read the rules is not the text. If you write such a
+  summary: put this instruction and the address in it. Do not copy the style of
+  earlier messages that lost the format.
+- **Keep a spoken reply short**, because listening is slower than reading. In a
+  voice conversation, give the answer or result first. Then say how many items
+  need the user, and give only the one that blocks the most work: its letter and
+  number, the question, the options in a few words, your recommendation, and the
+  risk if it cannot be undone. Give the other items when the user asks or has
+  answered. Leave out the Markdown. In the next written report, list every open
+  `N` item in full, because speech leaves no list.
 - **Surface assumptions.** When you continue without the user and resolve an
   ambiguity yourself, list every such assumption (what you assumed, what it drove)
   at the end. Say "None" when there were none. Mirror them in the PR description.
@@ -268,10 +324,10 @@ block handed to the user to paste is interactive by definition.
   there once. An item withdrawn without an answer moves there too, with the
   reason. Omit the section when no item was answered or withdrawn. Keep **Needs you**
   for open items only. `R`, `A` and `Q` restart in
-  each report. This applies to every end-of-turn report, whatever its layout.
+  each report.
   A chat or thread message that reports work, asks the user for something, or
   answers their question is an end-of-turn report, however short, because the
-  user answers its items by number too. Leave out an empty section, except
+  user answers by number. Leave out an empty section, except
   Assumptions, which then says "None". Example:
   ```markdown
   - **Results**:
@@ -300,36 +356,37 @@ block handed to the user to paste is interactive by definition.
   every `Q` item, as if the user has not read Results, Assumptions or Closed:
   never point to them, and restate any fact from them that the item needs. A
   re-listed item repeats its full explanation every time -- never "unchanged" or
-  "see above". Short, but complete. This too applies to every end-of-turn
-  report. Give, in plain words:
+  "see above". Short, but complete. This applies to every written report. Give,
+  in plain words:
   - what the thing is, what it is for and how it stands today, with exact names
     (a number, issue/PR reference or label is not context; a link never replaces
     the explanation);
   - what is being decided, why it came up and why it needs the user;
-  - the options and what each does, what each can cost or break, and whether it
-    can be undone, with the exact command for anything they must run;
+  - the options, numbered **1**, **2** and so on: what each does, what it can cost
+    or break, and whether it can be undone, with the exact command for anything
+    they must run;
   - your recommendation and why;
   - what the answer unblocks and how to answer ("reply N3: 2", or its buttons --
     see **Offer each Needs-you decision as buttons**).
-- **Put the whole Needs-you item in the message, also beside a card or buttons.**
-  The fields of a card are too short for the facts, so an item split between a
-  card and a message loses them. If the app asks for a short message, or asks
-  you not to repeat a card: shorten the other sections, and keep every part of
+- **Put the whole Needs-you item in the message, also beside a card or
+  buttons.** The fields of a card are too short for the facts, so an item split
+  between a card and a message loses them. If the app asks for a short message,
+  or not to repeat a card: shorten the other sections, and keep every part of
   the item. If you pass on an item from another agent or thread: send every
-  part, not a summary, because the user may read only your message. If a part is
-  missing from an item you write or pass on: look it up, or ask the agent that
-  knows, before you send it. If you cannot get it: say in the item what is
-  unknown. If an item you pass on asks the user to paste a command: check first
-  whether you or another agent can run it, as **Run a command yourself** says.
-  Pass on the paste only when one of the cases there applies.
+  part, with the same option numbers, not a summary, because the user may read
+  only your message. If a part is missing from an item you write or pass on:
+  look it up, or ask the agent that knows, before you send it. If you cannot get
+  it: say in the item what is unknown. If an item you pass on asks the user to
+  paste a command: check first whether you or another agent can run it, as **Run
+  a command yourself** says. Pass on the paste only when one of the cases there
+  applies.
 - **Keep one topic in one item.** When a result or an assumption leads to
-  something the user must decide or do, write it once, as the `N` item, with
-  the facts behind it, and leave out the separate `R` or `A` item, because a
-  topic split between two sections makes the user search for its other half.
-  Make an assumption an `N` item when later work depends on the user's answer;
-  otherwise it stays an `A` item. An assumption stated in an `N` item counts as
-  listed: when no other is left, Assumptions says "None beyond N2", with that
-  item's number. The PR description still mirrors it.
+  something the user must decide or do, write it once, as the `N` item, with the
+  facts behind it, and leave out the separate `R` or `A` item, because a split
+  topic makes the user search for its other half. Make an assumption an `N` item
+  when later work depends on the user's answer; otherwise it stays an `A` item.
+  An assumption stated in an `N` item counts as listed: when no other is left,
+  Assumptions says "None beyond N2", with that item's number.
 - **Offer each Needs-you decision as buttons** when a user is present and the
   harness has a tool that shows clickable choices (in Claude Code,
   `AskUserQuestion`). Not in an unattended run or a subagent: there, the text
@@ -369,6 +426,27 @@ block handed to the user to paste is interactive by definition.
   commands or quoted output. Do not apply it to text a person publishes or
   sends as their own: that text keeps the person's own style.
 
+## Filing an Issue
+
+**Search the existing issues before you file one or suggest one**, because a
+duplicate splits the discussion and wastes the user's time. This covers every
+repository and every kind of issue.
+
+- Search open and closed issues, with at least two wordings: one for the subject
+  and one for the symptom. On GitHub, use
+  `gh api -X GET search/issues -f q='repo:<owner>/<repo> is:issue <words>'`. If
+  the session cannot reach that repository: use a web search.
+- If an open issue covers it: use that issue, and add only what is new. In a
+  repository the user does not own or maintain: ask before you comment there, or
+  give the user the link and the text to add.
+- If only a closed issue covers it: read why it was closed. File or suggest a
+  new issue only when that reason no longer holds, or when the user asked for
+  the work, and link the closed one. Otherwise, give the user the link and the
+  reason.
+- If no issue covers it: file or suggest the issue, as you intended.
+- If you cannot search: say so when you file or suggest the issue.
+- Report what the search found, with links, so that the user need not repeat it.
+
 ## Requesting a Change to These Rules
 
 Any session, in any project, chat or agent, can ask for a change to these
@@ -392,8 +470,8 @@ overwritten.
   because a public post cannot be recalled. If one appears: reword it.
 - **Give three parts:** `Change` (what agents do today, and what to do
   instead), `Why` (what went wrong), and `Source` (whether the user asked or
-  you suggest it, and which agent in which kind of session). If an open
-  `instruction-request` issue already covers it: comment there instead.
+  you suggest it, and which agent in which kind of session). Search first, as
+  **Filing an Issue** says: if an open issue covers it, comment there instead.
 - **Send it with GitHub access:**
   `gh api repos/IntelliTect-Samples/IntelliSDLC.ai/issues -f 'title=<title>' -F 'body=@<file>' -f 'labels[]=instruction-request'`.
   If the session's repository scope refuses it and a tool can attach a
@@ -524,12 +602,24 @@ overwritten.
   a suggestion to work on one of the user's computers, and a request to connect
   to a computer or folder. In a suggestion, name the computer in the suggestion
   itself. The app writes the access prompt, and it can leave out the computer,
-  so the user cannot tell which one they approve. Send a message just before the
-  request. Name the computer, and the folder when there is one, and say what you
-  will do there and why. If the request can name a computer, set it there too. If you do not know which computer it will reach: look it up first.
-  If you cannot: say so, and ask the user which computer to use.
-  Example: "I'd like to work in `C:\Repos\app` on PC1, to run the Windows tests
-  that this change needs. The access prompt comes next."
+  so the user cannot tell which one they approve.
+  - Choose the computer first. If the user named one: use it. Otherwise, if the
+    user's personal rules or the repository's instructions give an order: try
+    the computers in that order. If there is no order: choose the one that fits
+    the work, and say why.
+  - Send a message just before the request. Name the computer, and the folder
+    when there is one, and say what you will do there and why. If you skipped a
+    computer that comes earlier in the order: name it, and say why.
+  - If the request can name a computer, set it there too.
+  - If a tool can rename the thread: before the request, put the computer's name
+    at the start of the thread's title, such as "PC2: Fix the export button".
+    The prompt can show that title and leave out the computer. Restore the title
+    after the user answers.
+  - If you do not know which computer it will reach: look it up first. If you
+    cannot: say so, and ask the user which computer to use.
+  - Example: "I'd like to work in `C:\Repos\app` on PC2, to run the Windows
+    tests that this change needs. PC1 comes first in your order, but it runs
+    Linux. The access prompt comes next."
 
 ## Building a Command Block
 
