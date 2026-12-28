@@ -30,6 +30,111 @@ param(
     [Parameter(Mandatory)][string[]]$Name
 )
 
+# The Claude and ChatGPT add-ins for Excel, PowerPoint and Word install and are
+# detected the same way (#766); each script looks up what differs by $pkg.Id.
+# The table is inside each script because a script block does not keep this
+# file's variables once the file has run.
+$officeAddinInstall = {
+    param($pkg)
+    $addin = @{
+        'Anthropic.ClaudeForMicrosoft365' = @{ App = 'Claude'; Listing = 'WA200010725'; Page = 'Claude for Microsoft 365'; Marker = 'ClaudeForMicrosoft365.opened' }
+        'OpenAI.ChatGPTForMicrosoft365'   = @{ App = 'ChatGPT'; Listing = 'WA200010215'; Page = 'ChatGPT'; Marker = 'ChatGPTForMicrosoft365.opened' }
+    }[$pkg.Id]
+    if (-not $addin) { throw "$($pkg.Name): no Office add-in is known for '$($pkg.Id)'." }
+    $listing = "https://marketplace.microsoft.com/en-us/product/office/$($addin.Listing)"
+    $marker  = Join-Path $env:LOCALAPPDATA "MarkMichaelis.ScoopBucket\$($addin.Marker)"
+    $verify  = { try { [bool](& $pkg.VerifyScript $pkg) } catch { $false } }
+
+    if (& $verify) {
+        Write-Host "  $($pkg.Name): the $($addin.App) add-in is already in Excel, PowerPoint and Word; skipping."
+        return
+    }
+    # Open the page once per PC and user; never nag on every sweep.
+    if (Test-Path -LiteralPath $marker) {
+        Write-Warning "  $($pkg.Name): not detected in all of Excel, PowerPoint and Word. If you have not installed it yet, open $listing and select 'Get it now', then open each app once."
+        return
+    }
+    # Never block on input that cannot come: no browser click is
+    # possible in CI, a non-interactive session or over SSH.
+    $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
+        -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
+    if ($nonInteractive) {
+        Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
+        return
+    }
+
+    Write-Host "  Opening the $($addin.Page) page on Microsoft AppSource. Select 'Get it now', then open Excel, PowerPoint and Word once each."
+    try {
+        Start-Process $listing | Out-Null
+        New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
+        Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
+    } catch {
+        Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
+        return
+    }
+    $deadline = (Get-Date).AddSeconds(180)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 10
+        if (& $verify) { Write-Host "  $($pkg.Name): detected in Excel, PowerPoint and Word."; return }
+    }
+    Write-Warning "  $($pkg.Name): not detected in all three apps yet. Office records the add-in the first time each app starts after the install, so open Excel, PowerPoint and Word once."
+}
+$officeAddinVerify = {
+    param($pkg)
+    # The domain each add-in is served from, as a pattern.
+    $domain = @{
+        'Anthropic.ClaudeForMicrosoft365' = 'pivot\.claude\.ai'
+        'OpenAI.ChatGPTForMicrosoft365'   = 'bps\.openai\.com'
+    }[$pkg.Id]
+    # An empty pattern would match every add-in.
+    if (-not $domain) { return $false }
+    # Each Office app the entry covers must have the add-in.
+    $officeApps = @('Excel', 'Word', 'PowerPoint')
+    $wef = Join-Path $env:LOCALAPPDATA 'Microsoft\Office\16.0\Wef'
+    if (-not (Test-Path -LiteralPath $wef)) { return $false }
+    # Cache files are binary or UTF-16 and may be open in a running
+    # Office app: read shared, search the bytes as Latin-1 for the
+    # app domain in both 8-bit and UTF-16 form, skip unreadable files.
+    $readText = {
+        param([string]$path)
+        try {
+            $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+            $buffer = [IO.MemoryStream]::new()
+            try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+            # Code page 28591 is Latin-1 on every .NET version.
+            [Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -replace "`0", ''
+        } catch { '' }
+    }
+    # Ids (GUID or lower-case AppSource asset id) of cached add-in
+    # manifests that name the app domain. Real ExtendedManifest
+    # files can be tiny stubs without the domain (seen on a real PC),
+    # so this is only one of two signals.
+    $addinIds = @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Directory.Name -in @('ExtendedManifest', 'Manifests') -and $_.Length -lt 5MB } |
+        Where-Object { (& $readText $_.FullName) -match $domain } |
+        ForEach-Object { ($_.Name -split '_')[0] } | Sort-Object -Unique)
+    # AppCommands file names are <id>18.0<App><locale>, one per app;
+    # the file itself holds the add-in's commands, which name the app
+    # domain. A file counts when its id has such a manifest or its
+    # own contents name the domain.
+    $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Length -lt 5MB })
+    foreach ($app in $officeApps) {
+        $found = $false
+        foreach ($file in $commandFiles) {
+            # The version part (18.0 today) is matched loosely.
+            if ($file.Name -notmatch "\d+\.\d+$app") { continue }
+            # Ids can end in digits, so test known ids as a prefix
+            # rather than parse the id out of the name.
+            $name = $file.Name
+            $idMatch = @($addinIds | Where-Object { $name -match ('^' + [regex]::Escape($_) + "\d+\.\d+$app") }).Count -gt 0
+            if ($idMatch -or (& $readText $file.FullName) -match $domain) { $found = $true; break }
+        }
+        if (-not $found) { return $false }
+    }
+    return $true
+}
+
 $groups = [ordered]@{
 'Git' = @(
     # Git's set-up, split out of the retired GitConfigure manifest so each
@@ -201,15 +306,17 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
     }
 )
 'Microsoft 365 Apps' = @(
-    # Office and the Claude Office add-ins (#663). MicrosoftOffice365 shows the
-    # add-ins in a group beside Office (#695); AIAgents shows them under Claude Desktop, with
-    # Office as the Excel/PowerPoint/Word add-in's dependency.
+    # Office and its AI add-ins (#663, #766). MicrosoftOffice365 shows the
+    # add-ins in a group beside Office (#695); AIAgents shows them under Claude
+    # Desktop and ChatGPT, with Office as the Excel/PowerPoint/Word add-ins'
+    # dependency.
     [Package]@{
         Name      = 'Microsoft 365 Apps for Enterprise'
         Installer = 'choco'
         Id        = 'Office365ProPlus'
-        # The Claude add-ins are installed with Office (#663).
-        Companions = @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook')
+        # The Claude add-ins are installed with Office (#663). ChatGPT's is
+        # offered beside them, off until chosen (#766).
+        Companions = @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook', 'ChatGPT for Excel, PowerPoint and Word')
         CISkip    = 'Requires GUI session and license activation (choco exit 17004); skipped in CI.'
         Notes     = 'Choco package is the only unattended path; winget Office IDs require an interactive sign-in. Re-confirmed in #465: winget does publish Microsoft.Office (16.0.20228.20124), but it is an Office Deployment Tool wrapper that needs configuration XML and tenant sign-in, so README rule 3 (last resort) is correctly invoked here. Deployment-specific -- do not reclassify without checking the tenant''s activation story.'
     }
@@ -229,94 +336,22 @@ Register-ArgumentCompleter -Native -CommandName copilot -ScriptBlock {
         DependsOn   = @('Microsoft 365 Apps for Enterprise')
         UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
         Notes       = 'Office Web Add-in from Microsoft AppSource ("Claude for Microsoft 365", asset id WA200010725), one listing for Excel, PowerPoint and Word. No winget/choco/msstore path exists; install is one "Get it now" click in the browser. The page opens once per PC and user (marker ClaudeForMicrosoft365.opened under %LOCALAPPDATA%\MarkMichaelis.ScoopBucket); later runs only print the link until the add-in is detected. Detection: Office''s per-user add-in cache (%LOCALAPPDATA%\Microsoft\Office\16.0\Wef) holds an AppCommands file per Office app whose name carries the add-in id and the app (Excel, Word, PowerPoint) and whose contents name the add-in''s app domain pivot.claude.ai; a cached manifest naming that domain also marks the id as Claude''s (real ExtendedManifest files can be stubs without it). The WEF registry holds only ids, never "Claude" or "Anthropic". Verified only when all three apps have it.'
-        CustomInstallScript = {
-            param($pkg)
-            $listing = 'https://marketplace.microsoft.com/en-us/product/office/WA200010725'
-            $marker  = Join-Path $env:LOCALAPPDATA 'MarkMichaelis.ScoopBucket\ClaudeForMicrosoft365.opened'
-            $verify  = { try { [bool](& $pkg.VerifyScript $pkg) } catch { $false } }
-
-            if (& $verify) {
-                Write-Host "  $($pkg.Name): the Claude add-in is already in Excel, PowerPoint and Word; skipping."
-                return
-            }
-            # Open the page once per PC and user; never nag on every sweep.
-            if (Test-Path -LiteralPath $marker) {
-                Write-Warning "  $($pkg.Name): not detected in all of Excel, PowerPoint and Word. If you have not installed it yet, open $listing and select 'Get it now', then open each app once."
-                return
-            }
-            # Never block on input that cannot come: no browser click is
-            # possible in CI, a non-interactive session or over SSH.
-            $nonInteractive = ($env:CI -and $env:CI -notin @('false','0')) -or $env:SSH_CONNECTION -or
-                -not [Environment]::UserInteractive -or [Console]::IsInputRedirected
-            if ($nonInteractive) {
-                Write-Warning "  $($pkg.Name): needs one click in a browser. Open $listing and select 'Get it now'."
-                return
-            }
-
-            Write-Host "  Opening the Claude for Microsoft 365 page on Microsoft AppSource. Select 'Get it now', then open Excel, PowerPoint and Word once each."
-            try {
-                Start-Process $listing | Out-Null
-                New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
-                Set-Content -LiteralPath $marker -Value (Get-Date -Format o)
-            } catch {
-                Write-Warning "  Could not open the browser: $($_.Exception.Message). Open $listing yourself."
-                return
-            }
-            $deadline = (Get-Date).AddSeconds(180)
-            while ((Get-Date) -lt $deadline) {
-                Start-Sleep -Seconds 10
-                if (& $verify) { Write-Host "  $($pkg.Name): detected in Excel, PowerPoint and Word."; return }
-            }
-            Write-Warning "  $($pkg.Name): not detected in all three apps yet. Office records the add-in the first time each app starts after the install, so open Excel, PowerPoint and Word once."
-        }
-        VerifyScript = {
-            param($pkg)
-            # Each Office app this entry covers must have the Claude add-in.
-            $officeApps = @('Excel', 'Word', 'PowerPoint')
-            $wef = Join-Path $env:LOCALAPPDATA 'Microsoft\Office\16.0\Wef'
-            if (-not (Test-Path -LiteralPath $wef)) { return $false }
-            # Cache files are binary or UTF-16 and may be open in a running
-            # Office app: read shared, search the bytes as Latin-1 for the
-            # app domain in both 8-bit and UTF-16 form, skip unreadable files.
-            $readText = {
-                param([string]$path)
-                try {
-                    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
-                    $buffer = [IO.MemoryStream]::new()
-                    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
-                    # Code page 28591 is Latin-1 on every .NET version.
-                    [Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray()) -replace "`0", ''
-                } catch { '' }
-            }
-            # Ids (GUID or lower-case AppSource asset id) of cached add-in
-            # manifests that name Claude's app domain. Real ExtendedManifest
-            # files can be tiny stubs without the domain (seen on a real PC),
-            # so this is only one of two signals.
-            $claudeIds = @(Get-ChildItem -LiteralPath $wef -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Directory.Name -in @('ExtendedManifest', 'Manifests') -and $_.Length -lt 5MB } |
-                Where-Object { (& $readText $_.FullName) -match 'pivot\.claude\.ai' } |
-                ForEach-Object { ($_.Name -split '_')[0] } | Sort-Object -Unique)
-            # AppCommands file names are <id>18.0<App><locale>, one per app;
-            # the file itself holds the add-in's commands, which name the app
-            # domain. A file counts when its id has a Claude manifest or its
-            # own contents name the domain.
-            $commandFiles = @(Get-ChildItem -LiteralPath (Join-Path $wef 'AppCommands') -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Length -lt 5MB })
-            foreach ($app in $officeApps) {
-                $found = $false
-                foreach ($file in $commandFiles) {
-                    # The version part (18.0 today) is matched loosely.
-                    if ($file.Name -notmatch "\d+\.\d+$app") { continue }
-                    # Ids can end in digits, so test known ids as a prefix
-                    # rather than parse the id out of the name.
-                    $name = $file.Name
-                    $idMatch = @($claudeIds | Where-Object { $name -match ('^' + [regex]::Escape($_) + "\d+\.\d+$app") }).Count -gt 0
-                    if ($idMatch -or (& $readText $file.FullName) -match 'pivot\.claude\.ai') { $found = $true; break }
-                }
-                if (-not $found) { return $false }
-            }
-            return $true
-        }
+        CustomInstallScript = $officeAddinInstall
+        VerifyScript        = $officeAddinVerify
+    }
+    [Package]@{
+        # OpenAI's one AppSource listing (WA200010215) adds ChatGPT to Excel,
+        # PowerPoint and Word. OpenAI has no Outlook add-in (2026-12-28).
+        Name        = 'ChatGPT for Excel, PowerPoint and Word'
+        Installer   = 'custom'
+        Id          = 'OpenAI.ChatGPTForMicrosoft365'
+        Scope       = 'user'  # Per-user, like the entry above (#663).
+        DependsOn   = @('Microsoft 365 Apps for Enterprise')
+        Default     = $false  # Optional (#766): only when chosen, named, or its bundle runs in full.
+        UpdateMode  = 'SelfManaged'  # Hosted Office web add-in (AppSource); Microsoft serves updates server-side -- nothing to drive locally.
+        Notes       = 'Office Web Add-in from Microsoft AppSource ("ChatGPT", publisher OpenAI, asset id WA200010215), one listing for Excel, PowerPoint and Word. Installed and detected like the Claude entry above; its app domain is bps.openai.com and its marker ChatGPTForMicrosoft365.opened.'
+        CustomInstallScript = $officeAddinInstall
+        VerifyScript        = $officeAddinVerify
     }
     [Package]@{
         # Outlook add-ins are installed into the MAILBOX, not the PC: one

@@ -268,8 +268,8 @@ Describe 'Specific cross-bundle placement contracts' -Tag 'Light','Bundle' {
         }
     }
 
-    It 'The Claude Office add-ins are in MicrosoftOffice365 and AIAgents, not Client Base (#663)' {
-        foreach ($name in 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook') {
+    It 'The Claude and ChatGPT Office add-ins are in MicrosoftOffice365 and AIAgents, not Client Base (#663, #766)' {
+        foreach ($name in 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook', 'ChatGPT for Excel, PowerPoint and Word') {
             $script:byBundle.MicrosoftOffice365.Name | Should -Contain $name
             $script:byBundle.AIAgents.Name           | Should -Contain $name
             $script:byBundle.ClientBasePackages.Name | Should -Not -Contain $name

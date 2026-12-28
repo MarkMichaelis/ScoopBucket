@@ -331,7 +331,8 @@ Describe 'Split-InstallPlanByElevation' -Tag 'Light', 'Module' {
         InModuleScope MarkMichaelis.ScoopBucket -Parameters @{ Bundle = (Join-Path $script:repoRoot 'bucket\client\MicrosoftOffice365.ps1') } {
             param($Bundle)
             $pkgs = @(Get-BundlePackageObjects -BundlePath $Bundle)
-            $entry = [pscustomobject]@{ BundlePath = $Bundle; Bundle = 'MicrosoftOffice365'; Skip = @(); Packages = $pkgs
+            $entry = [pscustomobject]@{ BundlePath = $Bundle; Bundle = 'MicrosoftOffice365'; Packages = $pkgs
+                Skip = @(Get-OptionalCompanionSkip -Packages $pkgs -Name 'Microsoft 365 Apps for Enterprise')
                 Names = @('Microsoft 365 Apps for Enterprise') }
             $split = Split-InstallPlanByElevation -Entry @($entry)
             @($split.Admin.Labels) | Should -Be @('Microsoft 365 Apps for Enterprise')

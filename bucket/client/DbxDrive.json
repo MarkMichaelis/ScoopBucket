@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
     "description": "Sets up the Dbx: drive in PowerShell for the owner's Dropbox account. Does nothing until $env:Data is set.",
     "##": "picker: personal (set up for the bucket's owner; see #628)",
-    "version": "1.03.000",
+    "version": "1.04.000",
     "url": [
         "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/client/DbxDrive.ps1"
     ],

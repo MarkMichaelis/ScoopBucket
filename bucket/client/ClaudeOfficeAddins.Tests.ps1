@@ -3,8 +3,8 @@
 
 <#
 .SYNOPSIS
-    Behavior tests for the Claude Office add-in entries in MicrosoftOffice365
-    (#663).
+    Behavior tests for the Claude and ChatGPT Office add-in entries in
+    MicrosoftOffice365 (#663, #766).
 
 .DESCRIPTION
     Anthropic ships the Claude Office add-ins through Microsoft AppSource:
@@ -12,6 +12,9 @@
       - "Claude for Microsoft 365" (WA200010725): one listing, Excel +
         PowerPoint + Word.
       - "Claude for Outlook" (WA200010724).
+
+    OpenAI ships one, "ChatGPT" (WA200010215): Excel + PowerPoint + Word. It
+    shares the Claude entry's install and detection scripts and is optional.
 
     There is no silent install, so the entries open the listing and detect
     the result. Detection is the behavior worth pinning. On a real PC
@@ -45,6 +48,8 @@ BeforeAll {
     $script:officePkgs = @(Get-BundlePackageObjects -BundlePath (Join-Path $PSScriptRoot 'MicrosoftOffice365.ps1'))
     $script:m365 = $script:officePkgs | Where-Object Name -EQ 'Claude for Excel, PowerPoint and Word'
     $script:outlook = $script:officePkgs | Where-Object Name -EQ 'Claude for Outlook'
+
+    $script:chatgpt = $script:officePkgs | Where-Object Name -EQ 'ChatGPT for Excel, PowerPoint and Word'
 
     $script:claudeGuid = '29673e3c-d826-4f00-92ee-162334a52b1a'
 
@@ -82,10 +87,6 @@ Describe 'MicrosoftOffice365: Claude add-in entries' -Tag 'Light','Bundle' {
     It 'replaces the Excel-only entry with one for Excel, PowerPoint and Word' {
         $script:m365 | Should -Not -BeNullOrEmpty
         $script:officePkgs.Name | Should -Not -Contain 'Claude for Excel'
-    }
-
-    It 'opens the Claude for Microsoft 365 listing (WA200010725)' {
-        $script:m365.CustomInstallScript.ToString() | Should -Match 'WA200010725'
     }
 
     It 'has a Claude for Outlook entry that opens its own listing (WA200010724)' {
@@ -179,6 +180,39 @@ Describe 'Claude for Excel, PowerPoint and Word: detection' -Tag 'Light','Bundle
     }
 }
 
+Describe 'ChatGPT for Excel, PowerPoint and Word: detection (#766)' -Tag 'Light','Bundle' {
+
+    BeforeEach {
+        $script:savedLocalAppData = $env:LOCALAPPDATA
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:root | Out-Null
+        $env:LOCALAPPDATA = $script:root
+        $script:chatgptCache = @{ Root = $script:root; Id = 'cba9fc06-6fc9-492e-9525-923870a3b909'; AppDomain = 'https://bps.openai.com' }
+    }
+    AfterEach { $env:LOCALAPPDATA = $script:savedLocalAppData }
+
+    It 'is installed when ChatGPT is in all three apps, which does not make Claude installed' {
+        New-FakeWef @script:chatgptCache -Apps 'Excel','Word','PowerPoint' -StubManifest
+        & $script:chatgpt.VerifyScript $script:chatgpt | Should -BeTrue
+        & $script:m365.VerifyScript $script:m365 | Should -BeFalse
+    }
+
+    It 'is not installed when only Claude is in all three apps' {
+        New-FakeWef -Root $script:root -Id $script:claudeGuid -Apps 'Excel','Word','PowerPoint' -StubManifest
+        & $script:chatgpt.VerifyScript $script:chatgpt | Should -BeFalse
+    }
+
+    It 'is not installed when Word lacks it' {
+        New-FakeWef @script:chatgptCache -Apps 'Excel','PowerPoint' -StubManifest
+        & $script:chatgpt.VerifyScript $script:chatgpt | Should -BeFalse
+    }
+
+    It 'ignores another publisher''s add-in that calls OpenAI' {
+        New-FakeWef -Root $script:root -Id 'some-other-addin' -Apps 'Excel','Word','PowerPoint' -AppDomain 'https://api.openai.com' -StubManifest
+        & $script:chatgpt.VerifyScript $script:chatgpt | Should -BeFalse
+    }
+}
+
 Describe 'Claude for Outlook: detection' -Tag 'Light','Bundle' {
 
     BeforeEach {
@@ -238,7 +272,7 @@ Describe 'Claude for Outlook: detection' -Tag 'Light','Bundle' {
     }
 }
 
-Describe 'Claude add-ins: the browser step' -Tag 'Light','Bundle' {
+Describe 'Office add-ins: the browser step' -Tag 'Light','Bundle' {
 
     BeforeEach {
         $script:savedLocalAppData = $env:LOCALAPPDATA
@@ -255,12 +289,15 @@ Describe 'Claude add-ins: the browser step' -Tag 'Light','Bundle' {
     }
 
     It '<Name> never opens a browser or waits in a non-interactive run' -ForEach @(
-        @{ Name = 'Claude for Excel, PowerPoint and Word' }
-        @{ Name = 'Claude for Outlook' }
+        @{ Name = 'Claude for Excel, PowerPoint and Word'; Listing = 'WA200010725' }
+        @{ Name = 'Claude for Outlook'; Listing = 'WA200010724' }
+        @{ Name = 'ChatGPT for Excel, PowerPoint and Word'; Listing = 'WA200010215' }
     ) {
         $env:CI = 'true'
         $pkg = $script:officePkgs | Where-Object Name -EQ $Name
-        & $pkg.CustomInstallScript $pkg 3>$null
+        $warned = & $pkg.CustomInstallScript $pkg 3>&1 | Out-String -Width 500
+        # It names its own listing, and only that one.
+        [regex]::Matches($warned, 'WA\d+').Value | Should -Be $Listing
         Should -Invoke Start-Process -Times 0 -Exactly
         Should -Invoke Start-Sleep -Times 0 -Exactly
     }
@@ -268,6 +305,7 @@ Describe 'Claude add-ins: the browser step' -Tag 'Light','Bundle' {
     It '<Name> does not open the page again once it was opened on this PC' -ForEach @(
         @{ Name = 'Claude for Excel, PowerPoint and Word'; Marker = 'ClaudeForMicrosoft365.opened' }
         @{ Name = 'Claude for Outlook';                    Marker = 'ClaudeForOutlook.opened' }
+        @{ Name = 'ChatGPT for Excel, PowerPoint and Word'; Marker = 'ChatGPTForMicrosoft365.opened' }
     ) {
         # The marker branch runs before the non-interactive guard, so it is
         # reachable in CI; its warning text tells the two apart.
@@ -283,7 +321,7 @@ Describe 'Claude add-ins: the browser step' -Tag 'Light','Bundle' {
     }
 }
 
-Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
+Describe 'Office add-ins in the install list (#663, #766)' -Tag 'Light','Bundle' {
     # Built from this bucket, as Install-Package -DryRun opens it.
     BeforeAll {
         $bucket = Split-Path -Parent $PSScriptRoot
@@ -317,6 +355,7 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         }
         $script:office  = @(Find-Node 'Microsoft 365 Apps for Enterprise') | Select-Object -First 1
         $script:claude  = @(Find-Node 'Claude Desktop') | Select-Object -First 1
+        $script:chatApp = @(Find-Node 'ChatGPT') | Select-Object -First 1
         $script:addins  = @(Find-Node 'Microsoft 365 Add-in Apps') | Select-Object -First 1
         $script:toggle  = { param($state, $node) & $script:M { param($s, $n) Switch-PickerNode -State $s -Node $n } $state $node }
     }
@@ -329,7 +368,7 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
     It 'shows the add-ins in one group of the Office 365 group, not under Office or the CLI shims (#695)' {
         @(Find-Node 'Microsoft 365 Add-in Apps').Count | Should -Be 1
         $script:addins.Kind | Should -Be 'Group'
-        $script:addins.Children.Name | Should -Be @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook')
+        $script:addins.Children.Name | Should -Be @('Claude for Excel, PowerPoint and Word', 'Claude for Outlook', 'ChatGPT for Excel, PowerPoint and Word')
         $group = @(Find-Node 'Microsoft Office 365') | Select-Object -First 1
         $group.Children.Name | Should -Contain 'Microsoft 365 Add-in Apps'
         $all = @(Find-Node 'Microsoft 365 Apps for Enterprise')
@@ -337,16 +376,47 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
         foreach ($office in $all) { @(Get-SubNodes $office).Name | Should -Be @('Chocolatey') }
     }
 
-    It 'checks and unchecks the add-ins with Office, and lets one be turned off alone (#695)' {
+    It 'checks and unchecks the default add-ins with Office, and lets one be turned off alone (#695)' {
         $state = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
-        $ids = @($script:addins.Children.Identity)
+        $ids = @($script:addins.Children | Where-Object Default | ForEach-Object Identity)
+        $ids.Count | Should -Be 2
         & $script:toggle $state $script:office
         foreach ($id in $ids) { $state.Selected.Contains($id) | Should -BeFalse }
         & $script:toggle $state $script:office
         foreach ($id in $ids) { $state.Selected.Contains($id) | Should -BeTrue }
         & $script:toggle $state $script:addins.Children[1]
         $state.Selected.Contains($script:office.Identity) | Should -BeTrue
-        @(& $script:M { param($s) Get-PickerSkippedCompanions -State $s -Bundle 'MicrosoftOffice365' } $state) | Should -Be @('Claude for Outlook')
+        @(& $script:M { param($s) Get-PickerSkippedCompanions -State $s -Bundle 'MicrosoftOffice365' } $state) | Sort-Object | Should -Be @('ChatGPT for Excel, PowerPoint and Word', 'Claude for Outlook')
+    }
+
+    It 'offers the ChatGPT add-in unchecked, under Office and under ChatGPT, the same checkbox (#766)' {
+        $underOffice = @(Get-SubNodes $script:addins) | Where-Object Name -EQ 'ChatGPT for Excel, PowerPoint and Word'
+        $underChat   = @(Get-SubNodes $script:chatApp) | Where-Object Name -EQ 'ChatGPT for Excel, PowerPoint and Word'
+        $underChat.Role | Should -Be 'Companion'
+        $underChat.Identity | Should -Be $underOffice.Identity
+        $script:State.Selected.Contains($underOffice.Identity) | Should -BeFalse
+    }
+
+    It 'leaves the ChatGPT add-in unchecked when <App> is turned off and on, and skips it (#766)' -ForEach @(
+        @{ App = 'Office';  Bundle = 'MicrosoftOffice365' }
+        @{ App = 'ChatGPT'; Bundle = 'AIAgents' }
+    ) {
+        $state = & $script:M { param($c) New-PickerState -Catalog $c } $script:State.Catalog
+        $node = if ($App -eq 'Office') { $script:office } else { $script:chatApp }
+        $id = (@(Get-SubNodes $script:addins) | Where-Object Name -EQ 'ChatGPT for Excel, PowerPoint and Word').Identity
+        & $script:toggle $state $node
+        & $script:toggle $state $node
+        $state.Selected.Contains($node.Identity) | Should -BeTrue
+        $state.Selected.Contains($id) | Should -BeFalse
+        @(& $script:M { param($s, $b) Get-PickerSkippedCompanions -State $s -Bundle $b } $state $Bundle) | Should -Contain 'ChatGPT for Excel, PowerPoint and Word'
+    }
+
+    It 'installing <Name> by name leaves the ChatGPT add-in out (#766)' -ForEach @(
+        @{ Name = 'Microsoft 365 Apps for Enterprise'; Bundle = 'client/MicrosoftOffice365.ps1' }
+        @{ Name = 'ChatGPT'; Bundle = 'AIAgents.ps1' }
+    ) {
+        $pkgs = @(Get-BundlePackageObjects -BundlePath (Join-Path (Split-Path -Parent $PSScriptRoot) $Bundle))
+        @(& $script:M { param($p, $n) Get-OptionalCompanionSkip -Packages $p -Name $n } $pkgs @($Name)) | Should -Contain 'ChatGPT for Excel, PowerPoint and Word'
     }
 
     It '<Name> is a companion of Office, on by default' -ForEach @(
@@ -407,7 +477,7 @@ Describe 'Claude add-ins in the install list (#663)' -Tag 'Light','Bundle' {
     }
 
     It 'does not list the add-ins as top-level items of a group' {
-        foreach ($name in 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook') {
+        foreach ($name in 'Claude for Excel, PowerPoint and Word', 'Claude for Outlook', 'ChatGPT for Excel, PowerPoint and Word') {
             foreach ($n in (Find-Node $name)) { $n.Role | Should -Not -BeNullOrEmpty -Because "$name is only ever a sub-item" }
         }
     }

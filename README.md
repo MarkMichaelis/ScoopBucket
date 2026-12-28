@@ -566,7 +566,9 @@ Space check  Left/Right fold  / filter  d/a/n defaults/all/none  Enter review
     DbxCli for Dropbox, are on by their own default, go off and back on with
     their package, and can each be turned off; the install then skips them.
     The Claude add-ins for Office do the same from a group beside it,
-    **Microsoft 365 Add-in Apps**.
+    **Microsoft 365 Add-in Apps**. The ChatGPT add-in is there too, unchecked
+    until you choose it. Installing a whole bundle by name, such as `AIAgents`,
+    includes it, as it does every optional package.
   - **dependencies** (`DependsOn`) stay installed while a package that needs
     them is checked (`[!]`). A dependency another group lists as its own item
     is shown only as a sub-item here.
