@@ -113,4 +113,6 @@
     PoshGit                    = @{ Verify = 'Custom'; Script = { [bool](Get-Module -ListAvailable -Name posh-git) } }
     GitLinkSshToData           = @{ Verify = 'Scoop'; Manual = $true
                                     Reason = "Links ~\.ssh to the synced Data folder and renames an existing ~\.ssh; run it only on a machine meant to share its SSH keys." }
+    BitwardenMachineKey        = @{ Verify = 'Scoop'; Manual = $true
+                                    Reason = "Asks for a Bitwarden access token in a window and saves it in Credential Manager." }
 }

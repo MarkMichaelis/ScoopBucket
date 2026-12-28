@@ -1,0 +1,12 @@
+{
+    "$schema": "https://raw.githubusercontent.com/lukesampson/scoop/master/schema.json",
+    "description": "Saves this PC's Bitwarden Secrets Manager access in Windows Credential Manager for the owner's Multiplex tools. Asks for it, and never changes an entry that is already there. Does nothing until $env:Data is set.",
+    "##": "picker: personal (set up for the bucket's owner; see #628)",
+    "version": "1.00.000",
+    "url": [
+        "https://raw.githubusercontent.com/MarkMichaelis/ScoopBucket/main/bucket/client/BitwardenMachineKey.ps1"
+    ],
+    "installer": {
+        "script": "& \"$dir\\BitwardenMachineKey.ps1\""
+    }
+}

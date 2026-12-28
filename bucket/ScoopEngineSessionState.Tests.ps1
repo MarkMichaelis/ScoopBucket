@@ -276,6 +276,16 @@ Describe 'Invoke-ScoopCommand plumbing' -Tag 'Light', 'Module' {
         Get-Content -LiteralPath $log | Should -Be @(if ($Quiet) { 'quiet' }; 'ran')
     }
 
+    It 'tells the child process whether someone can answer: <CanAsk> (#764)' -ForEach @(@{ CanAsk = $true }, @{ CanAsk = $false }) {
+        $log = Join-Path $TestDrive "arguments-$CanAsk.txt"
+        $entry = Join-Path $TestDrive "arguments-$CanAsk.ps1"
+        Set-Content -LiteralPath $entry -Value "[Environment]::GetCommandLineArgs() | Set-Content -LiteralPath '$log'"
+        Mock -ModuleName MarkMichaelis.ScoopBucket Resolve-ScoopEntryScript { $entry }
+        Mock -ModuleName MarkMichaelis.ScoopBucket Test-ElevationPromptAvailable { $CanAsk }
+        $null = & (Get-Module MarkMichaelis.ScoopBucket) { Invoke-ScoopCommand list }
+        (Get-Content -LiteralPath $log) -contains '-NonInteractive' | Should -Be (-not $CanAsk)
+    }
+
     It 'fails with an actionable message when scoop cannot be located' {
         $mod = Get-Module MarkMichaelis.ScoopBucket
         {
