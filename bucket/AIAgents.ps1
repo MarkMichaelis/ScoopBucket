@@ -50,9 +50,9 @@ $Packages = [Package[]]@(
     # and the npm package alone ships no browser binaries.
     & "$PSScriptRoot\SharedPackages.ps1" -Name 'Playwright'
 
-    # Office and the Claude Office add-ins, declared once in SharedPackages.ps1
-    # (#663). The add-ins are Claude Desktop's companions; Office is the
-    # Excel/PowerPoint/Word add-in's dependency, so choosing it here installs
+    # Office and its AI add-ins, declared once in SharedPackages.ps1 (#663,
+    # #766). They are Claude Desktop's and ChatGPT's companions; Office is the
+    # Excel/PowerPoint/Word add-ins' dependency, so choosing it here installs
     # Office. The picker shows Office as an item only in MicrosoftOffice365;
     # here it appears under the add-in.
     & "$PSScriptRoot\SharedPackages.ps1" -Name 'Microsoft 365 Apps'
@@ -101,6 +101,8 @@ $Packages = [Package[]]@(
         VerifyScript = {
             [bool](Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)
         }
+        # Its Office add-in, off until chosen (#766).
+        Companions  = @('ChatGPT for Excel, PowerPoint and Word')
         Notes       = 'Official MS Store listing (publisher: OpenAI), package OpenAI.Codex. Same declaration as ai/ChatGPT.ps1 (canonical). Replaces ChatGPT Classic (9NT1R1C2HH7J), retiring 2027-01-30 (#511).'
     }
     [Package]@{

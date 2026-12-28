@@ -10,11 +10,11 @@ if (Test-Path $scoopBucketPsd1) { Import-Module $scoopBucketPsd1 -Force } else {
 #endregion MarkMichaelis.ScoopBucket bundle module import
 
 # Microsoft 365 baseline: Office ProPlus + Teams + any Office Web Add-ins.
-# The Claude Office add-ins are Office's companions, shown beside it; AIAgents
-# also shows them under Claude Desktop (#663).
+# The Claude and ChatGPT Office add-ins are Office's companions, shown beside
+# it; AIAgents also shows them under Claude Desktop (#663) and ChatGPT (#766).
 
 $Packages = [Package[]]@(
-    # Office and the Claude add-ins are also in AIAgents: declared once, in
+    # Office and its AI add-ins are also in AIAgents: declared once, in
     # SharedPackages.ps1 (#663). In a checkout this bundle sits in client\, one
     # level below it; in a scoop app directory the manifest ships it alongside.
     & $(if (Test-Path -LiteralPath "$PSScriptRoot\SharedPackages.ps1") { "$PSScriptRoot\SharedPackages.ps1" } else { "$PSScriptRoot\..\SharedPackages.ps1" }) -Name 'Microsoft 365 Apps'
