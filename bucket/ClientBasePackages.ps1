@@ -165,6 +165,9 @@ Register-ArgumentCompleter -Native -CommandName sox -ScriptBlock {
 "@
         }
     }
+    # Personal (see its manifest). Off: each PC needs its own token, made in
+    # Bitwarden first, and the install waits for it (#764).
+    [Package]@{ Name = 'Bitwarden machine key'; Installer = 'scoop'; Id = 'MarkMichaelis/BitwardenMachineKey'; Default = $false }
     [Package]@{ Name = 'Dropbox';          Installer = 'winget'; Id = 'Dropbox.Dropbox'; Companions = @('DbxCli', 'DbxProvider', 'Dbx drive') }
     [Package]@{
         Name        = 'DbxProvider'

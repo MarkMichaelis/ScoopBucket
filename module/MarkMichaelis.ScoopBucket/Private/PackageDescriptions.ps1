@@ -89,6 +89,7 @@ $script:PackageDescriptions = @{
     'Amazon Kindle'                    = 'Read Kindle books on the PC.'
     'Bitwarden'                        = 'The Bitwarden password manager.'
     'Bitwarden CLI'                    = 'bw: use your Bitwarden vault from the command line.'
+    'Bitwarden machine key'            = 'Saves this PC''s access to Bitwarden Secrets Manager for your Multiplex tools. Asks for the key.'
     'calibre'                          = 'Manages an e-book library and converts between e-book formats.'
     'Claude for Excel, PowerPoint and Word' = 'Claude add-in for Excel, PowerPoint and Word. Opens its Microsoft AppSource page; one click there installs it.'
     'Claude for Outlook'               = 'Claude add-in for Outlook (beta). Opens its AppSource page; one click adds it to your mailbox for every PC.'

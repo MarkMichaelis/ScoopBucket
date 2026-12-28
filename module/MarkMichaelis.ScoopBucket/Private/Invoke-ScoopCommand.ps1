@@ -170,12 +170,16 @@ function Invoke-ScoopCommand {
     # as a command line that isn't what actually ran (the real invocation splats
     # the array, so every element is passed as one argument regardless).
     $quoted = ($ArgumentList | ForEach-Object { '"{0}"' -f $_ }) -join ' '
-    Write-Verbose "Invoke-ScoopCommand: $psHost -NoProfile -File ""$entry"" $quoted"
+    # The child cannot see this process's command line, so tell it when nobody
+    # can answer: a manifest's script must not wait for an answer then (#764).
+    $hostArgs = @('-NoProfile')
+    if (-not (Test-ElevationPromptAvailable)) { $hostArgs += '-NonInteractive' }
+    Write-Verbose "Invoke-ScoopCommand: $psHost $($hostArgs -join ' ') -File ""$entry"" $quoted"
     # Clear first: if the host executable itself cannot be launched, `&` throws
     # without ever setting $LASTEXITCODE, and republishing a stale value from an
     # unrelated earlier command would read as a successful scoop run.
     $global:LASTEXITCODE = $null
-    & $psHost -NoProfile -ExecutionPolicy Bypass -File $entry @ArgumentList
+    & $psHost @hostArgs -ExecutionPolicy Bypass -File $entry @ArgumentList
     # Capture before anything else can clobber it, then republish so callers
     # reading $LASTEXITCODE straight after this call see scoop's code.
     $exit = $LASTEXITCODE
